@@ -1,0 +1,610 @@
+// Command Center dashboard (desktop app).
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const cc = window.cc;
+const WEB = !!cc?.web;   // phone / browser version (no side panel; prompts open the assistant's own app)
+
+const AGENTS = {
+  grok:   { name: 'Grok',    url: 'https://grok.com/',     color: '#ff7a5c' },
+  gpt:    { name: 'ChatGPT', url: 'https://chatgpt.com/',  color: '#5dffb0' },
+  claude: { name: 'Claude',  url: 'https://claude.ai/new', color: '#ffc46b' },
+};
+const SAMPLE = () => ({
+  sample: true,
+  lists: {
+    daily: [{id:uid(),t:'Review today\u2019s calendar',done:false},{id:uid(),t:'30-minute workout',done:false},{id:uid(),t:'Answer urgent emails',done:false},{id:uid(),t:'Plan tomorrow',done:false}],
+    weekly: [{id:uid(),t:'Grocery run',done:false},{id:uid(),t:'Pay bills',done:false},{id:uid(),t:'Weekly review',done:false}],
+    monthly: [{id:uid(),t:'Budget check-in',done:false},{id:uid(),t:'Car maintenance',done:false}],
+  },
+  emails: [{id:uid(),from:'Sample sender',sub:'Delete this and add your own priority emails',p:'m'}],
+  agents: {
+    grok: [{id:uid(),t:'What are people saying about the latest tech news?',s:'queued',reply:''}],
+    gpt: [{id:uid(),t:'Brainstorm 5 weekend project ideas',s:'queued',reply:''}],
+    claude: [{id:uid(),t:'Draft a weekly meal plan with a shopping list',s:'queued',reply:''}],
+  },
+  place: null, useGPS: true, weather: null,
+  panel: { open: true, tab: 'grok', full: false },
+});
+let S = SAMPLE(), tab = 'daily', ready = false;
+
+/* ---------- storage (saved in the app's folder on this computer) ---------- */
+let saveT;
+function save() {
+  S.sample = false;
+  clearTimeout(saveT);
+  saveT = setTimeout(async () => {
+    if (!ready) return;
+    try { await cc.save(S); $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer'; }
+    catch (e) { $('sync').textContent = 'Couldn\u2019t save just now'; }
+  }, 400);
+}
+
+/* ---------- render ---------- */
+const pct = a => a.length ? Math.round(a.filter(x => x.done).length / a.length * 100) : 0;
+function render() {
+  const L = S.lists[tab];
+  $('items').innerHTML = L.map(i => `<li class="${i.done?'done':''}"><label><input type="checkbox" data-id="${i.id}" ${i.done?'checked':''}><span>${esc(i.t)}</span></label><button class="x" type="button" data-del="${i.id}" aria-label="Delete">\u00d7</button></li>`).join('') || '<li class="note">Nothing here yet. Add your first task below.</li>';
+  const p = pct(L); $('ringPct').textContent = p + '%'; $('ringArc').style.strokeDashoffset = 314 - 314 * p / 100;
+  document.querySelectorAll('#lists .tabs [data-l]').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === tab));
+  const open = S.lists.daily.filter(i => !i.done);
+  $('focusList').innerHTML = open.slice(0, 4).map(i => `<li><label><input type="checkbox" data-fid="${i.id}"><span>${esc(i.t)}</span></label></li>`).join('') || '<li class="note">All clear for today.</li>';
+  $('weekBar').style.width = pct(S.lists.weekly) + '%'; $('monthBar').style.width = pct(S.lists.monthly) + '%';
+  const order = {h:0, m:1, l:2};
+  $('mailList').innerHTML = [...S.emails].sort((a, b) => order[a.p] - order[b.p]).map(m => `<li><i class="flag ${m.p}"></i><div><b>${esc(m.sub)}</b><small>${esc(m.from)}</small></div><button class="x" type="button" data-mdel="${m.id}" aria-label="Done with this email">\u2713</button></li>`).join('') || '<li class="note">Inbox zero on priorities.</li>';
+  renderAgents();
+  const all = [...S.lists.daily, ...S.lists.weekly, ...S.lists.monthly].filter(i => !i.done).length;
+  const urgent = S.emails.filter(m => m.p === 'h').length;
+  const act = Object.values(S.agents).flat().filter(t => t.s !== 'done').length;
+  $('sDay').textContent = pct(S.lists.daily) + '%'; $('sMail').textContent = urgent; $('sAi').textContent = act;
+  $('hudTasks').textContent = all + ' tasks open';
+  $('brief').textContent = `${open.length} left on today\u2019s list, ${urgent} urgent email${urgent===1?'':'s'}, ${act} AI task${act===1?'':'s'} in the queue.` + (S.sample ? ' Starter tasks shown \u2014 edit or delete them.' : '');
+  renderWx();
+}
+function renderAgents() {
+  if (typeof office === 'function' && $('pods')?.children.length) setTimeout(office);
+  $('agents').innerHTML = Object.entries(AGENTS).map(([k, a]) => {
+    const q = S.agents[k] || []; const done = q.filter(t => t.s === 'done').length; const p = q.length ? Math.round(done / q.length * 100) : 0;
+    const cur = q.find(t => t.s === 'working') || q.find(t => t.s === 'queued');
+    return `<div class="agent" data-a="${k}">
+      <header><h3>${a.name} <span class="st live">${WEB ? 'App' : 'Panel'}</span></h3><span class="now">${done}/${q.length} done</span></header>
+      <div class="bar"><i style="width:${p}%"></i></div>
+      <div class="now">${q.some(t => t.s === 'working') ? 'Working on' : 'Up next'}: <b>${cur ? esc(cur.t) : 'Nothing queued'}</b></div>
+      <ol class="q">${q.map((t, n) => `<li class="${t.s}" data-t="${t.id}">
+        <div class="top"><span class="num">${n + 1}</span><span>${esc(t.t)}</span><em class="tag ${t.s}">${t.s === 'working' ? 'In progress' : t.s === 'done' ? 'Done' : 'Queued'}</em></div>
+        <div class="acts">
+          ${t.s === 'queued' ? `<button type="button" data-run>${WEB ? 'Copy & open ' + a.name : 'Send to ' + a.name}</button>` : ''}
+          ${t.s === 'working' ? `<button type="button" data-save>${WEB ? 'Paste answer' : 'Save copied answer'}</button><button type="button" data-done>Mark done</button>` : ''}
+          ${t.s === 'done' ? `<button type="button" data-redo>Ask again</button><button type="button" data-save>${WEB ? 'Paste answer' : 'Save copied answer'}</button>` : ''}
+          <button type="button" data-up aria-label="Move up">\u2191</button><button type="button" data-dn aria-label="Move down">\u2193</button><button type="button" data-tdel aria-label="Delete">\u00d7</button>
+        </div>${t.reply ? `<pre>${esc(t.reply)}</pre>` : ''}${t.reply && t.auto && !WEB ? '<p class="note" style="margin:4px 0 0">Saved automatically \u2014 if it looks off, copy the answer and press Save copied answer.</p>' : ''}</li>`).join('')}</ol>
+      <div class="add"><button type="button" data-next ${q.some(t => t.s === 'queued') ? '' : 'disabled'} style="flex:1">${WEB ? 'Copy & open next' : 'Send next in queue'}</button></div>
+      <form class="add" data-addq><input placeholder="Add a priority for ${a.name}" aria-label="New priority for ${a.name}" autocomplete="off"><button type="submit">Add</button></form>
+    </div>`;
+  }).join('');
+}
+
+/* ---------- AI side panel ---------- */
+const views = {};
+function view(k) {
+  if (views[k]) return views[k];
+  const w = document.createElement('webview');
+  w.setAttribute('partition', 'persist:ai');
+  w.setAttribute('allowpopups', '');
+  w.src = AGENTS[k].url;
+  w.dataset.k = k;
+  w.addEventListener('did-start-loading', () => k === S.panel.tab && msg('Loading ' + AGENTS[k].name + '\u2026'));
+  w.addEventListener('did-stop-loading', () => k === S.panel.tab && msg('Sign in once and the app remembers you.'));
+  w.addEventListener('did-fail-load', e => e.errorCode !== -3 && k === S.panel.tab && msg(AGENTS[k].name + ' didn\u2019t load. Check your internet, then press \u21bb.'));
+  $('views').append(w);
+  return (views[k] = w);
+}
+const ready_ = k => new Promise(res => {
+  const w = view(k);
+  try { if (w.getWebContentsId()) return res(w); } catch (e) {}
+  w.addEventListener('dom-ready', () => res(w), { once: true });
+});
+let toastT;
+const msg = t => {
+  if (!WEB) { $('pmsg').textContent = t; return; }
+  const el = $('toast'); el.textContent = t; el.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 6000);
+};
+function panel() {
+  if (WEB) return;
+  document.body.classList.toggle('po', S.panel.open);
+  document.body.classList.toggle('pfull', S.panel.open && S.panel.full);
+  $('pFull').textContent = S.panel.full ? 'Dashboard' : 'Expand';
+  document.querySelectorAll('#ptabs [data-p]').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === S.panel.tab));
+  if (S.panel.open) view(S.panel.tab);
+  for (const [k, w] of Object.entries(views)) w.classList.toggle('hide', k !== S.panel.tab);
+}
+function showPanel(k) { if (WEB) return; S.panel.open = true; S.panel.tab = k; panel(); save(); }
+
+// ---- reading answers back from the panel ----
+// Runs inside the AI site. Finds the newest answer: text that appears after your prompt
+// and wasn't on the page before you sent it.
+const SNAP = `(() => ({ lines: [...new Set(document.body.innerText.split('\\n').map(s => s.trim()).filter(Boolean))].slice(-4000),
+  n: document.querySelectorAll('[data-message-author-role="assistant"]').length }))()`;
+const READ = (marker, before) => `((marker, before) => {
+  const vis = b => b.offsetParent !== null;
+  const busy = [...document.querySelectorAll('button')].some(b => vis(b) && /stop|cancel generat/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('data-testid') || '')));
+  const base = new Set(before.lines);
+  let out = '';
+  const gpt = document.querySelectorAll('[data-message-author-role="assistant"]');
+  if (gpt.length > before.n) out = gpt[gpt.length - 1].innerText;
+  else {
+    // Your question shows as its own line(s); the answer is everything after the last copy of it.
+    const lines = document.body.innerText.split('\\n').map(l => l.replace(/\\s+/g, ' ').trim());
+    let i = lines.lastIndexOf(marker);
+    if (i < 0) for (let j = lines.length - 1; j >= 0; j--) if (lines[j].length < marker.length + 40 && lines[j].endsWith(marker.slice(-30))) { i = j; break; }
+    if (i < 0) return { out: '', busy };
+    out = lines.slice(i + 1).join('\\n');
+  }
+  out = out.split('\\n').map(s => s.trim()).filter(s => s && !base.has(s)).join('\\n').trim();
+  return { out, busy };
+})(${JSON.stringify(marker)}, ${JSON.stringify(before)})`;
+
+const watching = {}, live = {};
+async function watchAnswer(k, w, prompt, before, onAnswer) {
+  const id = uid(); watching[k] = id;
+  const marker = prompt.trim().split('\n').pop().replace(/\s+/g, ' ').trim();
+  let last = '', same = 0;
+  for (let i = 0; i < 160; i++) {              // up to ~4 minutes
+    await new Promise(r => setTimeout(r, 1500));
+    if (watching[k] !== id) return;            // a newer prompt took over this panel
+    let r;
+    try { r = await w.executeJavaScript(READ(marker, before)); } catch (e) { continue; }
+    if (!r || !r.out) { same = 0; continue; }
+    live[k] = r.out.length;
+    if (r.out === last && !r.busy) same++; else { same = 0; last = r.out; }
+    if (same >= 3) {                           // unchanged for ~4.5 s: the answer is finished
+      onAnswer(last.slice(0, 20000));
+      if (S.panel.tab === k) msg(AGENTS[k].name + '\u2019s answer was saved to its card automatically.');
+      return;
+    }
+  }
+  if (S.panel.tab === k) msg('Couldn\u2019t read ' + AGENTS[k].name + '\u2019s answer automatically. Copy it and press Save copied answer.');
+}
+
+let sendLock = Promise.resolve();
+function sendTo(k, text, onAnswer) {
+  // Phone: copy the prompt and open the assistant's app; you paste the answer back.
+  if (WEB) {
+    try { navigator.clipboard.writeText(text); } catch (e) {}
+    window.open(AGENTS[k].url, '_blank', 'noopener');
+    msg('Prompt copied. Paste it into ' + AGENTS[k].name + ', then copy the answer and press Paste answer on its card.');
+    return Promise.resolve(true);
+  }
+  const run = sendLock.then(() => sendNow(k, text, onAnswer));
+  sendLock = run.catch(() => {});
+  return run;
+}
+async function sendNow(k, text, onAnswer) {
+  showPanel(k);
+  msg('Typing into ' + AGENTS[k].name + '\u2026');
+  core.think(true);
+  try {
+    const w = await ready_(k);
+    let before = { lines: [], n: 0 };
+    try { before = await w.executeJavaScript(SNAP); } catch (e) {}
+    const r = await cc.sendToPanel(w.getWebContentsId(), text, true);
+    msg(r.ok ? 'Sent to ' + AGENTS[k].name + '. Waiting for the answer\u2026' : r.reason);
+    if (r.ok && onAnswer) watchAnswer(k, w, text, before, onAnswer);
+    return r.ok;
+  } catch (e) { msg('Couldn\u2019t reach ' + AGENTS[k].name + '. Try again.'); return false; }
+  finally { setTimeout(() => core.think(false), 2500); }
+}
+// A task is finished: record how long it took (for time estimates) and,
+// if Auto is on, hand the agent its next task.
+function finishTask(k, t) {
+  t.s = 'done'; t.finished = Date.now(); delete live[k];
+  if (t.started) { S.stats = S.stats || {}; (S.stats[k] = S.stats[k] || []).push(t.finished - t.started); S.stats[k] = S.stats[k].slice(-8); }
+  justDone[k] = Date.now();
+  save(); render();
+  if (S.autoRun?.[k]) setTimeout(() => { const n = S.agents[k].find(x => x.s === 'queued'); if (n && !S.agents[k].some(x => x.s === 'working')) runTask(k, n); }, 2000);
+}
+const justDone = {};
+const saveAnswer = (t, k) => ans => { t.reply = ans; t.auto = true; finishTask(k, t); };
+
+/* ---------- weather (Open-Meteo, free, no key) ---------- */
+const ICONS = {
+  sun: '<circle cx="32" cy="32" r="12" fill="#ffc857"/><g stroke="#ffc857" stroke-width="3" stroke-linecap="round"><path d="M32 6v8M32 50v8M6 32h8M50 32h8M13 13l6 6M45 45l6 6M13 51l6-6M45 19l6-6"/></g>',
+  cloud: '<path d="M18 46h30a10 10 0 0 0 0-20 14 14 0 0 0-27-3A11 11 0 0 0 18 46z" fill="#9fd8ea"/>',
+  rain: '<path d="M18 38h30a10 10 0 0 0 0-20 14 14 0 0 0-27-3A11 11 0 0 0 18 38z" fill="#9fd8ea"/><g stroke="#4fe3ff" stroke-width="3" stroke-linecap="round"><path d="M22 44l-3 8M32 44l-3 8M42 44l-3 8"/></g>',
+  snow: '<path d="M18 38h30a10 10 0 0 0 0-20 14 14 0 0 0-27-3A11 11 0 0 0 18 38z" fill="#cfefff"/><g fill="#fff"><circle cx="22" cy="48" r="3"/><circle cx="32" cy="54" r="3"/><circle cx="42" cy="48" r="3"/></g>',
+  storm: '<path d="M18 36h30a10 10 0 0 0 0-20 14 14 0 0 0-27-3A11 11 0 0 0 18 36z" fill="#7aa9bb"/><path d="M34 38l-8 12h7l-4 10 12-15h-7l4-7z" fill="#ffc857"/>',
+  partly: '<circle cx="24" cy="24" r="10" fill="#ffc857"/><path d="M22 48h26a9 9 0 0 0 0-18 12 12 0 0 0-23-2A9 9 0 0 0 22 48z" fill="#9fd8ea"/>',
+};
+const WMO = c => c === 0 ? ['Clear','sun'] : c <= 2 ? ['Partly cloudy','partly'] : c === 3 ? ['Overcast','cloud'] : c <= 48 ? ['Fog','cloud'] : c <= 57 ? ['Drizzle','rain'] : c <= 67 ? ['Rain','rain'] : c <= 77 ? ['Snow','snow'] : c <= 82 ? ['Showers','rain'] : c <= 86 ? ['Snow showers','snow'] : ['Thunderstorm','storm'];
+const COMPASS = d => ['N','NE','E','SE','S','SW','W','NW'][Math.round(d / 45) % 8];
+const STATES = {AL:'Alabama',AK:'Alaska',AZ:'Arizona',AR:'Arkansas',CA:'California',CO:'Colorado',CT:'Connecticut',DE:'Delaware',DC:'District of Columbia',FL:'Florida',GA:'Georgia',HI:'Hawaii',ID:'Idaho',IL:'Illinois',IN:'Indiana',IA:'Iowa',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',ME:'Maine',MD:'Maryland',MA:'Massachusetts',MI:'Michigan',MN:'Minnesota',MS:'Mississippi',MO:'Missouri',MT:'Montana',NE:'Nebraska',NV:'Nevada',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NY:'New York',NC:'North Carolina',ND:'North Dakota',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VT:'Vermont',VA:'Virginia',WA:'Washington',WV:'West Virginia',WI:'Wisconsin',WY:'Wyoming'};
+const abbr = st => Object.keys(STATES).find(k => STATES[k] === st) || st || '';
+
+function renderWx() {
+  const w = S.weather;
+  if (!w) { $('wxIcon').innerHTML = ICONS.partly; return; }
+  const [cond, ic] = WMO(w.code);
+  $('wxIcon').innerHTML = ICONS[ic];
+  $('wxTemp').textContent = Math.round(w.temp) + '\u00b0';
+  $('wxCond').textContent = cond + ' \u00b7 ' + w.place;
+  $('wxMeta').textContent = `Feels ${Math.round(w.feels)}\u00b0 \u00b7 H ${Math.round(w.days[0].hi)}\u00b0 L ${Math.round(w.days[0].lo)}\u00b0 \u00b7 Wind ${COMPASS(w.windDir)} ${Math.round(w.wind)} mph \u00b7 Humidity ${w.hum}%`;
+  $('wxDays').innerHTML = w.days.slice(0, 5).map((d, i) => `<div>${i ? new Date(d.date + 'T12:00').toLocaleDateString([], {weekday:'short'}) : 'Today'}<svg viewBox="0 0 64 64" width="32" height="32">${ICONS[WMO(d.code)[1]]}</svg><b>${Math.round(d.hi)}\u00b0</b><span style="color:var(--dim)">${Math.round(d.lo)}\u00b0</span></div>`).join('');
+  $('wxNote').textContent = (w.how || 'Set city') + ' \u00b7 updated ' + new Date(w.at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' \u00b7 Open-Meteo';
+  $('hudLoc').textContent = w.place.toUpperCase();
+}
+async function fetchWx(place, how) {
+  const j = await cc.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=6`);
+  const c = j.current, d = j.daily;
+  S.weather = { place: place.name, how, at: Date.now(), temp: c.temperature_2m, feels: c.apparent_temperature, hum: c.relative_humidity_2m, code: c.weather_code, wind: c.wind_speed_10m, windDir: c.wind_direction_10m,
+    days: d.time.map((t, i) => ({ date: t, hi: d.temperature_2m_max[i], lo: d.temperature_2m_min[i], code: d.weather_code[i] })) };
+  save(); renderWx();
+}
+async function placeName(lat, lon) {
+  try {
+    const j = await cc.getJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`);
+    const st = (j.principalSubdivisionCode || '').split('-')[1] || j.principalSubdivision || '';
+    return [j.city || j.locality, st].filter(Boolean).join(', ') || 'Your location';
+  } catch (e) { return 'Your location'; }
+}
+// Precise location from the computer if it can give one; otherwise approximate (from your internet connection).
+const gps = () => new Promise(res => {
+  if (!navigator.geolocation) return res(null);
+  navigator.geolocation.getCurrentPosition(p => res(p.coords), () => res(null), { timeout: 8000, maximumAge: 15 * 60e3 });
+});
+async function ipLocate() {
+  try { const j = await cc.getJSON('https://get.geojs.io/v1/ip/geo.json'); if (j.latitude) return { name: [j.city, abbr(j.region)].filter(Boolean).join(', '), lat: +j.latitude, lon: +j.longitude }; } catch (e) {}
+  try { const j = await cc.getJSON('https://ipapi.co/json/'); if (j.latitude) return { name: [j.city, j.region_code].filter(Boolean).join(', '), lat: j.latitude, lon: j.longitude }; } catch (e) {}
+  return null;
+}
+async function locate() {
+  $('wxNote').textContent = 'Finding your location\u2026';
+  const c = await gps();
+  let place, how;
+  if (c) { const lat = +c.latitude.toFixed(3), lon = +c.longitude.toFixed(3); place = { name: await placeName(lat, lon), lat, lon }; how = 'Your current location'; }
+  else if ((place = await ipLocate())) how = 'Approximate location';
+  else if (S.place) { place = S.place; how = 'Location unavailable \u2014 showing ' + place.name; }
+  else { $('wxNote').textContent = 'Couldn\u2019t find your location. Type your city below.'; $('wxCond').textContent = 'Location needed'; $('hudLoc').textContent = 'NO LOCATION'; return; }
+  S.place = place; S.useGPS = true;
+  try { await fetchWx(place, how); } catch (e) { $('wxNote').textContent = 'Weather service didn\u2019t answer. Try Refresh.'; }
+}
+async function setCity(q) {
+  $('wxNote').textContent = 'Looking up ' + q + '\u2026';
+  const [name, st] = q.split(',').map(s => s.trim());
+  try {
+    const j = await cc.getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=10&language=en&countryCode=US`);
+    const r = j.results || [];
+    const hit = (st && r.find(x => STATES[st.toUpperCase()] === x.admin1 || (x.admin1 || '').toLowerCase().startsWith(st.toLowerCase()))) || r[0];
+    if (!hit) { $('wxNote').textContent = 'Couldn\u2019t find that city.'; return; }
+    S.place = { name: hit.name + ', ' + abbr(hit.admin1), lat: hit.latitude, lon: hit.longitude }; S.useGPS = false;
+    await fetchWx(S.place, 'Set city');
+  } catch (e) { $('wxNote').textContent = 'Weather service didn\u2019t answer. Try again.'; }
+}
+const refreshWx = () => S.useGPS || !S.place ? locate() : fetchWx(S.place, 'Set city').catch(() => {});
+
+/* ---------- context for prompts ---------- */
+const context = () => `(My dashboard \u2014 open daily tasks: ${S.lists.daily.filter(i=>!i.done).map(i=>i.t).join('; ')||'none'}. Weekly: ${S.lists.weekly.filter(i=>!i.done).map(i=>i.t).join('; ')||'none'}. Monthly: ${S.lists.monthly.filter(i=>!i.done).map(i=>i.t).join('; ')||'none'}. Priority emails: ${S.emails.map(m=>`[${m.p==='h'?'urgent':m.p==='m'?'soon':'later'}] ${m.sub} from ${m.from}`).join('; ')||'none'}. Weather: ${S.weather?WMO(S.weather.code)[0]+' '+Math.round(S.weather.temp)+'F in '+S.weather.place:'unknown'}. Today is ${new Date().toDateString()}.) `;
+
+/* ---------- events ---------- */
+$('cmdForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const raw = $('prompt').value.trim(); if (!raw) return;
+  const text = $('withCtx').checked ? context() + raw : raw;
+  const tgt = $('target').value;
+  const list = tgt === 'all' ? Object.keys(AGENTS) : [tgt];
+  if (WEB) {
+    $('prompt').value = '';
+    list.forEach(k => S.agents[k].push({ id: uid(), t: raw, s: 'working', reply: '', started: Date.now() }));
+    save(); render();
+    sendTo(list[0], text);
+    $('reply').textContent = list.length > 1 ? 'Prompt copied and ' + AGENTS[list[0]].name + ' opened. To ask the others, paste the same prompt into ChatGPT and Claude, then save each answer on its card.' : 'Prompt copied and ' + AGENTS[list[0]].name + ' opened. Paste it there, then copy the answer and press Paste answer on its card below.';
+    return;
+  }
+  $('prompt').value = '';
+  $('reply').textContent = 'Sending to ' + list.map(k => AGENTS[k].name).join(', ') + '\u2026';
+  const results = [];
+  for (const k of list) {
+    const t = { id: uid(), t: raw, s: 'working', reply: '', started: Date.now() };
+    S.agents[k].push(t); save(); render();
+    results.push([k, await sendTo(k, text, ans => { saveAnswer(t, k)(ans); if (list.length === 1) $('reply').textContent = ans; })]);
+    if (!results.at(-1)[1]) t.s = 'queued';
+  }
+  save(); render();
+  const ok = results.filter(r => r[1]).map(r => AGENTS[r[0]].name), bad = results.filter(r => !r[1]).map(r => AGENTS[r[0]].name);
+  $('reply').textContent = (ok.length ? 'Sent to ' + ok.join(', ') + ' \u2014 the answer is in the panel on the right.' : '') + (bad.length ? ' Couldn\u2019t send to ' + bad.join(', ') + ' (sign in on its tab first).' : '') + (list.length > 1 ? ' Switch tabs to see each answer.' : '');
+});
+
+document.querySelector('#lists .tabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'clearDone') { S.lists[tab] = S.lists[tab].filter(i => !i.done); save(); render(); return; }
+  tab = b.dataset.l; render();
+});
+$('items').addEventListener('change', e => { const i = S.lists[tab].find(x => x.id === e.target.dataset.id); if (i) { i.done = e.target.checked; save(); render(); } });
+$('items').addEventListener('click', e => { const id = e.target.dataset.del; if (id) { S.lists[tab] = S.lists[tab].filter(x => x.id !== id); save(); render(); } });
+$('focusList').addEventListener('change', e => { const i = S.lists.daily.find(x => x.id === e.target.dataset.fid); if (i) { i.done = true; save(); render(); } });
+$('addItem').addEventListener('submit', e => { e.preventDefault(); const t = $('newItem').value.trim(); if (!t) return; S.lists[tab].push({ id: uid(), t, done: false }); $('newItem').value = ''; save(); render(); $('newItem').focus(); });
+$('mailForm').addEventListener('submit', e => { e.preventDefault(); const sub = $('mSub').value.trim(); if (!sub) return; S.emails.push({ id: uid(), from: $('mFrom').value.trim() || 'Unknown', sub, p: $('mPri').value }); $('mSub').value = ''; $('mFrom').value = ''; save(); render(); });
+$('mailList').addEventListener('click', e => { const id = e.target.dataset.mdel; if (id) { S.emails = S.emails.filter(m => m.id !== id); save(); render(); } });
+$('triage').addEventListener('click', async () => {
+  if (!S.emails.length) { $('triageOut').textContent = 'Add a few emails first.'; return; }
+  const list = S.emails.map(m => `[${m.p === 'h' ? 'urgent' : m.p === 'm' ? 'soon' : 'later'}] "${m.sub}" from ${m.from}`).join('; ');
+  const ok = await sendTo('claude', `Here are my priority emails: ${list}. In 3\u20135 short bullets, tell me which to answer first and give a one-line suggested reply for each.`, ans => { $('triageOut').textContent = ans; });
+  $('triageOut').textContent = ok ? 'Sent to Claude \u2014 its advice will appear here when it finishes.' : '';
+});
+$('locForm').addEventListener('submit', e => { e.preventDefault(); const v = $('loc').value.trim(); if (v) setCity(v); });
+$('wxHere').addEventListener('click', locate);
+$('wxRefresh').addEventListener('click', refreshWx);
+
+$('agents').addEventListener('submit', e => {
+  e.preventDefault(); const f = e.target.closest('[data-addq]'); if (!f) return;
+  const k = f.closest('.agent').dataset.a; const t = f.querySelector('input').value.trim(); if (!t) return;
+  S.agents[k].push({ id: uid(), t, s: 'queued', reply: '' }); save(); render();
+  document.querySelector(`.agent[data-a="${k}"] [data-addq] input`).focus();
+});
+async function runTask(k, t) {
+  t.s = 'working'; t.started = Date.now(); delete live[k]; save(); render();
+  if (!(await sendTo(k, t.t, saveAnswer(t, k)))) t.s = 'queued';
+  save(); render();
+}
+$('agents').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const k = b.closest('.agent')?.dataset.a; if (!k) return;
+  if (b.hasAttribute('data-next')) { const t = S.agents[k].find(t => t.s === 'queued'); if (t) runTask(k, t); return; }
+  const li = e.target.closest('li[data-t]'); if (!li) return;
+  const q = S.agents[k]; const n = q.findIndex(t => t.id === li.dataset.t); const t = q[n];
+  if (b.hasAttribute('data-run')) return runTask(k, t);
+  if (b.hasAttribute('data-redo')) { t.reply = ''; return runTask(k, t); }
+  if (b.hasAttribute('data-save')) {
+    let txt = (await cc.readClipboard()).trim();
+    if (!txt && WEB) txt = (prompt('Paste ' + AGENTS[k].name + '\u2019s answer here:') || '').trim();
+    if (!txt) { msg('Nothing copied yet. Select ' + AGENTS[k].name + '\u2019s answer in the panel and press Ctrl+C (\u2318C on Mac).'); showPanel(k); return; }
+    t.reply = txt.slice(0, 20000); t.auto = false; if (t.s !== 'done') return finishTask(k, t); 
+  }
+  else if (b.hasAttribute('data-tdel')) q.splice(n, 1);
+  else if (b.hasAttribute('data-up') && n > 0) [q[n - 1], q[n]] = [q[n], q[n - 1]];
+  else if (b.hasAttribute('data-dn') && n < q.length - 1) [q[n + 1], q[n]] = [q[n], q[n + 1]];
+  else if (b.hasAttribute('data-done')) return finishTask(k, t);
+  else return;
+  save(); render();
+});
+
+// panel controls
+$('ptabs').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) { showPanel(b.dataset.p); msg('Sign in once and the app remembers you. Ctrl+G opens or closes this panel.'); } });
+$('opener').addEventListener('click', () => showPanel(S.panel.tab));
+$('pClose').addEventListener('click', () => { S.panel.open = false; S.panel.full = false; panel(); save(); });
+$('pFull').addEventListener('click', () => { S.panel.full = !S.panel.full; panel(); save(); });
+$('pReload').addEventListener('click', () => views[S.panel.tab]?.reload());
+$('pBack').addEventListener('click', () => { const w = views[S.panel.tab]; if (w?.canGoBack()) w.goBack(); });
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'g') { e.preventDefault(); S.panel.open ? $('pClose').click() : showPanel('grok'); } });
+
+
+
+/* ---------- agent office ---------- */
+// One robot per assistant at its desk. The ring shows the current task; the bar shows the whole queue.
+const SCENE = `<svg class="scene" viewBox="0 0 240 150" aria-hidden="true">
+  <ellipse cx="120" cy="140" rx="105" ry="9" fill="var(--c)" opacity=".12"/>
+  <rect x="34" y="72" width="26" height="52" rx="6" fill="#0b1f2a" stroke="var(--c)" stroke-opacity=".35"/>
+  <g class="bot">
+    <rect x="52" y="82" width="38" height="34" rx="10" fill="#10303e" stroke="var(--c)" stroke-width="1.5"/>
+    <rect x="62" y="92" width="18" height="6" rx="3" fill="var(--c)" opacity=".5"/>
+    <g class="head">
+      <line class="ant" x1="71" y1="40" x2="71" y2="30" stroke="var(--c)" stroke-width="2"/><circle class="ant" cx="71" cy="28" r="3.5" fill="var(--c)"/>
+      <rect x="50" y="40" width="44" height="36" rx="12" fill="#123848" stroke="var(--c)" stroke-width="1.5"/>
+      <rect x="58" y="50" width="30" height="16" rx="7" fill="#04121a"/>
+      <circle class="eye" cx="70" cy="58" r="3.2" fill="var(--c)"/><circle class="eye" cx="82" cy="58" r="3.2" fill="var(--c)"/>
+    </g>
+    <path class="armL" d="M86 92 q14 6 22 16" stroke="var(--c)" stroke-width="4" stroke-linecap="round" fill="none" opacity=".7"/>
+    <path class="armR" d="M88 96 q16 6 28 14" stroke="var(--c)" stroke-width="4" stroke-linecap="round" fill="none"/>
+  </g>
+  <rect x="30" y="116" width="184" height="7" rx="3" fill="#0f2c3a" stroke="var(--c)" stroke-opacity=".6"/>
+  <rect x="40" y="123" width="5" height="18" fill="#0f2c3a"/><rect x="200" y="123" width="5" height="18" fill="#0f2c3a"/>
+  <rect x="104" y="110" width="36" height="5" rx="2" fill="var(--c)" opacity=".45"/>
+  <rect x="166" y="98" width="6" height="18" fill="#0f2c3a"/>
+  <g class="screen"><rect x="132" y="50" width="74" height="50" rx="5" fill="#04121a" stroke="var(--c)" stroke-width="1.5"/>
+    <clipPath id="clipS"><rect x="136" y="54" width="66" height="42"/></clipPath>
+    <g clip-path="url(#clipS)"><g class="code">
+      <rect x="140" y="58" width="40" height="3"/><rect x="146" y="66" width="48" height="3"/><rect x="146" y="74" width="30" height="3"/><rect x="140" y="82" width="44" height="3"/><rect x="146" y="90" width="36" height="3"/><rect x="140" y="98" width="46" height="3"/><rect x="146" y="106" width="28" height="3"/>
+    </g></g></g>
+  <text class="zz" x="96" y="38" fill="var(--c)" font-size="14" font-family="Chakra Petch">z z</text>
+  <g class="yay" fill="var(--c)"><circle cx="112" cy="40" r="3"/><circle cx="40" cy="36" r="2.5"/><circle cx="104" cy="22" r="2"/><circle cx="30" cy="58" r="2"/></g>
+</svg>`;
+
+const avgMs = k => { const a = (S.stats?.[k] || []).filter(x => x > 2000 && x < 15 * 60e3); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 45e3; };
+const fmt = ms => ms < 60e3 ? `~${Math.max(5, Math.round(ms / 5e3) * 5)} sec` : `~${Math.round(ms / 60e3)} min`;
+
+function buildOffice() {
+  $('pods').innerHTML = Object.entries(AGENTS).map(([k, a]) => `
+    <div class="pod idle" data-a="${k}" style="--c:${a.color}" role="button" tabindex="0" aria-label="Open ${a.name}">
+      <div class="ringwrap"><svg viewBox="0 0 120 120"><circle class="rbg" cx="60" cy="60" r="50"/><circle class="rfg" cx="60" cy="60" r="50" pathLength="100"/></svg>
+        <div class="rtxt"><b>0%</b><span>Idle</span></div></div>
+      ${SCENE.replace('clipS', 'clip' + k).replace('url(#clipS)', 'url(#clip' + k + ')')}
+      <h3>${a.name}</h3>
+      <p class="ptask"></p>
+      <div class="pbar"><i style="width:0"></i></div>
+      <p class="peta"></p>
+      <div class="pbtns"><button type="button" data-autorun aria-pressed="false">Auto: off</button><button type="button" data-startq>Start</button></div>
+    </div>`).join('');
+}
+function office() {
+  let working = 0, sumP = 0, n = 0;
+  for (const [k, a] of Object.entries(AGENTS)) {
+    const pod = document.querySelector(`.pod[data-a="${k}"]`); if (!pod) continue;
+    const q = S.agents[k] || [], cur = q.find(t => t.s === 'working'), waiting = q.filter(t => t.s === 'queued').length, done = q.filter(t => t.s === 'done').length;
+    const avg = avgMs(k), auto = !!S.autoRun?.[k];
+    let pct = 0, state = 'idle', label = 'Idle', task = 'Nothing to do \u2014 add a priority below.', eta = '';
+    if (cur) {
+      const el = Date.now() - (cur.started || Date.now());
+      pct = Math.min(95, Math.round(el / avg * 100));
+      if (live[k]) pct = Math.max(pct, Math.min(97, Math.round(55 + 42 * (1 - Math.exp(-live[k] / 900)))));   // climbs as the answer gets longer
+      state = 'working'; label = live[k] ? 'Writing' : 'Thinking'; task = cur.t; working++;
+      const left = Math.max(5e3, avg - el), more = auto ? waiting * avg : 0;
+      eta = `This task ${fmt(left)} left` + (waiting ? auto ? ` \u00b7 whole queue ${fmt(left + more)}` : ` \u00b7 ${waiting} waiting (turn on Auto)` : '');
+    } else if (justDone[k] && Date.now() - justDone[k] < 6000) {
+      pct = 100; state = 'done'; label = 'Done!'; task = (q.filter(t => t.s === 'done').at(-1) || {}).t || ''; eta = 'Answer saved to its card';
+    } else if (waiting) {
+      task = q.find(t => t.s === 'queued').t; label = 'Waiting'; eta = `${waiting} task${waiting === 1 ? '' : 's'} waiting \u00b7 about ${fmt(waiting * avg)} of work`;
+    } else if (q.length) { pct = 100; label = 'All done'; task = 'Queue finished.'; }
+    const proj = q.length ? Math.round((done + (cur ? pct / 100 : 0)) / q.length * 100) : 0;
+    if (q.length) { sumP += proj; n++; }
+    pod.className = 'pod ' + state;
+    pod.querySelector('.rfg').style.strokeDashoffset = 100 - pct;
+    pod.querySelector('.rtxt b').textContent = pct + '%';
+    pod.querySelector('.rtxt span').textContent = label;
+    pod.querySelector('.ptask').textContent = task;
+    pod.querySelector('.pbar i').style.width = proj + '%';
+    pod.querySelector('.peta').textContent = (q.length ? `Queue ${done}/${q.length} done (${proj}%)` : '') + (eta ? (q.length ? ' \u00b7 ' : '') + eta : '');
+    const ab = pod.querySelector('[data-autorun]'); ab.setAttribute('aria-pressed', auto); ab.textContent = 'Auto: ' + (auto ? 'on' : 'off');
+    pod.querySelector('[data-startq]').disabled = !!cur || !waiting;
+  }
+  $('teamLine').textContent = `${working} working \u00b7 team ${n ? Math.round(sumP / n) : 0}% through their queues`;
+}
+buildOffice();
+setInterval(office, 1000);
+$('pods').addEventListener('click', e => {
+  const pod = e.target.closest('.pod'); if (!pod) return; const k = pod.dataset.a;
+  if (e.target.closest('[data-autorun]')) { S.autoRun = S.autoRun || {}; S.autoRun[k] = !S.autoRun[k]; save(); office(); return; }
+  if (e.target.closest('[data-startq]')) { const t = S.agents[k].find(x => x.s === 'queued'); if (t) runTask(k, t); return; }
+  showPanel(k);
+});
+$('pods').addEventListener('keydown', e => { const pod = e.target.closest('.pod'); if (pod && e.target === pod && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showPanel(pod.dataset.a); } });
+$('startAll').addEventListener('click', () => {
+  S.autoRun = { grok: true, gpt: true, claude: true }; save();
+  for (const k of Object.keys(AGENTS)) { const q = S.agents[k]; const t = q.find(x => x.s === 'queued'); if (t && !q.some(x => x.s === 'working')) runTask(k, t); }
+  office();
+});
+
+/* ---------- repeating checklists ----------
+   Daily items uncheck each new day, weekly on Monday, monthly on the 1st. */
+function periodKeys(d = new Date()) {
+  const ymd = x => `${x.getFullYear()}-${x.getMonth() + 1}-${x.getDate()}`;
+  const mon = new Date(d); mon.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return { daily: ymd(d), weekly: ymd(mon), monthly: `${d.getFullYear()}-${d.getMonth() + 1}` };
+}
+function autoReset() {
+  const now = periodKeys(); S.resetAt = S.resetAt || {};
+  let changed = false;
+  for (const l of ['daily', 'weekly', 'monthly']) {
+    if (S.resetAt[l] && S.resetAt[l] !== now[l]) { S.lists[l].forEach(i => i.done = false); changed = true; }
+    if (S.resetAt[l] !== now[l]) { S.resetAt[l] = now[l]; changed = true; }
+  }
+  if (changed) { save(); render(); }
+}
+
+/* ---------- spoken briefing ---------- */
+function pickVoice() {
+  const v = speechSynthesis.getVoices().filter(x => /^en/i.test(x.lang));
+  return v.find(x => /Daniel|George|Ryan|Arthur|Oliver/.test(x.name)) || v.find(x => /en-GB/i.test(x.lang)) || v.find(x => x.default) || v[0];
+}
+function briefing() {
+  const h = new Date().getHours();
+  const parts = [(h < 5 ? 'Working late, I see.' : h < 12 ? 'Good morning.' : h < 17 ? 'Good afternoon.' : 'Good evening.') + ' It is ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.'];
+  const w = S.weather;
+  if (w) parts.push(`It's ${Math.round(w.temp)} degrees and ${WMO(w.code)[0].toLowerCase()} in ${w.place.split(',')[0]}, with a high of ${Math.round(w.days[0].hi)} and a low of ${Math.round(w.days[0].lo)}.`);
+  const open = S.lists.daily.filter(i => !i.done);
+  parts.push(open.length ? `You have ${open.length} item${open.length === 1 ? '' : 's'} left today. First up: ${open[0].t}.` : 'Your daily checklist is complete. Nicely done.');
+  const urgent = S.emails.filter(m => m.p === 'h');
+  if (urgent.length) parts.push(`${urgent.length} urgent email${urgent.length === 1 ? '' : 's'}, including ${urgent[0].sub} from ${urgent[0].from}.`);
+  const busy = Object.entries(S.agents).map(([k, q]) => [AGENTS[k].name, q.filter(t => t.s !== 'done').length]).filter(x => x[1]);
+  if (busy.length) parts.push('In the AI queue: ' + busy.map(([n, c]) => `${n} has ${c}`).join(', ') + '.');
+  return parts.join(' ');
+}
+function speak() {
+  if (!('speechSynthesis' in window)) { $('brief').textContent = briefing(); return; }
+  if (speechSynthesis.speaking) { speechSynthesis.cancel(); return; }
+  const u = new SpeechSynthesisUtterance(briefing());
+  const v = pickVoice(); if (v) u.voice = v;
+  u.rate = 1.02; u.pitch = .9;
+  u.onstart = () => { core.think(true); $('briefBtn').textContent = 'Stop'; };
+  u.onend = u.onerror = () => { core.think(false); $('briefBtn').textContent = 'Brief me'; };
+  speechSynthesis.speak(u);
+}
+$('briefBtn').addEventListener('click', speak);
+
+/* ---------- clock ---------- */
+function tick() {
+  const d = new Date();
+  $('clock').textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  $('date').textContent = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  const h = d.getHours(); $('greet').textContent = h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
+tick(); setInterval(tick, 15000);
+
+/* ---------- floating pixel dust ---------- */
+const dc = $('dust'), dx = dc.getContext('2d'); let P = [];
+function sizeDust() { dc.width = innerWidth * devicePixelRatio; dc.height = innerHeight * devicePixelRatio; P = Array.from({ length: Math.min(160, innerWidth / 7) }, () => ({ x: Math.random() * dc.width, y: Math.random() * dc.height, s: (Math.random() * 2 + 1) * devicePixelRatio, v: (Math.random() * .25 + .05) * devicePixelRatio, a: Math.random() * .6 + .15, ph: Math.random() * 6 })); }
+addEventListener('resize', sizeDust); sizeDust();
+function dust(t) {
+  dx.clearRect(0, 0, dc.width, dc.height);
+  for (const p of P) { p.y -= p.v; p.x += Math.sin(t / 2000 + p.ph) * .2; if (p.y < 0) { p.y = dc.height; p.x = Math.random() * dc.width; }
+    dx.fillStyle = `rgba(79,227,255,${p.a * (.6 + .4 * Math.sin(t / 700 + p.ph))})`; dx.fillRect(p.x, p.y, p.s, p.s); }
+  if (!reduce) requestAnimationFrame(dust);
+}
+requestAnimationFrame(dust);
+
+/* ---------- 3D core ---------- */
+const core = { think() {} };
+if (window.THREE) try {
+  const cv = $('core'), R = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+  R.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(45, 1, .1, 100); cam.position.z = 7.2;
+  const grp = new THREE.Group(); scene.add(grp);
+  const dotTex = () => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.25, 'rgba(140,240,255,.9)'); r.addColorStop(1, 'rgba(0,120,200,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); };
+  const tex = dotTex();
+  const pts = (geo, size, color, opacity = 1) => new THREE.Points(geo, new THREE.PointsMaterial({ size, map: tex, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const N = 2600, pos = new Float32Array(N * 3), base = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) { const y = 1 - i / (N - 1) * 2, r = Math.sqrt(1 - y * y), th = i * 2.39996; base[i*3] = Math.cos(th) * r * 2; base[i*3+1] = y * 2; base[i*3+2] = Math.sin(th) * r * 2; }
+  pos.set(base);
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const sphere = pts(sg, .07, 0x7ff0ff); grp.add(sphere);
+  const ico = new THREE.Mesh(new THREE.IcosahedronGeometry(.9, 1), new THREE.MeshBasicMaterial({ color: 0x4fe3ff, wireframe: true, transparent: true, opacity: .35 })); grp.add(ico);
+  const glow = pts(new THREE.IcosahedronGeometry(.9, 1), .16, 0xffffff); grp.add(glow);
+  const rings = [];
+  [[2.7, 0x4fe3ff, 1.2, .3], [3.1, 0xff6b5a, .5, -.6], [3.5, 0x1aa6d6, 1.9, .9]].forEach(([r, c, rx, ry]) => {
+    const n = 420, p = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; p[i*3] = Math.cos(a) * r; p[i*3+1] = Math.sin(a) * r; p[i*3+2] = (Math.random() - .5) * .06; }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+    const m = pts(g, .05, c, .8); m.rotation.x = rx; m.rotation.y = ry; grp.add(m); rings.push(m);
+  });
+  const M = 900, op = new Float32Array(M * 3); for (let i = 0; i < M; i++) { const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = 3.8 + Math.random() * 2.5, s = Math.sqrt(1 - u * u); op[i*3] = Math.cos(a) * s * r; op[i*3+1] = u * r; op[i*3+2] = Math.sin(a) * s * r; }
+  const og = new THREE.BufferGeometry(); og.setAttribute('position', new THREE.BufferAttribute(op, 3));
+  const outer = pts(og, .035, 0x9feaff, .6); scene.add(outer);
+  let thinking = 0, target = 0, mx = 0, my = 0, running = false;
+  addEventListener('pointermove', e => { mx = e.clientX / innerWidth - .5; my = e.clientY / innerHeight - .5; });
+  const size = () => { const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return; R.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
+  const coreObs = new ResizeObserver(size); coreObs.observe(cv); size();
+  function loop(ms) {
+    const t = ms / 1000; thinking += (target - thinking) * .05;
+    const amp = .08 + thinking * .25, spd = 1 + thinking * 3;
+    for (let i = 0; i < N; i++) { const bx = base[i*3], by = base[i*3+1], bz = base[i*3+2];
+      const w = 1 + amp * Math.sin(bx * 2.1 + t * 1.7 * spd) * Math.cos(by * 2.3 + t * 1.3 * spd) * Math.sin(bz * 1.9 + t * spd);
+      pos[i*3] = bx * w; pos[i*3+1] = by * w; pos[i*3+2] = bz * w; }
+    sg.attributes.position.needsUpdate = true;
+    sphere.rotation.y = t * .15 * spd; ico.rotation.x = t * .4 * spd; ico.rotation.y = -t * .3 * spd; glow.rotation.copy(ico.rotation);
+    const pulse = 1 + Math.sin(t * 3 * spd) * .06 * (1 + thinking * 2); ico.scale.setScalar(pulse); glow.scale.setScalar(pulse);
+    rings.forEach((r, i) => r.rotation.z = t * (.2 + i * .12) * (i % 2 ? -1 : 1) * spd);
+    outer.rotation.y = t * .03; outer.rotation.x = t * .01;
+    grp.rotation.x += (my * .5 - grp.rotation.x) * .05; grp.rotation.y += (mx * .8 - grp.rotation.y) * .05;
+    R.render(scene, cam);
+    if (!reduce || thinking > .01 || target) requestAnimationFrame(loop); else running = false;
+  }
+  running = true; requestAnimationFrame(loop);
+  core.think = on => { target = on ? 1 : 0; $('hudSys').textContent = on ? 'Processing\u2026' : 'Systems nominal'; if (!running) { running = true; requestAnimationFrame(loop); } };
+} catch (e) { $('hudSys').textContent = '3D view unavailable on this device'; }
+
+/* ---------- boot ---------- */
+(async () => {
+  if (!cc) { $('sync').textContent = 'Open this with the Start file, not directly in a browser.'; render(); return; }
+  try { const v = await cc.load(); if (v && v.lists) S = { ...SAMPLE(), ...v, sample: false, panel: v.panel || SAMPLE().panel }; } catch (e) {}
+  ready = true; $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer';
+  if (WEB) {
+    document.body.classList.add('web');
+    $('cmdNote').textContent = 'Your prompt is copied and the assistant\u2019s app opens. Paste it there.';
+    $('aiNote').textContent = 'Copy & open a task, then paste the answer back here';
+  }
+  autoReset(); setInterval(autoReset, 60e3);
+  render(); panel();
+  if (S.useGPS !== false) locate(); else refreshWx();
+  setInterval(refreshWx, 30 * 60e3);
+})();
+}

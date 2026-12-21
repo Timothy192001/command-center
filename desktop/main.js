@@ -1,0 +1,141 @@
+// Command Center — desktop app.
+// The dashboard runs in this window; Grok, ChatGPT and Claude run in a side panel
+// as their real websites, signed in with your own accounts (no API keys).
+const { app, BrowserWindow, ipcMain, session, clipboard, net, shell, webContents } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs/promises");
+
+const PARTITION = "persist:ai"; // keeps you signed in between launches
+const STATE = () => path.join(app.getPath("userData"), "state.json");
+
+// Hosts the dashboard itself may fetch (weather + location lookup).
+const FETCH_OK = ["api.open-meteo.com", "geocoding-api.open-meteo.com", "api.bigdatacloud.net", "get.geojs.io", "ipapi.co"];
+
+// Present as a normal Chrome browser so the AI sites load as usual.
+function cleanUA(ua) {
+  return ua.replace(/\sElectron\/\S+/, "").replace(/\scommand-center\/\S+/i, "");
+}
+
+let win;
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1600,
+    height: 1000,
+    minWidth: 900,
+    minHeight: 600,
+    backgroundColor: "#03080d",
+    title: "Command Center",
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true,
+    },
+  });
+  win.loadFile(path.join(__dirname, "..", "index.html"));
+
+  // Dashboard links (e.g. weather credits) open in the normal browser.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+}
+
+app.whenReady().then(() => {
+  const ai = session.fromPartition(PARTITION);
+  ai.setUserAgent(cleanUA(ai.getUserAgent()));
+  // AI sites may ask for the mic or notifications; only allow clipboard + notifications quietly.
+  ai.setPermissionRequestHandler((_wc, perm, cb) => cb(["clipboard-sanitized-write", "clipboard-read", "notifications", "fullscreen"].includes(perm)));
+
+  // The dashboard window may use your location for the weather.
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === "geolocation"));
+
+  createWindow();
+  app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && createWindow());
+});
+
+app.on("window-all-closed", () => process.platform !== "darwin" && app.quit());
+
+// Lock down every embedded panel: no Node, fixed partition, popups (sign-in) stay in-app.
+app.on("web-contents-created", (_e, contents) => {
+  contents.on("will-attach-webview", (_ev, prefs, params) => {
+    delete prefs.preload;
+    prefs.nodeIntegration = false;
+    prefs.contextIsolation = true;
+    params.partition = PARTITION;
+  });
+  if (contents.getType() === "webview") {
+    contents.setWindowOpenHandler(({ url }) => {
+      // Sign-in popups (X, Google, Apple, Microsoft) open as small in-app windows.
+      if (/^https:\/\//.test(url)) {
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            width: 520, height: 720, autoHideMenuBar: true, backgroundColor: "#ffffff",
+            webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false },
+          },
+        };
+      }
+      return { action: "deny" };
+    });
+  }
+});
+
+// ---------- bridge for the dashboard ----------
+ipcMain.handle("state:load", async () => {
+  try { return JSON.parse(await fs.readFile(STATE(), "utf8")); } catch { return null; }
+});
+
+ipcMain.handle("state:save", async (_e, data) => {
+  await fs.mkdir(path.dirname(STATE()), { recursive: true });
+  await fs.writeFile(STATE() + ".tmp", JSON.stringify(data));
+  await fs.rename(STATE() + ".tmp", STATE());
+  return true;
+});
+
+ipcMain.handle("clipboard:read", () => clipboard.readText());
+
+ipcMain.handle("net:json", async (_e, url) => {
+  const u = new URL(url);
+  if (u.protocol !== "https:" || !FETCH_OK.includes(u.hostname)) throw new Error("Blocked host");
+  const res = await net.fetch(url);
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
+});
+
+// Find the chat box on the AI site and focus it. Runs inside the AI page.
+const FOCUS_INPUT = `(() => {
+  const vis = el => { const r = el.getBoundingClientRect(); return r.width > 40 && r.height > 10 && getComputedStyle(el).visibility !== 'hidden'; };
+  const cands = [...document.querySelectorAll('textarea:not([disabled]), [contenteditable="true"], div[role="textbox"]')].filter(vis);
+  const el = cands.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
+  if (!el) return false;
+  el.focus();
+  if (el.tagName === 'TEXTAREA') el.select(); else document.execCommand('selectAll', false, null);
+  return true;
+})()`;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Types a prompt into the panel's chat box and presses Enter, like you would.
+ipcMain.handle("panel:send", async (_e, { id, text, submit = true }) => {
+  const wc = webContents.fromId(id);
+  if (!wc || wc.isDestroyed()) return { ok: false, reason: "That panel isn't open yet." };
+  let found = false;
+  for (let i = 0; i < 20 && !found; i++) {
+    wc.focus();
+    try { found = await wc.executeJavaScript(FOCUS_INPUT, true); } catch { found = false; }
+    if (!found) await sleep(750);
+  }
+  if (!found) return { ok: false, reason: "Couldn't find the chat box. Make sure you're signed in on the panel, then try again." };
+  wc.insertText(text);
+  if (submit) {
+    await sleep(350);
+    wc.sendInputEvent({ type: "keyDown", keyCode: "Return" });
+    wc.sendInputEvent({ type: "char", keyCode: "\r" });
+    wc.sendInputEvent({ type: "keyUp", keyCode: "Return" });
+  }
+  return { ok: true };
+});

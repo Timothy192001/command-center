@@ -1,0 +1,14 @@
+{
+  "name": "command-center",
+  "productName": "Command Center",
+  "version": "2.0.0",
+  "private": true,
+  "description": "A personal command center dashboard with Grok, ChatGPT and Claude side panels.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}
