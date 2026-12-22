@@ -1,5 +1,6 @@
 // The dashboard itself: what is saved on this device, the shared project board, the assistants' queues,
 // the weather and the lists. hud.js puts it on the three screens and lets Jarvis talk about it.
+'use strict';      // also keeps the functions in here to themselves
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

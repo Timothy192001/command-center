@@ -2,6 +2,7 @@
 // and the conversation with Jarvis and the robots. What there is to show comes from app.js, what is said
 // from jarvis.js, and hearing and speaking from voice.js. The 3D is in neural.js, office.js and orb.js;
 // on a device without 3D the same things are there as plain buttons.
+'use strict';      // also keeps the functions in here to themselves
 {
 const $ = id => document.getElementById(id), { esc, WEB } = App, S = () => App.state;
 const main = $('main'), pager = $('pager'), sheet = $('sheet'), voiceBox = $('voice');
@@ -24,7 +25,7 @@ function mark(id) {
 }
 function settle() {
   const at = PAGES[Math.round(pager.scrollLeft / pager.clientWidth)] || page;
-  gliding = false; if (at !== page) mark(at);
+  gliding = false; near(); if (at !== page) mark(at);
   for (const id of PAGES) pageOf(id).inert = id !== page;
   const hash = page === 'neural' ? '' : '#' + page;
   if (document.getElementById(location.hash.slice(1))?.closest('.page') !== pageOf(page)) history.replaceState(null, '', hash || location.pathname + location.search);
@@ -32,11 +33,15 @@ function settle() {
 }
 function goto(id, now = STILL) {
   if (!PAGES.includes(id)) return;
-  pageOf(id).inert = false; gliding = true; mark(id); closeDrawer();
+  pageOf(id).inert = false; gliding = true; near(); mark(id); closeDrawer();
   pager.scrollTo({ left: pageOf(id).offsetLeft, behavior: now ? 'instant' : 'smooth' });
   clearTimeout(restT); if (now) settle(); else restT = setTimeout(settle, 800);
 }
 const step = dir => goto(PAGES[PAGES.indexOf(page) + dir]);
+// A swipe leads to the next page. A very quick one would carry some browsers past it, in spite of scroll-snap-stop,
+// so until the strip rests again, a page further away than the next one is no place to stop at.
+const near = at => PAGES.forEach((id, i) => { pageOf(id).style.scrollSnapAlign = at === undefined || Math.abs(i - at) < 2 ? '' : 'none'; });
+for (const type of ['touchstart', 'wheel']) pager.addEventListener(type, () => { if (!gliding) near(PAGES.indexOf(page)); }, { passive: true });
 pager.addEventListener('scroll', () => {
   const at = PAGES[Math.round(pager.scrollLeft / pager.clientWidth)];
   if (!gliding && at && at !== page) mark(at);
@@ -568,7 +573,7 @@ function openSettings(at) {
         <div class="set"><label for="aiKey">API key</label><input id="aiKey" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${esc(Object.values(P)[0].hint)}"></div>
         <div class="chips"><button type="button" id="aiSave">Check and save the key</button></div>`}
       <p class="note" id="aiNoteSet" role="status"></p>
-      <p class="note">The key stays on this device. It is never put in projects.json, in an export or on GitHub, and it is only sent to the company it belongs to. An open question goes there together with a summary of this dashboard, and they bill it to your key.</p>
+      <p class="note">The key stays on this device. It is never put in projects.json, in an export or on GitHub, and it is only sent to the company it belongs to.${WEB ? ' Other sites at the same web address, such as your own other GitHub pages, could read it, so give it a spending limit.' : ''} An open question goes there together with a summary of this dashboard, and they bill it to your key.</p>
       <h3 id="setAbout">This app</h3>
       <p class="note">${!WEB ? 'Runs from the files on this computer.' : navigator.serviceWorker?.controller ? 'Saved on this device, so it opens without internet too. A new version loads by itself when you come back to the app.' : 'It saves itself for offline use as soon as it has loaded once over the internet.'} Version ${esc(VERSION)}.</p>`,
       ready: wire };
@@ -648,8 +653,8 @@ App.ready.then(() => {
     pageOf('neural').addEventListener('pointerdown', () => { $('hint').classList.add('gone'); frame(); }, { once: true });
     frame();
   }
-  // The office is built while nothing else is going on, so that the first swipe to it finds it ready.
-  setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { if (!document.hidden) startOffice(); }), 3500);
+  // The office is next to the front screen. It is built while nothing else is going on, so that the first swipe to it finds it ready.
+  setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { if (!document.hidden && page === 'neural') { startOffice(); engines(); } }), 3500);
 });
 navigator.serviceWorker?.addEventListener('controllerchange', systems);
 // For the tests, and for looking around in the console.

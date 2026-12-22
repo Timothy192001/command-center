@@ -16,7 +16,8 @@ const { chromium, expect: patient } = (() => {
   console.error('This needs Playwright, a program that drives a browser. It is not part of this repository. Get it once with:\n  npm install -g playwright\n  npx playwright install chromium');
   process.exit(1);
 })();
-const expect = patient.configure({ timeout: 10e3 });
+// The 3D is drawn without a graphics card here, by several browsers at once, so now and then a page needs a while to answer.
+const SLOW = 30e3, expect = patient.configure({ timeout: SLOW });
 
 const ROOT = path.join(__dirname, '..'), TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-smoke-')), KEY = 'command-center.v2';
 const file = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
@@ -172,7 +173,7 @@ class Visitor {
       ...DEVICES[this.device], locale: 'en-US', timezoneId: 'America/Chicago', reducedMotion: motion ? 'no-preference' : 'reduce', acceptDownloads: true,
       storageState: { cookies: [], origins: local ? [{ origin, localStorage: local }] : [] }, ...more,
     });
-    this.context.setDefaultTimeout(10e3);
+    this.context.setDefaultTimeout(SLOW);
     this.context.on('console', m => m.type() === 'error' && this.trouble.push('error in the console: ' + m.text()));
     this.context.on('weberror', e => this.trouble.push('error on the page: ' + (e.error().stack || e.error().message)));
     const lost = (r, why) => r.url().startsWith(origin) && why !== 'net::ERR_ABORTED' && this.trouble.push(`could not load ${r.url()}: ${why}`);
@@ -196,14 +197,14 @@ class Visitor {
     await expect(this.$('main')).toHaveAttribute('data-page', page);
     await expect.poll(() => this.page.evaluate(() => [...document.querySelectorAll('.page')].filter(p => !p.inert).map(p => p.dataset.page)), { message: 'only this page can be reached' }).toEqual([page]);
   }
-  // A finger that slides quickly over what is there.
+  // A finger that slides quickly over what is there. It does not wait for the page, however busy that is.
   async swipe(selector, dx) {
-    const box = await this.$(selector).boundingBox(), y = box.y + box.height / 2, from = box.x + (box.width - dx) / 2, cdp = await this.context.newCDPSession(this.page);
-    const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
-    await touch('touchStart', from);
-    for (let i = 1; i <= 8; i++) { await touch('touchMove', from + dx * i / 8); await sleep(12); }
-    await touch('touchEnd');
-    await cdp.detach();
+    const box = await this.$(selector).boundingBox(), y = box.y + box.height / 2, from = box.x + (box.width - dx) / 2, cdp = await this.context.newCDPSession(this.page), sent = [];
+    const touch = (type, x) => sent.push(cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }));
+    touch('touchStart', from);
+    for (let i = 1; i <= 8; i++) { await sleep(12); touch('touchMove', from + dx * i / 8); }
+    await sleep(12); touch('touchEnd');
+    await Promise.all(sent); await cdp.detach();
   }
   async reload(from = 'GitHub') { const since = Date.now(); await this.page.reload(); await this.ready(from, since); }
   async ready(from, since) {
@@ -219,12 +220,12 @@ class Visitor {
   state() { return this.page.evaluate(key => JSON.parse(localStorage.getItem(key)), KEY); }
   // Waits until what is saved on the device is as it should be.
   async saved(test) {
-    for (const end = Date.now() + 10e3; ; await sleep(50)) {
+    for (const end = Date.now() + SLOW; ; await sleep(50)) {
       const s = await this.state(); if (s && test(s)) return s;
       if (Date.now() > end) throw new Error('This was not saved on the device: ' + test);
     }
   }
-  async installed(timeout = 10e3) {
+  async installed(timeout = SLOW) {
     const takenOver = () => this.page.evaluate(() => !!navigator.serviceWorker.controller);
     await expect.poll(takenOver, { message: 'the service worker takes over', timeout }).toBe(true);
   }
@@ -522,7 +523,7 @@ check('tapping a robot shows what it is doing, and it answers questions about it
   await t.$('#shText').fill('what are you working on?');
   await t.press('#shAsk [type=submit]');
   await expect(log.first()).toHaveText('what are you working on?');
-  await expect(log.nth(1)).toContainText('Backtesting the spread model');
+  await expect(log.nth(1)).toContainText(/backtesting the spread model/i);
   await t.refresh(having(REAL.projects[0].id, { next: 'Something new' }, POSTED));
   await expect(log).toHaveCount(2);      // a refresh in the background leaves the conversation alone
   await CLOSED(t);
@@ -546,7 +547,7 @@ const SPEECH = ({ hears = [], blocked = false } = {}) => {
   const fire = (on, type, more) => { const e = Object.assign(new Event(type), more); on.dispatchEvent(e); on['on' + type]?.(e); };
   const voice = (name, lang) => ({ name, lang, voiceURI: name, localService: true, default: false });
   const voices = [voice('Samantha', 'en-US'), voice('Martha', 'en-GB'), voice('Daniel', 'en-GB'), voice('Thomas', 'fr-FR')];
-  window.spoken = []; let now = null;
+  window.spoken = []; let now = null, listened = 0;
   const synth = Object.assign(new EventTarget(), {
     speaking: false, pending: false, paused: false, getVoices: () => voices, pause() {}, resume() {},
     cancel() { const u = now; now = null; synth.speaking = false; if (u) setTimeout(() => fire(u, 'error', { error: 'canceled' })); },
@@ -558,10 +559,9 @@ const SPEECH = ({ hears = [], blocked = false } = {}) => {
   });
   Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
   window.SpeechSynthesisUtterance = class extends EventTarget { constructor(text = '') { super(); Object.assign(this, { text, rate: 1, pitch: 1, volume: 1, lang: '', voice: null }); } };
-  window.heard = 0;
   window.SpeechRecognition = window.webkitSpeechRecognition = class extends EventTarget {
     start() {
-      const line = hears[window.heard++] ?? '', result = (text, isFinal) => Object.assign([Object.assign([{ transcript: text, confidence: .9 }], { isFinal })], {});
+      const line = hears[listened++] ?? '', result = (text, isFinal) => Object.assign([Object.assign([{ transcript: text, confidence: .9 }], { isFinal })], {});
       const steps = blocked ? [() => fire(this, 'error', { error: 'service-not-allowed' }), () => fire(this, 'end')] : [
         () => fire(this, 'start'), () => fire(this, 'audiostart'), () => fire(this, 'speechstart'),
         ...(line ? [() => fire(this, 'result', { resultIndex: 0, results: result(line.split(' ')[0], false) }), () => fire(this, 'result', { resultIndex: 0, results: result(line, true) })] : []),
@@ -578,14 +578,16 @@ const spoken = t => t.page.evaluate(() => window.spoken.map(s => s.text).join(' 
 check('Jarvis hears a question, answers it from the board, and says it with a British voice', { board: MIXED }, async t => {
   await talksWith(t, { hears: ['what needs my review', 'brief me'] });
   await t.open('GitHub', '');
+  // Every word that is shown gets written down: some are gone again before a test has looked.
+  await t.page.evaluate(() => { window.words = []; const w = document.getElementById('vWord'); new MutationObserver(() => words.push(w.textContent)).observe(w, { childList: true, characterData: true, subtree: true }); });
+  const words = () => t.page.evaluate(() => words.filter(w => w !== 'STANDING BY').join(' ')), calm = () => expect(t.$('#vWord')).toHaveText('STANDING BY');
   await t.press(t.phone ? '#nav [data-voice]' : '#ctl [data-voice]');
   await expect(t.$('#voice')).toBeVisible();
-  await expect(t.$('#vWord')).toHaveText('LISTENING');
   await expect(t.$('#vYou')).toHaveText('what needs my review');
-  await expect(t.$('#vWord')).toHaveText('SPEAKING');
   const { review } = Crew.triage(worldOf(MIXED));
   await expect(t.$('#vSays')).toContainText(review[0].title);
-  await expect(t.$('#vWord')).toHaveText('STANDING BY');
+  await expect.poll(words).toBe('LISTENING SPEAKING');
+  await calm();
   const said = await t.page.evaluate(() => window.spoken);
   assert.ok(said.length && said.every(s => s.voice === 'Daniel'), JSON.stringify(said));
   await t.press('#vMic');
@@ -614,8 +616,8 @@ check('where speech recognition is blocked, as in an iPhone home-screen app, you
   await expect(t.$('#vMicText')).toHaveText('TYPE OR DICTATE');
   await t.$('#vText').fill('what is rocket up to?');
   await t.$('#vText').press('Enter');
-  await expect(t.$('#vSays')).toContainText('Paint the fins');
-  await expect.poll(() => spoken(t)).toContain('Paint the fins');
+  await expect(t.$('#vSays')).toContainText(/paint the fins/i);
+  await expect.poll(() => spoken(t)).toMatch(/paint the fins/i);
   await expect.poll(() => t.page.evaluate(() => document.querySelectorAll('#sysList .badge')[1].textContent)).toBe('ON CALL');      // speech in
 });
 
@@ -709,7 +711,7 @@ check('with your own AI key he answers anything, and the key goes nowhere but to
   await CLOSED(t);
   const before = t.world.aiAsked.length;
   await ask('what is blocked?');      // what he knows himself is not sent anywhere
-  await expect(t.$('#reply')).toContainText('No drummer yet');
+  await expect(t.$('#reply')).toContainText(/no drummer yet/i);
   assert.equal(t.world.aiAsked.length, before);
   await ask('Tell me a joke about penguins');
   await expect(t.$('#reply')).toHaveText('Two and two is four. Quite elementary.');

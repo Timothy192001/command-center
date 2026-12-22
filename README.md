@@ -64,6 +64,7 @@ Spoken Content → Voices → English (UK)**: download **Daniel (Enhanced)** or 
 **Open questions (optional).** Without a key, a question Jarvis cannot answer from your dashboard is handed to Grok, ChatGPT or
 Claude with one tap. With your own API key (same settings) he answers those himself. The key stays on that device: it is never
 part of `projects.json`, an export or this repository, and it is only ever sent to the company it belongs to, who bill you for it.
+In a browser, other sites at the same web address (your own other GitHub pages) could read it too, so give the key a spending limit.
 
 ## The AI office
 
