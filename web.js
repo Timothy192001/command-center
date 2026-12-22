@@ -2,11 +2,12 @@
 // The desktop app provides window.cc itself (see desktop/preload.js); in a browser
 // this file provides the same functions using the browser's own storage and clipboard.
 if (!window.cc) {
-  const KEY = 'command-center.v2';
+  const KEY = 'command-center.v2'; let seen;      // seen: what this tab read or saved last
   window.cc = {
     web: true,
-    load: async () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } },
-    save: async data => { localStorage.setItem(KEY, JSON.stringify(data)); return true; },
+    load: async () => { try { return JSON.parse((seen = localStorage.getItem(KEY)) || 'null'); } catch (e) { return null; } },
+    save: async data => { const text = JSON.stringify(data); localStorage.setItem(KEY, text); seen = text; return true; },
+    behind: () => { try { return localStorage.getItem(KEY) !== seen; } catch (e) { return false; } },      // another tab has saved something since
     readClipboard: async () => { try { return await navigator.clipboard.readText(); } catch (e) { return ''; } },
     getJSON: async url => { const r = await fetch(url, { signal: AbortSignal.timeout?.(15e3) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); },
     // The copy of projects.json that was published with this page.
@@ -41,9 +42,9 @@ if (!window.cc) {
   addEventListener('input', e => typed.add(e.target), true);
   addEventListener('submit', e => { for (const f of e.target.elements) typed.delete(f); }, true);
   addEventListener('pointerdown', () => { tapped = Date.now(); }, true);
-  const FIELD = 'input:not([type=checkbox],[type=radio]),textarea';
+  const FIELD = 'input:not([type=checkbox],[type=radio]),textarea';      // what is left in a sheet after closing it doesn't count
   const inTheMiddle = since => tapped > since || !!document.querySelector('form.pform, dialog[open]') || !!document.activeElement?.matches(FIELD + ',select')
-    || [...document.querySelectorAll(FIELD)].some(f => typed.has(f) && f.value.trim());
+    || [...document.querySelectorAll(FIELD)].some(f => typed.has(f) && f.value.trim() && !f.closest('dialog'));
   async function newVersion() {
     const since = Date.now();
     try {
@@ -56,5 +57,6 @@ if (!window.cc) {
       location.reload();
     } catch (e) {}      // offline, or no way to remember that it reloaded: stay on this version
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) newVersion(); });
+  // A page that didn't start, because one of its files never arrived, gets another chance when you come back to it.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) if (document.readyState === 'complete' && !window.Hud?.up) location.reload(); else newVersion(); });
 }

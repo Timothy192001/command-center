@@ -153,3 +153,4 @@ that project is instead.
 | `node --test tests/*.test.mjs` | The rules of the board, the robots and the office, what Jarvis understands and answers, and the voice and key code. Runs before every publish. |
 | `node tests/smoke.cjs` | The whole app in a real browser, phone and desktop sizes (needs [Playwright](https://playwright.dev)). |
 | `node tests/desktop.cjs` | The desktop app (run `npm ci` in `desktop/` first; needs Playwright). |
+| `xvfb-run -a -s "-screen 0 1500x1100x24" node tests/webkit.cjs` | The page in WebKit, the engine of every browser on an iPhone (Linux only; needs the package `webkit2gtk-driver`). |

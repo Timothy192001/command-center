@@ -82,7 +82,8 @@ class World {
   // github: 'on', 'off' (cannot be reached), 'silent' (never answers) or 'limited' (too many questions from this address).
   // font: 'on' or 'silent'. down: no internet at all. outside: answers that differ from OUTSIDE.
   // ai: what the company your key belongs to answers (at KEY_HOST), or a number for an error. aiAsked: what it was sent. aiTakes: how long it thinks.
-  reset(board) { Object.assign(this, { board, site: {}, github: 'on', font: 'on', down: false, outside: {}, asked: [], strangers: [], missing: [], ai: '', aiAsked: [], aiTakes: 0 }); }
+  // slow: how long a file of the site takes, in milliseconds. A list is for one request each, and after that it is quick again.
+  reset(board) { Object.assign(this, { board, site: {}, github: 'on', font: 'on', down: false, outside: {}, asked: [], strangers: [], missing: [], ai: '', aiAsked: [], aiTakes: 0, slow: {} }); }
   unplug() { this.down = true; this.server.closeAllConnections(); }
 
   answer(req, res) {
@@ -132,8 +133,8 @@ class World {
     if (body === undefined && !name.includes('..')) try { body = fs.readFileSync(path.join(ROOT, name)); } catch (e) {}
     if (body === undefined) { this.missing.push(url.pathname); return send('Not found', '.html', {}, 404); }
     if (typeof body === 'number') return send('Try again later', '.html', {}, body);
-    const ETag = `"${crypto.createHash('md5').update(body).digest('hex')}"`, same = req.headers['if-none-match'] === ETag;
-    send(same ? undefined : body, path.extname(name), { 'Cache-Control': 'max-age=600', ETag }, same ? 304 : 200);
+    const ETag = `"${crypto.createHash('md5').update(body).digest('hex')}"`, same = req.headers['if-none-match'] === ETag, slow = this.slow[name];
+    setTimeout(() => send(same ? undefined : body, path.extname(name), { 'Cache-Control': 'max-age=600', ETag }, same ? 304 : 200), (Array.isArray(slow) ? slow.shift() : slow) || 0);
   }
 }
 // The server's certificate, made for this run only. The browser is told to accept this one and no other.
@@ -468,6 +469,7 @@ check('a swipe, the dots, the tabs and the arrow keys all lead from page to page
   await t.press(t.$('#dots i').nth(2));
   await t.on('projects');
   assert.match(t.page.url(), /#projects$/);
+  if (!t.phone) { await t.page.keyboard.press('PageDown'); await expect.poll(() => t.page.evaluate(() => document.getElementById('board').scrollTop), { message: 'the keys scroll it, without a click on the page first' }).toBeGreaterThan(200); }
   await t.reload();
   await t.on('projects');      // it opens where you were
 });
@@ -594,6 +596,16 @@ check('Jarvis hears a question, answers it from the board, and says it with a Br
   await t.press('#vMic');
   await expect(t.$('#vYou')).toHaveText('brief me');
   await expect(t.$('#vSays')).toContainText(/\d+\u00b0|degrees/);
+  // Hands-free he listens again after an answer. Until you say something, the answer and its buttons stay.
+  await calm();
+  await t.page.evaluate(() => { App.state.voice.handsfree = true; words.length = 0; });
+  await t.$('#vText').fill('write me a poem about the moon');
+  await t.$('#vText').press('Enter');
+  await expect.poll(words).toBe('SPEAKING LISTENING');
+  await calm();
+  await expect(t.$('#vYou')).toHaveText('write me a poem about the moon');
+  await expect(t.$('#vActs button').first()).toContainText('Send');
+  await t.page.evaluate(() => { App.state.voice.handsfree = false; });
   // Muted, he only writes.
   await t.press('#vMute');
   const before = (await t.page.evaluate(() => window.spoken)).length;
@@ -609,7 +621,7 @@ check('Jarvis hears a question, answers it from the board, and says it with a Br
 });
 
 check('a robot you turn away from stops listening, and does not answer in the next one\u2019s place', { board: POSTED }, async t => {
-  await talksWith(t, { hears: ['what are you working on', 'what are you working on'], slow: 2500 });
+  await talksWith(t, { hears: ['what are you working on', 'what are you working on', 'brief me'], slow: 2500 });
   await t.open('GitHub', '#office');
   const word = () => t.page.evaluate(() => Hud.voice.state), log = t.$('#shBody .log p');
   await t.press('#rlabels [data-robot="quant"]');
@@ -625,6 +637,14 @@ check('a robot you turn away from stops listening, and does not answer in the ne
   await t.press('#shMic');
   await expect(log.first()).toHaveText('what are you working on');
   await expect.poll(() => spoken(t)).not.toBe('');
+  if (t.phone) return;
+  // Next to the sheet the button for Jarvis is still there. He listens at the first tap, and hears it out.
+  await t.press('#ctl [data-voice]');
+  await expect(t.$('#sheet')).toBeHidden();
+  await sleep(1000);
+  assert.equal(await word(), 'listening');
+  await expect(t.$('#vYou')).toHaveText('brief me');
+  await expect(t.$('#vSays')).not.toBeEmpty();
 });
 
 check('where speech recognition is blocked, as in an iPhone home-screen app, you type or dictate and he still talks', async t => {
@@ -639,6 +659,15 @@ check('where speech recognition is blocked, as in an iPhone home-screen app, you
   await expect(t.$('#vSays')).toContainText(/paint the fins/i);
   await expect.poll(() => spoken(t)).toMatch(/paint the fins/i);
   await expect.poll(() => t.page.evaluate(() => document.querySelectorAll('#sysList .badge')[1].textContent)).toBe('ON CALL');      // speech in
+  // The keyboard's microphone never presses Enter. A pause sends what was said, unless you have left by then.
+  const before = await spoken(t), dictate = text => t.$('#vText').evaluate((el, text) => { el.value = text; el.dispatchEvent(Object.defineProperty(new InputEvent('input', { bubbles: true }), 'inputType', { value: 'insertDictationResult' })); }, text);      // Apple's own word for it
+  await dictate('what needs my review');
+  await expect(t.$('#vYou')).toHaveText('what needs my review');
+  await expect.poll(() => spoken(t)).not.toBe(before);
+  await dictate('add milk to my list');
+  await t.press('#vClose');
+  await sleep(2200);
+  assert.ok(!(await t.state()).lists.daily.some(i => /milk/i.test(i.t)) && !(await spoken(t)).includes('milk'), 'it was still carried out after closing');
 });
 
 check('a phone\u2019s keyboard never covers the box you type in', { only: 'phone' }, async t => {
@@ -695,6 +724,7 @@ check('the command bar answers right there, takes orders, and hands the rest to 
   await t.page.bringToFront();
   await t.press('#answerClose');
   await expect(t.$('#answer')).toBeHidden();
+  assert.equal(await t.page.evaluate(() => document.activeElement.id === 'prompt'), !t.phone, 'on a phone the keyboard would come up');
   // Straight to one of the assistants, with what is going on in front of the question.
   await t.$('#target').selectOption('claude');
   await t.press(t.$('#ctxBox'));
@@ -769,9 +799,11 @@ check('without 3D graphics everything is still there, as plain buttons', { board
   await CLOSED(t);
   await t.go('office');
   await expect(t.$('#rlabels [data-robot]')).toHaveCount(10);
-  await t.press('#rlabels [data-robot="ai-study-coach"]');
-  await expect(t.$('#shTitle')).toHaveText('AI Study Coach');
-  await CLOSED(t);
+  for (const [id, name] of [['jarvis', 'Jarvis'], ['claude', 'Claude Max'], ['ai-study-coach', 'AI Study Coach']]) {
+    await t.press(`#rlabels [data-robot="${id}"]`);
+    await expect(t.$('#shTitle')).toHaveText(name);
+    await CLOSED(t);
+  }
   await t.press(t.phone ? '#nav [data-voice]' : '#ctl [data-voice]');
   await expect(t.$('#vOrb')).toHaveClass(/flat/);
 });
@@ -1050,6 +1082,20 @@ check('Start takes the first task that waits, with its whole prompt, and none th
   }
 });
 
+check('you can hand out one task after the other, and it says so when there is none left', async t => {
+  t.world.board = { ...copy(SMALL), queues: { claude: [task('c1'), task('c2'), task('c3')] } };
+  await t.open();
+  const start = t.$('.pod[data-a="claude"] [data-startq]');
+  for (const id of ['c1', 'c2', 'c3']) {
+    const [tab] = await Promise.all([t.context.waitForEvent('page'), t.press(start)]);
+    await tab.close(); await t.page.bringToFront();
+    assert.equal(await t.clipboard(), task(id).prompt);
+  }
+  await expect(start).toBeDisabled();
+  await t.page.evaluate(() => Hud.act({ type: 'start', to: 'claude' }));      // a button in an answer from before
+  await expect(t.$('#toast')).toHaveText('Claude has no task waiting.');
+});
+
 const BUSY = { ...SMALL, queues: { jarvis: [task('j1', 'working')], chatgpt: [task('g1', 'done')], claude: [task('c1', 'working'), task('c2', 'done')] } };
 check('with everything running somewhere else or done there is nothing to start', { board: BUSY }, async t => {
   await t.open();
@@ -1111,6 +1157,29 @@ check('a deleted task stays away, and a task of my own stays, through refreshes 
   const now = (await rows.allTextContents()).join();
   assert.doesNotMatch(now, /Title of j1/);
   for (const s of ['Title of j2', 'Title of j3', 'My own']) assert.ok(now.includes(s), s);
+});
+
+check('open in two tabs, what is changed in one is not undone by the other', async t => {
+  await t.open();
+  const other = Object.assign(new Visitor(t.world, t.browser, t.device), { context: t.context, page: await t.context.newPage(), trouble: t.trouble });
+  await other.open();
+  await t.page.evaluate(() => { App.add('daily', 'Call Ann'); App.state.voice.name = 'Tim'; });
+  await other.saved(s => s.lists.daily.some(i => i.t === 'Call Ann'));
+  await expect(other.$('#items')).toContainText('Call Ann');
+  await other.refresh(having('garden', { next: 'Water' }));      // it saves something by itself
+  const s = await t.state(); assert.ok(s.lists.daily.some(i => i.t === 'Call Ann') && s.voice.name === 'Tim', JSON.stringify(s.lists.daily));
+  await t.shows('garden', { next: 'Water' });
+  // A tab that slept and never heard of the change catches up when you come back to it.
+  await other.page.evaluate(() => { window.asleep = true; addEventListener('storage', e => { if (window.asleep) e.stopImmediatePropagation(); }, true); });
+  await t.page.evaluate(() => { localStorage.setItem('command-center.v2', JSON.stringify({ ...App.state, emails: [{ id: 'm1', from: 'Ann', sub: 'Dinner?', p: 'h' }] })); });
+  await comeBack(other);
+  await expect(other.$('#mailList')).toContainText('Dinner?');
+});
+
+check('when the device has no room left to save something, it says so', { trouble: /quota/i }, async t => {
+  await t.open('GitHub', '');
+  await t.page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); }; App.add('daily', 'One too many'); });
+  await expect(t.$('#toast')).toContainText('couldn\u2019t save that');
 });
 
 check('a half-typed task survives a refresh in the background', async t => {
@@ -1189,17 +1258,84 @@ check('an error page from the site is neither shown nor saved in place of a good
   t.world.missing = [];
 });
 
+// What the workflow on GitHub does: a new version of the page, with its name in the two files that need it.
+const publish = (t, n, site = changed(n)) => {
+  for (const f of ['sw.js', 'index.html']) site[f] = (site[f] || file(f)).replaceAll('cc-dev', 'cc-' + n);
+  t.world.site = site;
+};
+const comeBack = t => t.page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
+check('an app that was left open loads a new version when you come back to it, but never while you are in the middle of something', { only: 'phone' }, async t => {
+  publish(t, 1);
+  await t.open('GitHub', '');
+  await t.installed();
+  // Things that were typed in a sheet that is closed again don't hold it up.
+  const open = what => t.page.evaluate(what => Hud.act(what), what);
+  await open({ type: 'settings' });
+  await t.$('#setName').fill('Tim');
+  await CLOSED(t);
+  await open({ type: 'robot', id: 'claude' });
+  await t.$('#shText').fill('what are you');
+  await CLOSED(t);
+  publish(t, 2);
+  await comeBack(t);
+  await expect(t.$('#mark')).toHaveText('2');
+  await expect.poll(() => t.page.evaluate(() => window.Hud?.up)).toBe(true);
+  await open({ type: 'settings' });
+  publish(t, 3);
+  await comeBack(t);
+  await expect(t.$('#toast')).toContainText('New version ready');
+  assert.deepEqual(await version(t), ['2', '2']);
+  await CLOSED(t);
+  await comeBack(t);
+  await expect(t.$('#mark')).toHaveText('3');
+});
+
+check('on a slow connection the files of two versions never mix', { trouble: OFFLINE, only: 'phone' }, async t => {
+  publish(t, 1);
+  await t.open();
+  await t.installed();
+  // The new page is there at once, but its app.js takes longer than a saved copy gets to step in. And an icon holds up the new version's own worker.
+  publish(t, 2);
+  t.world.slow = { 'app.js': 5500, 'icon-512.png': 60e3 };
+  await t.open();
+  assert.deepEqual(await version(t), ['2', '2']);
+  // Without internet there is still only the old version, and all of it.
+  await t.goOffline();
+  await t.open(null);
+  assert.deepEqual(await version(t), ['1', '1']);
+});
+
+check('a page that got an old file from the worker of an earlier version repairs itself', { only: 'phone' }, async t => {
+  // Up to version cc-3dd17f2b51 that worker knew these files, and did mix versions.
+  const FILES = "const FILES = ['./', 'index.html', 'app.js', 'board.js', 'web.js', 'projects.json', 'manifest.json', 'three.min.js', 'icon-192.png', 'icon-512.png'];", worker = file('sw.js').replace(/const FILES = \[[^\]]*\];/, FILES).replace('foreign.add(res)', 'res');
+  assert.ok(worker.includes(FILES) && !worker.includes('foreign.add'));
+  const before = { 'sw.js': worker, 'index.html': '<!DOCTYPE html><meta name="version" content="cc-dev"><title>Before</title><script src="board.js" defer></script><script src="web.js" defer></script><script src="app.js" defer></script>', 'board.js': 'window.Board = {};', 'app.js': 'document.title = "The app before this one";' };
+  for (const [how, slow] of [['the new worker takes over', { 'app.js': 5500 }], ['the new worker is held up', { 'app.js': [5500], 'icon-512.png': 60e3 }]]) {
+    publish(t, 1, { ...before });
+    const v = await new Visitor(t.world, t.browser, t.device).arrive(), up = () => v.page.evaluate(() => !!window.Hud?.up).catch(() => false);      // it may just be loading again
+    await v.page.goto(t.world.base.href);
+    await expect(v.page).toHaveTitle('The app before this one');
+    await v.installed();
+    publish(t, 2, {});
+    t.world.slow = slow;
+    await v.page.goto(t.world.base.href);
+    assert.equal(await up(), false, 'the old file is in use in this test');
+    if (how.endsWith('held up')) await expect(v.$('#toast')).toHaveText('Loading the new version\u2026');
+    await expect.poll(up, { message: how }).toBe(true);
+    v.trouble.length = 0; t.world.slow = {};
+    await v.open('GitHub', '');
+    assert.deepEqual(v.trouble, []);
+    await v.context.close();
+  }
+});
+
 check('a published update replaces the whole copy for offline use', { trouble: OFFLINE }, async t => {
-  const publish = n => {
-    t.world.site = changed(n);
-    for (const f of ['sw.js', 'index.html']) t.world.site[f] = (t.world.site[f] || file(f)).replaceAll('cc-dev', 'cc-' + n);
-  };
   const caches = () => t.page.evaluate(() => caches.keys());
-  publish(1);
+  publish(t, 1);
   await t.open();
   await t.installed();
   await expect.poll(caches).toEqual(['cc-1']);
-  publish(2);
+  publish(t, 2);
   await t.open();
   await expect.poll(caches, { message: 'only the new copy is kept' }).toEqual(['cc-2']);
   await t.goOffline();

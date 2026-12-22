@@ -5,7 +5,7 @@
 // This file is loaded twice: by Node as the test, and by the app, before its own code, as a stand-in
 // for the outside world. So nothing leaves this machine, and your real saved data is never opened.
 const assert = require('node:assert/strict'), fs = require('node:fs'), net = require('node:net'), os = require('node:os'), path = require('node:path');
-const { execSync, spawnSync } = require('node:child_process'), { pathToFileURL } = require('node:url');
+const { execSync, spawn, spawnSync } = require('node:child_process'), { pathToFileURL } = require('node:url');
 const ROOT = path.join(__dirname, '..'), DESKTOP = path.join(ROOT, 'desktop');
 
 /* ---------- inside the app ---------- */
@@ -67,15 +67,15 @@ async function test() {
   const quit = async () => { const was = app; app = null; if (was) await Promise.race([was.close().catch(() => {}), sleep(10e3)]); };
   // The switches make sure that nothing the stand-in misses can get out, let machines without a graphics card draw the 3D, and give
   // them a pretend microphone and camera. Whether the page may use those is still up to the app.
-  // With `dead`, the port of a server that never says anything, that is where every address leads.
-  const start = async dead => {
+  // With `dead`, the port of a server that never says anything, that is where every address leads. `there`: what shows that it is ready.
+  const start = async (dead, there = '#projGrid .proj') => {
     await quit();
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k))), CC_TEST_FOLDER: dir, ...(dead && { CC_TEST_DEAD: '1' }) };
     const args = ['-r', __filename, `--host-resolver-rules=MAP * ${dead ? '127.0.0.1:' + dead : '~NOTFOUND'}`, '--no-proxy-server', '--enable-unsafe-swiftshader', '--use-fake-device-for-media-stream', DESKTOP];
     app = await _electron.launch({ executablePath, env, args, chromiumSandbox: process.getuid?.() !== 0 });      // the root user has to do without the sandbox
     assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), path.join(dir, 'data'));
     page = await app.firstWindow(); page.setDefaultTimeout(15e3);
-    await page.locator('#projGrid .proj').first().waitFor();
+    await page.locator(there).first().waitFor();
   };
   // Most of this is about the projects page. The app opens on the front screen.
   const projectsPage = async () => { await page.locator('#tabs [data-goto=projects]').click(); await until('the projects page is there', () => page.evaluate(() => !document.getElementById('board').inert)); };
@@ -173,6 +173,35 @@ async function test() {
       await projectsPage();
       await until('the page shows it again', async () => (await card(first).locator('.pnext').textContent()) === 'Typed on the computer');
       assert.ok((await tasks('gpt').allTextContents()).some(t => t.includes('PRIVATE')));
+    });
+
+    await check('starting it a second time only brings the open window to the front', async () => {
+      const again = await new Promise(done => {
+        const p = spawn(executablePath, [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '-r', __filename, '--enable-unsafe-swiftshader', DESKTOP], { env: { ...process.env, CC_TEST_FOLDER: dir }, stdio: 'ignore' });
+        const late = setTimeout(() => { p.kill('SIGKILL'); done('it stays open next to the first one'); }, 15e3); p.on('exit', code => { clearTimeout(late); done(code); });
+      });
+      assert.equal(again, 0);
+      assert.equal(await inApp(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+      assert.ok(await page.evaluate(() => Hud.up), 'the first one goes on');
+    });
+
+    await check('with the assistants\u2019 panel over the whole window the 3D rests, and the front screen is there as soon as the panel is gone', async () => {
+      const frames = () => page.evaluate(() => Hud.scenes.neural.stats().frames), rests = async () => { const a = await frames(); await sleep(700); return await frames() === a; };
+      const names = () => page.evaluate(() => [...document.querySelectorAll('#dlabels [data-domain]')].filter(b => { const r = b.getBoundingClientRect(); return r.width > 20 && r.left >= 0 && r.right <= innerWidth && getComputedStyle(b).visibility === 'visible'; }).length);
+      await page.evaluate(() => Hud.goto('neural', true));
+      await page.locator('#opener').click();
+      await until('the 3D moves', async () => !await rests());
+      await page.locator('#pFull').click();
+      await until('the 3D rests', rests);
+      await until('it is saved', state(s => s.panel.open && s.panel.full));
+      await start(null, '#pFull');
+      await sleep(1500);
+      await page.locator('#pFull').click();
+      await until('the front screen shows its domains', async () => await names() >= 4);
+      await until('the 3D moves again', async () => !await rests());
+      await page.locator('#pClose').click();
+      await until('the panel is closed for the next checks', state(s => !s.panel.open && !s.panel.full));
+      await projectsPage();
     });
 
     await check('Export writes the file where I choose, and nothing when I cancel', async () => {

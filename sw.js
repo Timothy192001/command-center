@@ -24,18 +24,33 @@ function label(res) {
   return r;
 }
 const saved = async url => (await caches.open(VERSION)).match(url, { ignoreVary: true });
-// Only a normal, complete answer is worth keeping: never an error page, a redirect or another site's file.
-async function keep(url, res) {
+// Only a normal, complete answer is worth keeping: never an error page, a redirect or another site's file,
+// and nothing that belongs to another version.
+async function keep(url, res, fits = true) {
   if (res.status !== 200 || res.type !== 'basic' || res.redirected) return false;
   const copy = label(res.clone());                    // taken before the page starts reading it
+  if (!await fits) return false;
   await (await caches.open(VERSION)).put(url, copy);
   return true;
 }
 
+/* ---------- two versions never mix ----------
+   Right after publishing, the network already has the new version while this worker still has the old one.
+   A page that comes from the network then gets all its files from there, however long that takes, and none
+   of them end up among the copies here: the new version's own worker is on its way, and saves them all together. */
+const foreign = new WeakSet();                        // pages of another version
+let theirs = false, fitting = Promise.resolve(true);  // theirs: the page that was opened last is one. fitting: what the network has belongs to this version
+async function read(res) {
+  const its = res.status === 200 && /<meta name="version" content="([^"]+)"/.exec(await res.clone().text())?.[1];
+  if (its && its !== VERSION) foreign.add(res);
+  return res;
+}
+
 async function fetchFor(f) {
-  const res = await newest(f);
+  const res = await newest(f), url = address(f);
+  if (url === HOME && foreign.has(await read(res))) throw new Error('This version is not everywhere yet');
   // Some hosts send index.html on to ./, which is in the list anyway. Anything else missing: don't switch over, try again later.
-  if (!await keep(address(f), res) && !res.redirected) throw new Error(`${f}: ${res.status}`);
+  if (!await keep(url, res) && !res.redirected) throw new Error(`${f}: ${res.status}`);
 }
 // A file it can do without gets a moment, and is saved another time if that is not enough.
 const orNot = f => Promise.race([fetchFor(f).catch(() => {}), new Promise(r => setTimeout(r, PATIENCE / 2))]);
@@ -52,21 +67,23 @@ self.addEventListener('fetch', e => {
   const req = e.request, url = address(req.url), ours = OURS.includes(url);
   const page = req.mode === 'navigate' && new URL('./', url).href === HOME && /\/[^/.]*(\.html)?$/.test(url);
   if (req.method !== 'GET' || !(ours || page)) return;      // the browser handles the rest, sw.js included
-  const net = newest(req.url, req.redirect);
-  if (ours) e.waitUntil(net.then(res => keep(url, res)).catch(() => {}));      // the worker stays up until the copy is saved
-  else e.waitUntil(net.catch(() => {}));
-  const res = STEADY.test(url) ? saved(url).then(copy => copy || net) : answer(net, url, page);
-  e.respondWith(page ? res : res.then(label));
+  const asked = newest(req.url, req.redirect), net = page || url === HOME ? asked.then(read) : asked, own = net.then(res => !foreign.has(res), () => false);
+  if (page) fitting = own;
+  const fits = url === HOME ? own : fitting;
+  e.waitUntil(net.then(res => ours && keep(url, res, fits)).catch(() => {}));      // the worker stays up until the copy is saved
+  if (page) return e.respondWith(answer(net, url, page).then(res => { theirs = foreign.has(res); return res; }));
+  e.respondWith((theirs ? net : STEADY.test(url) ? saved(url).then(copy => copy || net) : answer(net, url)).then(label));
 });
 
-// Once the network has been too slow for one file, the files that go with it come from the saved
-// copies too. That is quicker, and it keeps an old page from getting newer scripts.
+// Once the network has been too slow for one file, or the page itself was a saved copy, the files that go
+// with it come from the saved copies too. That is quicker, and it keeps an old page from getting newer scripts.
+// The page itself always asks the network first.
 let slowUntil = 0;
 async function answer(net, url, page) {
-  const wait = new Promise(r => setTimeout(r, Date.now() < slowUntil ? 0 : PATIENCE, 'slow'));
+  const wait = new Promise(r => setTimeout(r, !page && Date.now() < slowUntil ? 0 : PATIENCE, 'slow'));
   const res = await Promise.race([net, wait]).catch(() => 'offline');
-  if (res.status < 400) return res;
+  if (res.status < 400) { if (page) slowUntil = 0; return res; }
   const copy = await saved(url) || (page && res === 'offline' && await saved(HOME));
-  if (copy && res === 'slow') slowUntil = Date.now() + 10e3;
+  if (copy && (page || res === 'slow')) slowUntil = Date.now() + 10e3;
   return copy || net;                                 // no copy: whatever the network says, however long it takes
 }

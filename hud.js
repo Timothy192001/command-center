@@ -3,6 +3,14 @@
 // from jarvis.js, and hearing and speaking from voice.js. The 3D is in neural.js, office.js and orb.js;
 // on a device without 3D the same things are there as plain buttons.
 'use strict';      // also keeps the functions in here to themselves
+// On a slow connection the worker of the version before this one may hand out its old copy of app.js, board.js or web.js, and with
+// those nothing in here starts. Then the page is loaded again: as soon as this version's own worker takes over, which has all the
+// files, or else once after 11 seconds, when the old one no longer hands out old copies.
+{
+  const again = own => { if (!window.Hud?.up) try { if (!own && sessionStorage.getItem('cc-again')) return; sessionStorage.setItem('cc-again', 1); location.reload(); } catch (e) {} };
+  navigator.serviceWorker?.addEventListener('controllerchange', () => again(true)); setTimeout(again, 11e3);
+  setTimeout(() => { const t = document.getElementById('toast'); if (!window.Hud?.up) { t.textContent = 'Loading the new version\u2026'; t.classList.add('show'); } }, 1500);
+}
 {
 const $ = id => document.getElementById(id), { esc, WEB } = App, S = () => App.state;
 const main = $('main'), pager = $('pager'), sheet = $('sheet'), voiceBox = $('voice');
@@ -240,7 +248,8 @@ function closeSheet() {
 }
 sheet.addEventListener('close', () => {
   const s = shown; shown = null; sheet.style.transform = ''; main.classList.remove('beside');
-  if (s?.kind === 'robot') { ended(); office?.focus(null); } else showing = false;
+  if (s?.kind === 'robot' && !s.left) ended(); else showing = false;
+  if (s?.kind === 'robot') office?.focus(null);
   if (s?.kind === 'domain') neural?.focus(null);
   if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
   frame();
@@ -327,7 +336,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-go],[data-start],[data-site],[data-howto]'); if (!b) return;
   const { go, start, site } = b.dataset;
   if (go) { const [type, id] = go.split(':'); act({ type, id }); }
-  else if (start) App.startNext(start);
+  else if (start) act({ type: 'start', to: start });
   else if (site) App.openSite(site);
   else { const r = App.world().robots.find(r => r.id === shown?.id); if (r) copy(Crew.howToPost(r), `Copied. Paste it to ${r.name}, and this desk shows what it is doing.`); }
 });
@@ -364,7 +373,7 @@ function act(d) {
     case 'brief': if (voiceBox.open) { respond('brief me', inVoice, true).then(again); break; } closeSheet(); goto('projects'); speakBrief(); break;      // on the voice screen it is simply his next answer
     case 'refresh': App.refresh().then(ok => App.toast(ok ? 'The newest board from GitHub is showing.' : 'GitHub didn\u2019t answer, so this is the last saved copy.')); break;
     case 'send': App.send(d.to, d.text); break;
-    case 'start': App.startNext(d.to); break;
+    case 'start': { const why = App.startNext(d.to); if (why) App.toast(why); break; }
     case 'queue': App.queue(d.to, d.text); break;
     case 'add': App.add(d.list, d.text); break;
     case 'tick': App.tick(d.list, d.id); break;
@@ -451,7 +460,7 @@ const voice = Voice.create({ recognition: WEB, transcribe: null, lang: 'en-US', 
 
 function openVoice(text) {
   voice.unlock(); closeDrawer();
-  if (sheet.open) { sheet.classList.remove('out'); sheet.close(); }
+  if (sheet.open) { quiet(); shown.left = true; sheet.classList.remove('out'); sheet.close(); }      // left: its conversation ends here, not when the browser gets round to telling that it closed
   if (!voiceBox.open) {
     const keys = document.activeElement?.matches(':focus-visible');
     voiceBox.showModal(); (keys ? $('vMic') : voiceBox).focus({ preventScroll: true });
@@ -463,25 +472,25 @@ function openVoice(text) {
   listen(inVoice);
 }
 function closeVoice() { if (voiceBox.open) voiceBox.close(); }
-voiceBox.addEventListener('close', () => { ended(); engines(); mooded(); });
-// Asks for what you say, and answers it.
-async function listen(place) {
+voiceBox.addEventListener('close', () => { clearTimeout(dictated); ended(); engines(); mooded(); });
+// Asks for what you say, and answers it. free: hands-free, so he listens by himself, and the last answer with its buttons stays until you say something.
+async function listen(place, free = false) {
   const how = voice.can().listen;
   if (how === 'typing' || how === 'no') {
     if (place === inVoice) { put($('vSays'), TYPE); buttons($('vActs'), STARTERS); }
     return (place === inVoice ? $('vText') : $('shText')).focus();
   }
   quiet(); const mine = turn;
-  if (place === inVoice) { put($('vYou'), ''); buttons($('vActs')); }
-  hearing = place;
+  if (place === inVoice && !free) { put($('vYou'), ''); buttons($('vActs')); }
+  hearing = place; alone = free;
   const text = await voice.listen();
   if (mine !== turn || !(place === inVoice ? voiceBox : sheet).open) return;
   if (place === inSheet) $('shText').value = '';
   if (text) { await respond(text, place, true); again(); }
 }
-let hearing = null;
+let hearing = null, alone = false, dictated;      // where it hears for, whether it listens by itself, and the pause after dictating
 // Hands-free: after an answer it listens again. A phone may refuse that without a tap, and then it simply waits for one.
-function again() { if (S().voice.handsfree && voiceBox.open && voice.state === 'idle' && ['yes', 'recorder'].includes(voice.can().listen)) listen(inVoice); }
+function again() { if (S().voice.handsfree && voiceBox.open && voice.state === 'idle' && ['yes', 'recorder'].includes(voice.can().listen)) listen(inVoice, true); }
 
 function mooded() {
   const m = mood(), how = voice.can().listen, typing = how === 'typing' || how === 'no';
@@ -498,7 +507,7 @@ function heard(e) {
   else if (e.type === 'partial') { if (hearing === inSheet) $('shText').value = e.text; else put($('vYou'), e.text); }
   else if (e.type === 'wake') openVoice(e.text);
   else if (e.type === 'voices' || e.type === 'can') { systems(); mooded(); if (shown?.kind === 'settings') shown.voices?.(); }
-  else if (e.type === 'problem') {
+  else if (e.type === 'problem' && !(alone && ['no-speech', 'silent'].includes(e.kind))) {      // hands-free, saying nothing is fine
     const text = e.kind === 'blocked' ? TYPE : e.text;
     if (voiceBox.open) { put($('vSays'), text); buttons($('vActs'), STARTERS); if (e.kind === 'blocked') $('vText').focus(); }
     else if (text) App.toast(text);
@@ -520,7 +529,6 @@ $('vForm').addEventListener('submit', e => { e.preventDefault(); const t = $('vT
 $('shAsk').addEventListener('submit', e => { e.preventDefault(); const t = $('shText').value; $('shText').value = ''; voice.unlock(); respond(t, inSheet, true); });
 $('shMic').addEventListener('click', () => { voice.unlock(); if (voice.state === 'listening') voice.stopListening(); else listen(inSheet); });
 // The microphone key of a phone's keyboard types by itself and never presses Enter. A pause means you are done.
-let dictated;
 $('vText').addEventListener('input', e => {
   clearTimeout(dictated);
   if (e.inputType === 'insertDictationResult' || (matchMedia('(pointer: coarse)').matches && voice.can().listen === 'typing' && $('vText').value.trim().split(/\s+/).length > 2 && (e.data || '').trim().includes(' '))) dictated = setTimeout(() => $('vForm').requestSubmit(), 1600);
@@ -532,7 +540,7 @@ $('cmdForm').addEventListener('submit', e => {
 });
 const invite = () => { const to = $('target').value; $('prompt').placeholder = to !== 'jarvis' ? 'write to ' + (App.AGENTS[to]?.name || 'all three').toLowerCase() : main.clientWidth < 380 ? 'ask jarvis' : 'ask or tell jarvis anything'; };
 $('target').addEventListener('change', () => { $('ctxBox').hidden = $('target').value === 'jarvis'; invite(); });
-$('answerClose').addEventListener('click', () => { quiet(); App.reply(''); $('prompt').focus(); });
+$('answerClose').addEventListener('click', () => { quiet(); App.reply(''); if (!matchMedia('(pointer: coarse)').matches) $('prompt').focus(); });      // on a phone that would bring up the keyboard
 
 async function speakBrief() {
   if (talking.brief) return quiet();
@@ -643,6 +651,8 @@ addEventListener('keydown', e => {
   else if (mod && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); if (voiceBox.open) mic(); else openVoice(); }
   else if (e.key === 'Escape' && !e.defaultPrevented && !voiceBox.open) { if (sheet.open) { if (!typing || !typing.value) closeSheet(); } else if (!$('answer').hidden && !e.target.closest?.('.page')) $('answerClose').click(); else closeDrawer(); }
   else if (!typing && !mod && !e.altKey && !voiceBox.open && !sheet.open && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1); }
+  // The projects page scrolls, not the window. So the keys for that need it to have the focus.
+  else if (!typing && !mod && page === 'projects' && !voiceBox.open && !sheet.open && /^(Page(Up|Down)|Home|End|Arrow(Up|Down))$/.test(e.key) && !$('board').contains(document.activeElement)) $('board').focus({ preventScroll: true });
 });
 
 /* ---------- start ---------- */
@@ -652,9 +662,10 @@ App.onThinking(on => { sending = on; mooded(); });
 App.ready.then(() => {
   setVoice({}); linkAI();
   drawer(wide() && S().hud.systems !== false, false);
-  App.on(everything); everything(); clock();
+  App.on(everything); everything(); clock(); Hud.up = true;
   const here = document.getElementById(location.hash.slice(1)), at = here?.closest('.page')?.dataset.page || 'neural';
   goto(at, true); if (here && here !== pageOf(at)) here.scrollIntoView();
+  if (!WEB) new MutationObserver(engines).observe(document.body, { attributes: true, attributeFilter: ['class'] });      // the assistants' panel may cover everything (app.js), or go away again
   // A first look at how to get around, the first three times.
   if (S().hud.seen < 3 && neural) {
     S().hud.seen++; App.save(); $('hint').hidden = false;

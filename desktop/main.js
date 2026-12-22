@@ -24,12 +24,16 @@ function cleanUA(ua) {
 }
 
 let win;
+// Two copies of the app would save over each other's data. Starting it again brings the one that is open to the front.
+const first = app.requestSingleInstanceLock();
+if (!first) app.quit();
+app.on("second-instance", () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
 
 function createWindow() {
   win = new BrowserWindow({
     width: 1600,
     height: 1000,
-    minWidth: 900,
+    minWidth: 920,      // up to 16 of these are the window's frame, and below 900 the page takes its layout for phones
     minHeight: 600,
     backgroundColor: "#02040a",
     title: "Command Center",
@@ -52,6 +56,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!first) return;
   const ai = session.fromPartition(PARTITION);
   ai.setUserAgent(cleanUA(ai.getUserAgent()));
   // AI sites may copy to the clipboard and send notifications without asking. They get no microphone, and can't read the clipboard: pasting works without that.

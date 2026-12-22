@@ -35,17 +35,33 @@ const EXAMPLES = ['What are people saying about the latest tech news?', 'Brainst
 const unusedExample = t => EXAMPLES.includes(t.t) && t.s === 'queued' && !t.reply && !t.sid;
 
 /* ---------- storage (saved in the app's folder on this computer) ---------- */
-let saveT;
+let saveT, lost = false;
 function save() { S.sample = false; clearTimeout(saveT); saveT = setTimeout(saveNow, 400); }
 async function saveNow() {
   clearTimeout(saveT); saveT = null;
   if (!ready) return;
-  try { await cc.save(S); $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer'; }
-  catch (e) { $('sync').textContent = 'Couldn\u2019t save just now'; }
+  try { await cc.save(S); lost = false; $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer'; }
+  catch (e) {
+    $('sync').textContent = 'Couldn\u2019t save just now';
+    if (!lost) toast('This device couldn\u2019t save that. Its storage may be full, and then your changes are gone when you close the app.'); lost = true;
+  }
 }
 // A phone can close an app that isn't in front at any moment, and a new version reloads the page.
 addEventListener('pagehide', () => { if (saveT) saveNow(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && saveT) saveNow(); });
+// What was saved on this device, on top of what a new one starts with.
+async function restore() {
+  try {
+    const v = await cc.load(), fresh = SAMPLE();
+    // The assistants' panel starts closed the first time this version opens: it would cover the front screen.
+    if (v && v.lists) S = { ...fresh, ...v, sample: false, panel: v.hud && v.panel || { ...v.panel, ...fresh.panel }, hud: { ...fresh.hud, ...v.hud }, voice: { ...fresh.voice, ...v.voice }, board: { ...fresh.board, ...v.board } };
+  } catch (e) {}
+  S.agents = Object.fromEntries(Object.keys(AGENTS).map(k => [k, (S.agents?.[k] || []).filter(t => !unusedExample(t))]));
+}
+// The app can be open in two tabs. What was changed in the other one is taken over here, or this one would undo it with the next thing it saves.
+async function catchUp() { if (ready && !saveT && cc.behind?.()) { await restore(); render(); } }
+addEventListener('storage', catchUp);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUp(); });
 
 // hud.js draws what is worked out from all this (robots, domains, priorities). `facts` is worked out once per change.
 const told = []; let facts = null;
@@ -403,7 +419,6 @@ function render() {
    (t.away, see board.js) is never started from here by itself, and it doesn't keep that assistant
    busy on this device. */
 const nextUp = k => S.agents[k].find(t => t.s === 'queued');
-const busyHere = k => S.agents[k].some(Board.runningHere);
 const elsewhere = t => t.s === 'working' && !!t.away;
 // The project a task belongs to, as the Projects panel shows it.
 const projectOf = t => t.pid && [...Board.view(S.board.shared, S.board.mine), ...(S.board.shared?.projects || [])].find(p => p.id === t.pid);
@@ -783,11 +798,17 @@ async function runTask(k, t) {
   save(); render();
 }
 const openSite = k => WEB ? window.open(AGENTS[k].url, '_blank', 'noopener') : showPanel(k);
-function startNext(k) { const t = nextUp(k); if (t && !busyHere(k)) runTask(k, t); }
+// Gives back why not, if it can't. On a phone you can hand out several tasks in a row; in the desktop app one has to be answered first.
+function startNext(k) {
+  const t = nextUp(k), busy = !WEB && S.agents[k].find(Board.runningHere), who = AGENTS[k].name;
+  if (busy) return `${who} is still working on \u201c${busy.t.slice(0, 80)}\u201d. The next task can start when that is done.`;
+  if (!t) return `${who} has no task waiting.`;
+  runTask(k, t); return '';
+}
 $('agents').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const k = b.closest('.agent')?.dataset.a; if (!k) return;
-  if (b.hasAttribute('data-startq')) return startNext(k);
+  if (b.hasAttribute('data-startq')) return void startNext(k);
   if (b.hasAttribute('data-autorun')) { S.autoRun = S.autoRun || {}; S.autoRun[k] = !S.autoRun[k]; save(); pods(); return; }
   if (b.hasAttribute('data-open')) return openSite(k);
   const li = e.target.closest('li[data-t]'); if (!li) return;
@@ -859,7 +880,7 @@ function pods() {
     pod.querySelector('.pbar i').style.width = proj + '%';
     eta = eta.filter(Boolean); pod.querySelector('.peta').innerHTML = eta.map((x, i) => `<span>${x}${i < eta.length - 1 ? ' \u00b7' : ''}</span>`).join(' ');      // numbers and our own words only; lines break between parts, not inside them
     const ab = pod.querySelector('[data-autorun]'); ab.setAttribute('aria-pressed', auto); ab.textContent = 'Auto: ' + (auto ? 'on' : 'off');
-    pod.querySelector('[data-startq]').disabled = !!cur || !waiting;
+    pod.querySelector('[data-startq]').disabled = !WEB && !!cur || !waiting;
   }
 }
 setInterval(() => { if (!document.hidden) pods(); }, 1000);
@@ -915,12 +936,7 @@ App.ready = new Promise(r => { App.begin = r; });      // resolves once what was
 /* ---------- boot ---------- */
 (async () => {
   if (!cc) { $('sync').textContent = 'Open this with the Start file, not directly in a browser.'; render(); return; }
-  try {
-    const v = await cc.load(), fresh = SAMPLE();
-    // The assistants' panel starts closed the first time this version opens: it would cover the front screen.
-    if (v && v.lists) S = { ...fresh, ...v, sample: false, panel: v.hud && v.panel || { ...v.panel, ...fresh.panel }, hud: { ...fresh.hud, ...v.hud }, voice: { ...fresh.voice, ...v.voice }, board: { ...fresh.board, ...v.board } };
-  } catch (e) {}
-  S.agents = Object.fromEntries(Object.keys(AGENTS).map(k => [k, (S.agents?.[k] || []).filter(t => !unusedExample(t))]));
+  await restore();
   ready = true; $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer';
   if (WEB) {
     document.body.classList.add('web');
