@@ -1,19 +1,27 @@
 # Command Center
 
-A futuristic personal dashboard: a **Projects** board shared by you and your AI assistants, an
-**Agent office** where Grok (Jarvis), ChatGPT (Astro) and Claude Max work through real task
-queues, live weather, daily / weekly / monthly checklists, priority emails and a spoken
-"Brief me" briefing, all around a 3D particle core.
+A personal "Jarvis" for your phone and computer. Swipe between three screens:
+
+1. **Neural front screen.** Your work as a living 3D constellation. Six glowing domains (Game Forge, Real Estate, Trading Desk,
+   Memory Cortex, Content Studio and Comm) float in it; tap one to see its live tasks and projects. Drag to look around, flick
+   to change page, or use **PAN**, **PAUSE** and **REVERSE**. The green **SYSTEMS** panel says what is live, on call or on standby.
+2. **AI office.** A miniature 3D office where every one of your AIs is a little robot at its own desk: typing away when it is
+   working, a beacon when it needs you, calm when it is on standby. Tap one to see what it is doing, and ask it.
+3. **Projects.** What needs you first, your brief, the shared projects board, the task queues of your assistants, the weather,
+   checklists and priority emails.
+
+And everywhere: **Jarvis**, who listens and answers out loud in a British accent.
 
 It comes in two versions that share the same dashboard code:
 
 | | Phone (and any browser) | Desktop app (Windows / Mac) |
 |---|---|---|
 | Open it | **https://timothy192001.github.io/command-center/** (turn it on first, see below) | `desktop/` folder, see below |
+| Talking to Jarvis | See [Talking to Jarvis](#talking-to-jarvis) | Type to him and he answers out loud; with a Grok or ChatGPT key you can speak too |
 | AI assistants | "Copy & open" copies your prompt and opens the assistant's app; you paste the answer back | The real Grok, ChatGPT and Claude sites in a side panel; prompts are typed in and answers saved automatically |
 | Saved data | On that phone / browser | On that computer |
 
-No API keys are needed for either version. You sign in to each assistant with your own account.
+No API keys are needed for either version. You sign in to each assistant with your own account. A key is optional and only adds open-ended conversation.
 
 ## Turn on the phone page (one time)
 
@@ -32,6 +40,37 @@ The page is live a minute or two later. From then on every change to `main` publ
 
 It keeps working offline with the last board it saw, and picks up new versions by itself.
 
+## Talking to Jarvis
+
+Tap the round microphone button (or **JARVIS VOICE**), and ask. He answers from your live board, queues, lists, emails and weather,
+without any key: *"What needs my review?"*, *"What is Claude working on?"*, *"Brief me"*, *"What's the weather tomorrow?"*,
+*"Add call the lender to my list"*, *"Show me the office"*. The same questions work in the command bar at the bottom and, for
+one AI, in its robot's **Ask** box. On a keyboard, **Ctrl+J** talks and **Ctrl+K** jumps to the command bar (⌘ on a Mac).
+
+How you talk to him depends on what the device allows a web page to do:
+
+| Where | How you talk |
+|---|---|
+| iPhone or iPad, in Safari | Speak. Allow the microphone the first time. |
+| iPhone or iPad, opened from the home screen | Apple does not let home-screen web apps recognise speech. The question box opens instead: press the microphone key on the keyboard, talk, and pause. Jarvis still answers out loud. |
+| Android and computers, in Chrome, Edge or Safari | Speak. |
+| Desktop app | Type, and Jarvis answers out loud. |
+| Anywhere, with a Grok or ChatGPT key | Speak. The recording is turned into text by the company the key belongs to. |
+
+He picks the best British male voice the device has. On an iPhone you can get a better one in **Settings → Accessibility →
+Spoken Content → Voices → English (UK)**: download **Daniel (Enhanced)** or **Arthur**. The voice, its speed and pitch, mute, hands-free and the wake word are under
+**SYSTEMS → Voice & AI settings**.
+
+**Open questions (optional).** Without a key, a question Jarvis cannot answer from your dashboard is handed to Grok, ChatGPT or
+Claude with one tap. With your own API key (same settings) he answers those himself. The key stays on that device: it is never
+part of `projects.json`, an export or this repository, and it is only ever sent to the company it belongs to, who bill you for it.
+
+## The AI office
+
+What each robot does comes from `projects.json`: its own entry under `agents`, its task queue, and the projects it owns. An AI
+that has posted nothing is simply on standby, nothing is made up. To bring a desk to life, tap its robot, press **Copy status
+instructions**, and paste them to that AI. From then on it posts its own status to the shared board.
+
 ## Desktop app
 
 1. Install [Node.js](https://nodejs.org) (the LTS version).
@@ -41,11 +80,11 @@ It keeps working offline with the last board it saw, and picks up new versions b
    - **Mac:** right-click `Start (Mac).command` → **Open** (the first time, to get past the security warning)
 
    The first start downloads the app engine (about 100 MB).
-4. Sign in once on each tab of the right-hand panel. If "Sign in with Google" is refused inside
+4. Press **AI PANEL** and sign in once on each of its tabs. If "Sign in with Google" is refused inside
    the app, use email, X or Apple instead.
 
 Tips: **Ctrl+G** opens or closes the AI panel, **Expand** makes it full screen, and turning
-**Auto** on in the Agent office lets an assistant work through its whole queue by itself.
+**Auto** on under **AI agents** lets an assistant work through its whole queue by itself.
 
 ## The shared project board
 
@@ -77,15 +116,21 @@ This repository is public, so everything in `projects.json` can be read by anyon
 
 ## How it's built
 
-- `index.html`, `app.js`: the dashboard, shared by both versions
-- `projects.json`: the shared project board and assistant queues
+- `index.html`, `app.css`: the page and its looks, shared by both versions
+- `hud.js`: the three screens, the panels and sheets around them, and the conversation with Jarvis and the robots
+- `neural.js`, `office.js`, `orb.js`: the 3D (the constellation, the office and Jarvis himself), drawn with [Three.js](https://threejs.org) (`three.min.js`)
+- `jarvis.js`: what Jarvis and the robots answer, worked out from the dashboard
+- `voice.js`: hearing and speaking. `ai.js`: the optional key for open questions
+- `app.js`: the projects page and everything it keeps up to date
+- `projects.json`: the shared project board, assistant queues and robot statuses
 - `board.js`: reads the board, keeps this device's changes on top of it, and writes the file back out
+- `crew.js`: works out from the board what every robot is doing, what needs you first, and what belongs to which domain
 - `web.js`, `sw.js`, `manifest.json`, `icon-*.png`: the phone / browser version (installable, works offline)
 - `desktop/`: the Electron desktop app (`main.js` opens the dashboard with the AI side panel; `preload.js` is the bridge between them)
 - `.github/workflows/pages.yml`: checks every change and publishes the phone page
 - Weather: [Open-Meteo](https://open-meteo.com) (free, no key). Place names: BigDataCloud.
 
-Percent done and time left in the Agent office are estimates based on how long each
+Percent done and time left under **AI agents** are estimates based on how long each
 assistant took on your earlier tasks. For work that runs in another session, the ring shows how far
 that project is instead.
 
@@ -94,6 +139,6 @@ that project is instead.
 | Command | What it checks |
 |---|---|
 | `node tests/validate.mjs` | The project board, page, icons, paths and desktop bridge. Runs before every publish. |
-| `node --test tests/board.test.mjs` | The rules for combining your changes with the shared board. Runs before every publish. |
-| `node tests/smoke.cjs` | The whole dashboard in a real browser, phone and desktop sizes (needs [Playwright](https://playwright.dev)). |
+| `node --test tests/*.test.mjs` | The rules of the board, the robots and the office, what Jarvis understands and answers, and the voice and key code. Runs before every publish. |
+| `node tests/smoke.cjs` | The whole app in a real browser, phone and desktop sizes (needs [Playwright](https://playwright.dev)). |
 | `node tests/desktop.cjs` | The desktop app (run `npm ci` in `desktop/` first; needs Playwright). |
