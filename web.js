@@ -26,8 +26,11 @@ if (!window.cc) {
     },
   };
   // Lets the phone install it to the home screen and open it offline (localhost is for testing).
+  // It comes after the page itself, but within 10 seconds: "load" also waits for the web fonts, which
+  // may never arrive. update() looks for a newer sw.js now, not whenever the browser gets round to it.
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
-    addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    Promise.race([new Promise(r => addEventListener('load', r)), new Promise(r => setTimeout(r, 10e3))])
+      .then(() => navigator.serviceWorker.register('sw.js')).then(r => r.update()).catch(() => {});
   }
 
   /* ---------- new versions ----------
@@ -35,7 +38,7 @@ if (!window.cc) {
      to the front, see if a newer version was published and switch to it. That waits while you are
      in the middle of something, and happens once per version, so it can never reload in a loop. */
   const VERSION = document.querySelector('meta[name="version"]')?.content;
-  const typed = new WeakSet(); let tapped = 0;
+  const typed = new WeakSet(); let tapped = 0, hide;
   addEventListener('input', e => typed.add(e.target), true);
   addEventListener('submit', e => { for (const f of e.target.elements) typed.delete(f); }, true);
   addEventListener('pointerdown', () => { tapped = Date.now(); }, true);
@@ -49,7 +52,7 @@ if (!window.cc) {
       if (!VERSION || !published || published === VERSION || sessionStorage.getItem('cc-reloaded-for') === published) return;
       if (inTheMiddle(since)) {
         const el = document.getElementById('toast'); el.textContent = 'New version ready. It will load the next time you come back to this app.';
-        el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 6000);
+        el.classList.add('show'); clearTimeout(hide); hide = setTimeout(() => el.classList.remove('show'), 6000);
         return;
       }
       sessionStorage.setItem('cc-reloaded-for', published);
