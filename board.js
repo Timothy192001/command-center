@@ -163,7 +163,7 @@
   function syncTasks(local, shared, seen = []) {
     const ids = new Set(shared.map(s => s.id));
     const out = local.filter(t => !t.sid || ids.has(t.sid) || t.reply || runningHere(t));
-    for (const t of out) if (t.sid && !ids.has(t.sid)) { delete t.sid; delete t.pid; delete t.base; delete t.away; }   // gone from the file but has work in it: now this device's own
+    for (const t of out) if (t.sid && !ids.has(t.sid)) { if (t.away) t.s = 'done'; delete t.sid; delete t.pid; delete t.base; delete t.away; }   // gone from the file but has work in it: now this device's own, and no longer running anywhere
     let at = out.some(t => t.sid) ? -1 : out.length - 1;      // where the previous shared task sits
     for (const s of shared) {
       const i = out.findIndex(t => t.sid === s.id);
