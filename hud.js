@@ -98,7 +98,7 @@ function startNeural() {
 }
 function startOffice() {
   if (office !== undefined) return;
-  office = make(() => Office.mount($('officeCv'), { labels: $('rlabels'), onPick: openRobot, reduce: STILL }));
+  office = make(() => Office.mount($('officeCv'), { labels: $('rlabels'), onPick: openRobot, onOffice: openOffice, reduce: STILL }));
   if (!office) pageOf('office').classList.add('flat');
   frame(); scenes(); systems();
 }
@@ -107,8 +107,9 @@ function scenes() {
   const { domains, robots } = App.world();
   if (neural) neural.set(domains);
   else if (neural === null) draw($('dlabels'), domains.map(d => `<button type="button" class="dlabel" data-domain="${d.id}" data-go="domain:${d.id}" style="--c:${d.color}"><b>${d.label}</b><small>${esc(d.sub)}</small><em>${esc(gist(d))}</em></button>`).join(''));
-  if (office) office.set(robots);
-  else if (office === null) draw($('rlabels'), robots.map(r => `<button type="button" class="rlabel" data-robot="${esc(r.id)}" data-state="${r.state}" data-go="robot:${esc(r.id)}" style="--c:${r.color}"><b>${esc(r.name)}</b><small>${STATE[r.state]}</small><em>${esc(r.line)}</em></button>`).join(''));
+  const offices = Crew.offices(robots);
+  if (office) office.set(robots, offices);
+  else if (office === null) draw($('rlabels'), offices.map(o => `<button type="button" class="olabel" data-office="${o.id}" data-go="office:${o.id}" style="--c:${o.color}"><b>${o.label}</b><small>${o.line}</small></button>` + o.robots.map(r => `<button type="button" class="rlabel" data-robot="${esc(r.id)}" data-state="${r.state}" data-go="robot:${esc(r.id)}" style="--c:${r.color}"><b>${esc(r.name)}</b><small>${STATE[r.state]}</small><em>${esc(r.line)}</em></button>`).join('')).join(''));
 }
 function gist(d) {
   const n = d.projects.filter(Board.VIEWS.current).length;
@@ -232,8 +233,9 @@ function everything() {
 /* ---------- sheets ----------
    One sheet that slides up on a phone and stands at the right on a computer, where the scene next to it can still be used. */
 let shown = null, opener = null;
+const TALKS = s => s?.kind === 'robot' || s?.kind === 'office';      // the sheets you can ask something in
 function openSheet(s) {
-  if (sheet.open && shown?.kind === 'robot') quiet();      // you turned to something else: that robot stops listening and talking
+  if (sheet.open && TALKS(shown)) quiet();      // you turned to something else: that robot stops listening and talking
   if (!sheet.open) opener = document.activeElement;
   shown = s; sheet.dataset.kind = s.kind; sheet.classList.remove('out');
   $('shBody').innerHTML = '<div class="log" aria-live="polite"></div><div class="info"></div>';
@@ -258,8 +260,8 @@ function closeSheet() {
 }
 sheet.addEventListener('close', () => {
   const s = shown; shown = null; sheet.style.transform = ''; main.classList.remove('beside');
-  if (s?.kind === 'robot' && !s.left) ended(); else showing = false;
-  if (s?.kind === 'robot') office?.focus(null);
+  if (TALKS(s) && !s.left) ended(); else showing = false;
+  if (s?.kind === 'robot' || s?.kind === 'office') office?.focus(null);
   if (s?.kind === 'domain') neural?.focus(null);
   if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
   frame();
@@ -312,6 +314,19 @@ function openDomain(id) {
   } });
 }
 
+// One of the three offices: who sits there and what each of them is working on. A question goes to the one who leads it.
+function openOffice(id) {
+  const find = () => Crew.offices(App.world().robots).find(o => o.id === id), first = find(); if (!first) return;
+  closeVoice(); if (page === 'office') office?.focus('office:' + id);
+  const lead = first.robots[0];
+  openSheet({ kind: 'office', id, who: lead.id, ask: lead.name, draw() {
+    const o = find(); if (!o) return { title: first.name, html: '' };
+    return { title: o.label, sub: `${plural(o.robots.length, 'desk')} \u00b7 ${o.line}`, color: o.color, html: `
+      ${o.robots.map(r => `<button type="button" class="item desk" data-go="robot:${esc(r.id)}" data-state="${r.state}" style="--c:${r.color}"><i></i><b>${esc(r.name)}</b><em>${STATE[r.state]}</em><span>${r.live.length > 1 ? r.live.slice(0, 4).map(t => esc(t.title)).join('<br>') + (r.live.length > 4 ? `<br>and ${r.live.length - 4} more` : '') : esc(r.line)}</span>${r.review.length && r.state !== 'review' ? `<span class="due">Needs you: ${esc(r.review[0].text)}</span>` : ''}${r.state === 'working' && r.next.length ? `<span>Next up: ${esc(r.next[0].title)}</span>` : ''}</button>`).join('')}
+      <p class="note">Tap a desk to see everything it does and to ask it something. The box below asks ${esc(lead.name)}.</p>` };
+  } });
+}
+
 function openRobot(id) {
   if (!App.world().robots.some(r => r.id === id)) return;
   closeVoice(); if (page === 'office') office?.focus(id);
@@ -324,13 +339,14 @@ function openRobot(id) {
       r.key && `<button type="button" data-site="${r.key}" style="--c:${r.color}">Open ${esc(App.AGENTS[r.key].name)}</button>`,
       r.silent && '<button type="button" data-howto>Copy status instructions</button>',
     ];
-    return { title: r.name, sub: [STATE[r.state], r.runsOn && 'runs on ' + r.runsOn, day && 'reported ' + day.toLocaleDateString([], { month: 'short', day: 'numeric' })].filter(Boolean).join(' \u00b7 '), color: r.color, html: `
+    return { title: r.name, sub: [STATE[r.state], Crew.OFFICES.find(o => o.id === r.office)?.name, r.runsOn && 'runs on ' + r.runsOn, day && 'reported ' + day.toLocaleDateString([], { month: 'short', day: 'numeric' })].filter(Boolean).join(' \u00b7 '), color: r.color, html: `
       <p class="lede">${esc(r.line)}</p>
       ${r.project ? meter(r.project.name, r.project.pct) : ''}
       ${r.review.map(x => `<p class="ask">${esc(x.text)}</p>`).join('')}
       <div class="chips">${chips.filter(Boolean).join('')}</div>
       ${rows('Working on', r.live)}${rows('Next in line', r.next)}
       ${projectList('Its projects', r.projects)}
+      <div class="chips">${chip('office:' + r.office, 'See the whole ' + Crew.OFFICES.find(o => o.id === r.office).name, r.color)}</div>
       <h3>About</h3><p class="note">${esc(r.role || 'No description yet.')}${r.done ? ` ${plural(r.done, 'task')} finished.` : ''}${r.silent ? ' It has not posted any status yet. Copy the instructions above, paste them to it, and this desk comes to life.' : ''}</p>` };
   } });
 }
@@ -377,6 +393,7 @@ function act(d) {
     case 'page': closeVoice(); closeSheet(); App.list(d.list); goto(d.id); break;
     case 'domain': openDomain(d.id); break;
     case 'robot': openRobot(d.id); break;
+    case 'office': openOffice(d.id); break;
     case 'triage': openTriage(d.id); break;
     case 'project': { closeVoice(); closeSheet(); const card = App.card(d.id); if (card) bring(card); else App.toast('That project is not on the board any more.'); break; }
     case 'section': closeVoice(); closeSheet(); App.list(d.list); bring($(SECTIONS[d.id] || 'projects')); break;
@@ -425,7 +442,7 @@ const inDock = {
   says(text, list) { $('answer').hidden = false; put($('reply'), text); buttons($('replyActs'), list); },
 };
 const inSheet = {
-  robot: () => shown?.id || '',
+  robot: () => shown?.who || shown?.id || '',
   asked(text) {
     const log = $('shBody').querySelector('.log'), line = who => { const p = document.createElement('p'); p.className = who; log.append(p); return p; };
     line('me').textContent = text; this.line = line('it'); this.line.textContent = '\u2026';

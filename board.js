@@ -58,7 +58,7 @@
   function readAgent(raw) {
     const name = str(raw.name) || str(raw.title); if (!name && !str(raw.id)) return null;      // crew.js knows the names of the usual ones
     const s = words(raw.status), status = AGENT_STATUSES.includes(s) ? s : own(AGENT_WORDS, s) || (own(TASK_WORDS, s) === 'working' ? 'working' : '');
-    return { id: slug(str(raw.id) || name), name, runsOn: str(raw.runsOn), role: str(raw.role), status, now: str(raw.now), review: str(raw.review), updated: str(raw.updated) };
+    return { id: slug(str(raw.id) || name), name, runsOn: str(raw.runsOn), ...(str(raw.office) && { office: str(raw.office) }), role: str(raw.role), status, now: str(raw.now), review: str(raw.review), updated: str(raw.updated) };
   }
   // `at` is the place in the file. With the same id twice one of the two would disappear, so the
   // second one gets an id of its own.

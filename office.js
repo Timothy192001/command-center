@@ -1,4 +1,5 @@
-// The AI office: a miniature command floor at night, with each of Timothy's AIs as a small robot at its own desk.
+// The AI office: three real offices with their front wall taken off, the ChatGPT, the Claude and the Grok office. In each
+// of them Timothy's AIs sit at desks with a monitor, a keyboard and a mug, as small robots.
 // What a robot does comes from crew.js: it types while it works, waves under an amber beacon when it waits for
 // Timothy, and dozes when there is nothing to do. It is one 3D scene on one canvas; the names are real buttons in a
 // layer on top of it, so they can be reached with a keyboard and read out loud.
@@ -17,59 +18,50 @@
   /* ---------- who sits where ----------
      Lengths are in units of about one robot. A robot looks towards +z, and so do the people watching. */
   const DESK = .6, CHAIR = .33;      // heights of the desk top and the seat
-  const PLACE = { wide: 1.78, high: 2.2, close: 1.3 };      // room for one robot with its desk: across, up and down in the picture, and from one row to the next at least
+  const PLACE = { wide: 1.72, deep: 2.05, side: .5, front: 1.34, back: 1.08, wall: 2.3, gap: .22, base: .2 };      // room for one desk across and from one row to the next; from the desks to the walls, to the open front and to the back; how high the walls are, how far apart the offices, how thick the floors
 
-  // Robots in each row, front row first. Longer and shorter rows take turns, so everybody looks out between two in front.
-  function rowsOf(n, r) {
-    const out = Array(r).fill(floor(n / r)), extra = n % r;
-    for (let i = 0; i < extra; i++) out[Math.ceil((i + .5) * r / extra) - 1]++;
-    return out;
-  }
-  // How far each row moves aside, in places, so that nobody sits right behind somebody else.
-  function stagger(rows) {
-    let best;
-    for (const start of [0, .25, .5, .75]) {
-      const shift = rows.map((k, i) => { const off = start + i * .5 - (k % 2 ? 0 : .5); return off - round(off); });
-      const across = max(...rows.map((k, i) => k + 2 * abs(shift[i])));
-      if (!best || across < best.across - 1e-6) best = { shift, across };
+  // How many sit in each row, front row first. The rows at the back are the longer ones, so nobody hides behind the front.
+  const rowsOf = (n, r) => { r = clamp(r, 1, max(1, n)); return Array.from({ length: r }, (_, i) => floor(n / r) + (i >= r - n % r ? 1 : 0)); };
+  // The offices and their seats when w x h px of the canvas are free. teams: how many work in each office, or one number for
+  // a single office. Side by side on a desktop; on a phone they stand above each other like the storeys of a house on a slope.
+  function plan(teams, w, h) {
+    let left = MOST; teams = [].concat(teams).map(n => { n = clamp(round(n) || 0, 0, left); left -= n; return n; }); w = max(w, 1); h = max(h, 1);
+    const k = teams.filter(n => n > 0).length, { wide, side, front, back, gap, base } = PLACE, tilt = mix(.53, .66, ramp(.5, 1.5, h / w)), st = sin(tilt), ct = cos(tilt);      // a tall picture is seen from a little higher up
+    let best = null;
+    for (const stack of k > 1 ? [false, true] : [false]) for (let r = 1; r <= 5; r++) {
+      const cols = teams.map(n => n ? max(...rowsOf(n, r)) : 0), most = max(0, ...teams.map(n => n ? min(r, n) : 0)), across = stack ? max(...cols) : cols.reduce((a, b) => a + b, 0);
+      const fixed = stack ? side : k * side + (k - 1) * gap, tall = (stack ? k : 1) * ((front + back + (most - 1) * PLACE.deep) * st + PLACE.wall * ct) + base * ct;
+      const scale = min(w / (across * wide + fixed), h / tall), good = scale * (1 - .04 * (r - 1) - (r > 2 ? .30 : 0));      // a calmer picture beats a slightly bigger one, and three rows deep is a call centre
+      if (!best || good > best.good) best = { good, scale, stack, cols, most, across, fixed, tall, r };
     }
-    return best;
-  }
-  // Seats for n robots when w x h px of the canvas are free: tall on a phone, wide on a desktop.
-  function plan(n, w, h) {
-    n = clamp(round(n) || 0, 0, MOST); w = max(w, 1); h = max(h, 1);
-    let best = { rows: [], shift: [], across: 1, scale: 1 }, top = 0;
-    for (let r = 1; r <= min(n, 7); r++) {
-      const rows = rowsOf(n, r), { shift, across } = stagger(rows);
-      const scale = min(w / (across * PLACE.wide + .3), h / (PLACE.high + (r - 1) * PLACE.close)), good = scale * (1 - .05 * (r - 1));      // a calmer picture beats a slightly bigger one
-      if (good > top) { top = good; best = { rows, shift, across, scale }; }
-    }
-    const { rows, shift, across, scale } = best, r = rows.length;
-    const pitch = clamp((w / scale - .3) / across, PLACE.wide, 2.15), rise = clamp((h / scale - PLACE.high) / max(1, r - 1), PLACE.close, 2.05);
-    const tilt = mix(.53, .67, ramp(.7, 1.6, h / w));      // a tall picture is seen from a little higher up
-    const deep = clamp((rise - .29 * rise * cos(tilt)) / sin(tilt), 1.8, 2.5), step = max(.16, (rise - deep * sin(tilt)) / cos(tilt)), bow = .036;
-    const half = across * pitch / 2 + .1, middle = (r - 1) * deep / 2, seats = [], floors = [], spots = [];
-    rows.forEach((k, i) => {
-      const side = i % 2 ? -1 : 1;      // which side the screens of this row are on. They take turns, so no two of them share a gap
-      const line = Array.from({ length: k }, (_, j) => (j - (k - 1) / 2 + shift[i]) * pitch - side * .10);
-      if (!i) line.sort((a, b) => abs(a) - abs(b) || a - b);      // the first robot on the list gets the middle of the front row
-      for (const x of line) seats.push({ x, y: i * step, z: middle - i * deep + bow * x * x, yaw: side * .25 - x * .05, side, row: i });
-      floors.push({ y: i * step, front: middle - i * deep + EDGE });
-      // Shorter rows leave some floor free at their ends: a place for a server rack or a plant.
-      for (const s of [-1, 1]) {
-        let free = half - max(...line.map(x => x * s)) - (s === side ? 1.12 : .88), x = half - .12;
-        while (free > .55 && spots.length < 12) { spots.push({ x: s * (x - .25), y: i * step, z: middle - i * deep - .12 + bow * x * x, kind: spots.length % 2 ? 'plant' : 'rack', turn: -s * .22 }); free -= .62; x -= .62; }
-      }
+    const { stack, cols, most, across, fixed, scale } = best, storeys = stack ? k : 1, pitch = across ? clamp((w / scale - fixed) / across, wide, 2.15) : wide;
+    let spare = max(0, h / scale - best.tall) / storeys; const take = (most_, per) => { const v = clamp(spare / per, 0, most_); spare -= v * per; return v; };
+    const wall = PLACE.wall + take(.35, ct), deep = PLACE.deep + (most > 1 ? take(1.25, st * (most - 1)) : 0), open = front + take(.3, st), depth = open + back + (most - 1) * deep;
+    const rooms = [], seats = [], spots = [], total = across * pitch + fixed; let x = -total / 2, i = 0;
+    teams.forEach((n, team) => {
+      if (!n) return;
+      const wideHere = (stack ? across : cols[team]) * pitch + side, up = stack ? k - 1 - i : 0, z = stack ? storeys * depth / 2 - up * depth : depth / 2, y = up * wall, rows = rowsOf(n, best.r), hand = (stack ? i % 2 : i > (k - 1) / 2) ? -1 : 1;      // hand: which side the monitors are on, so that everybody looks a little towards the middle
+      const o = { team, x0: x, x1: x + wideHere, x: x + wideHere / 2, y, front: z, back: z - depth - (stack ? .03 : 0), wall, pitch, rows }; rooms.push(o); if (!stack) x += wideHere + gap;
+      rows.forEach((c, row) => {      // rows of the same length stand a little to the left and right of each other, the front one further out
+        const step = rows.length > 1 && c === rows[row ? row - 1 : 1] ? (row % 2 ? .11 : -.11) * hand * pitch : 0, line = Array.from({ length: c }, (_, j) => (j - (c - 1) / 2) * pitch + step), at = z - open - row * deep;
+        if (!row) line.sort((a, b) => abs(a) - abs(b) || a - b);      // the one who leads the office gets the middle of the front row
+        for (const q of line) seats.push({ x: o.x + q - hand * .06, y, z: at, yaw: hand * .20, side: hand, row, team, room: rooms.length - 1 });
+        // Where a front row leaves room at its ends stands something. The rest of the furniture stands along the back wall, between the desks.
+        const end = wideHere / 2 - .46; if (row < rows.length - 1 && end - max(...line.map(abs)) > 1.12) spots.push({ x: o.x - end, y, z: at + .1, kind: 'plant', turn: .3 }, { x: o.x + end, y, z: at + .1, kind: 'printer', turn: -.25 });
+        if (row === rows.length - 1) { const f = stack ? across : cols[team]; for (let j = 0; j <= f; j++) { const q = clamp((j - f / 2) * pitch, -wideHere / 2 + .34, wideHere / 2 - .34); spots.push({ x: o.x + q, y, z: o.back + .24, kind: !j ? 'lamp' : j === f ? 'plant' : (j + team) % 2 ? 'shelf' : 'cabinet', turn: 0 }); } }
+      });
+      i++;
     });
-    return { rows, seats, floors, spots, wide: half * 2, tall: PLACE.high + (r - 1) * rise, back: middle - (r - 1) * deep - .82, half, step, bow, tilt, scale, key: rows.join('-') };
+    const tall = storeys * (depth * st + wall * ct) + base * ct;
+    return { rooms, seats, spots, stack, wide: total, tall, half: total / 2, front: storeys * depth / 2, back: -storeys * depth / 2, top: storeys * wall, tilt, scale, pitch, key: (stack ? 'on top: ' : 'in a row: ') + rooms.map(o => o.rows.join('-')).join(' ') };
   }
-  const EDGE = 1.16;      // from a chair to the edge of its floor
   // Does everybody stay seated when w x h px are free now? A browser bar that slides away must not move ten desks: only a clearly bigger picture is worth that.
-  const settled = (now, next, w, h) => { const size = p => min(w / p.wide, h / p.tall); return now.seats.length === next.seats.length && size(now) > size(next) * (now.key === next.key ? .72 : .8); };
-  // The corners of one robot with its desk, its screen and its name, for the camera to keep in the picture, and those of the whole model.
-  const NAME = { y: .40, z: .87 };
-  const corners = (s, close) => [[s.x, s.y + 1.62, s.z], [s.x - .86, s.y + DESK, s.z + .2], [s.x + .86, s.y + DESK, s.z + .2], [s.x + s.side * 1.12, s.y + .7, s.z], [s.x + s.side * 1.12, s.y + 1.15, s.z], ...(close ? [[s.x, s.y + 1.75, s.z], [s.x, s.y + .1, s.z + .9]] : [[s.x, s.y + NAME.y, s.z + NAME.z, 44, 22]])];
-  const outline = p => p.seats.flatMap(s => corners(s)).concat(p.seats.length ? [-1, 1].flatMap(s => { const z = p.floors[0].front + p.bow * p.half * p.half; return [[s * p.half, 0, z - .1], [s * p.half * .9, -.30, z - .1]]; }) : []);      // the front corners come furthest forward, because the floor is bent
+  const settled = (now, next, w, h) => { const size = p => min(w / p.wide, h / p.tall); return now.seats.length === next.seats.length && size(now) > size(next) * (now.key === next.key ? .72 : .78); };
+  // The corners of one robot with its desk and its monitor, for the camera to keep in the picture, and those of an office with its sign.
+  const NAME = { y: .24, z: 1.10 }, SIGN = { down: .32, z: .1 };
+  const corners = s => [[s.x, s.y + 1.75, s.z], [s.x - .86, s.y + DESK, s.z + .2], [s.x + .86, s.y + DESK, s.z + .2], [s.x + s.side * 1.05, s.y + 1.2, s.z + .3], [s.x, s.y + .05, s.z + 1.0]];
+  const around = o => [o.x0, o.x1].flatMap(x => [[x, o.y - PLACE.base, o.front], [x, o.y, o.front], [x, o.y + o.wall, o.back]]);
+  const outline = p => p.rooms.flatMap(around);
 
   /* ---------- the camera ----------
      It looks at (x, y, z) from `far` away, turned by yaw and raised by tilt. This finds the place from which all points
@@ -136,20 +128,20 @@
   function wave(t, seed) { const u = (t + seed * 11) % 3.9; return u < 1.9 ? sin(u / 1.9 * PI * 6) * sqrt(sin(u / 1.9 * PI)) : 0; }
 
   /* ---------- what each robot has with it ----------
-     prop: the small hologram on its desk. show: what its screen shows while it works. top: how it carries its antennas. */
+     sign: the mark on its chest. show: what its screen shows while it works. top: how it carries its antennas. */
   const KIT = {
-    jarvis: { prop: 'orb', show: 1, top: [0], halo: true },
-    claude: { prop: 'blocks', show: 0, top: [-.17, .17] },
-    chatgpt: { prop: 'gear', show: 0, top: [.2] },
-    'real-estate-leads': { prop: 'house', show: 5, top: [0], wears: 'mic' },
-    'marketplace-flipper': { prop: 'parcels', show: 5, top: [-.2] },
-    'kalshi-forecaster': { prop: 'gauge', show: 4, top: [-.17, .17] },
-    quant: { prop: 'surface', show: 3, top: [0] },
-    'trade-research': { prop: 'candles', show: 2, top: [.2] },
-    'sermon-builder': { prop: 'book', show: 6, top: [-.17, .17] },
-    'ai-study-coach': { prop: 'cards', show: 7, top: [], wears: 'hat' },
+    jarvis: { sign: 'orb', show: 1, top: [0], halo: true },
+    claude: { sign: 'blocks', show: 0, top: [-.17, .17] },
+    chatgpt: { sign: 'gear', show: 0, top: [.2] },
+    'real-estate-leads': { sign: 'house', show: 5, top: [0], wears: 'mic' },
+    'marketplace-flipper': { sign: 'parcels', show: 5, top: [-.2] },
+    'kalshi-forecaster': { sign: 'gauge', show: 4, top: [-.17, .17] },
+    quant: { sign: 'surface', show: 3, top: [0] },
+    'trade-research': { sign: 'candles', show: 2, top: [.2] },
+    'sermon-builder': { sign: 'book', show: 6, top: [-.17, .17] },
+    'ai-study-coach': { sign: 'cards', show: 7, top: [], wears: 'hat' },
   };
-  const OTHER = { prop: 'crystal', show: 0, top: [0] }, WORN = ['hat', 'mic'];      // what somebody wears on the head: `wears` in the list above
+  const OTHER = { sign: 'crystal', show: 0, top: [0] }, WORN = ['hat', 'mic'];      // what somebody wears on the head: `wears` in the list above
   const WORD = { working: 'working', review: 'needs you', standby: 'standby' };
   // From what crew.js says about a robot to what it does here: types (work), turns to whoever is watching and waves (rev), dozes (neither), and whether its beacon turns (bea).
   const acts = r => ({ work: r.state === 'working' ? 1 : 0, rev: r.state === 'review' ? 1 : 0, bea: r.beacon || r.state === 'review' ? 1 : 0, word: WORD[r.state] || WORD.standby });
@@ -213,15 +205,6 @@
       }
     }
 
-    // Outlines seen from above, as [x, z]. A bent bar between two radii with round ends; angle 0 is straight ahead.
-    function band(r0, r1, a, k = 22, e = 6, from = -a) {
-      const out = [], m = (r0 + r1) / 2, t = (r1 - r0) / 2, on = (g, r) => out.push([sin(g) * r, cos(g) * r]);
-      for (let i = 0; i <= k; i++) on(mix(from, a, i / k), r1);
-      for (let i = 1; i < e; i++) { const g = a + PI * i / e; out.push([sin(a) * m + sin(g) * t, cos(a) * m + cos(g) * t]); }
-      for (let i = 0; i <= k; i++) on(mix(a, from, i / k), r0);
-      for (let i = 1; i < e; i++) { const g = from + PI + PI * i / e; out.push([sin(from) * m + sin(g) * t, cos(from) * m + cos(g) * t]); }
-      return out;
-    }
     const plate = (w, d, r, k = 4) => soft([[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]], r, k, true);
     // Which way is outwards at each point of an outline, and the outline moved that way by d.
     function sides(line) {
@@ -274,7 +257,7 @@
       g.setIndex(new T.BufferAttribute(new (h.at.length / 3 > 65535 ? Uint32Array : Uint16Array)(h.tri), 1));
       return g;
     }
-    return { heap, put, face, quad, blob, soft, lathe, band, plate, grown, slab, tube, placed, geometry };
+    return { heap, put, face, quad, blob, soft, lathe, plate, grown, slab, tube, placed, geometry };
   }
 
   /* ---------- what things are made of ----------
@@ -292,28 +275,55 @@
     faint: [.01, .01, .01, 1, .8, .5, 0],
     amber: [.30, .16, .02, 0, -1, .25, 1],
     cloth: [.030, .032, .055, 0, 0, .8, 0],
+    wood: [.30, .175, .092, 0, 0, .38, .45],
+    white: [.50, .52, .56, 0, 0, .45, .25],
+    seat: [.050, .056, .072, .16, 0, .72, 0],
+    paper: [.74, .74, .72, 0, 0, .8, 0],
   };
   const HEAD = { w: .74, h: .57, d: .6, e: 3.1, f: 2.7 };
 
-  function parts({ heap, put, quad, blob, lathe, band, plate, slab, tube, placed }) {
+  function parts({ heap, put, quad, blob, lathe, plate, slab, tube, placed }) {
     const both = f => { f(-1); f(1); };
     // An upright strip along an arc that is only ever seen from the front. low: how dark its lower edge is.
     const strip = (h, m, r, a, y0, y1, k, low = 1) => { let p, q; for (let i = 0; i <= k; i++) { const g = mix(-a, a, i / k), x = sin(g), z = cos(g), b = put(h, x * r, y0, z * r, x, 0, z, m, low), t = put(h, x * r, y1, z * r, x, 0, z, m); if (i) quad(h, p, b, t, q); p = b; q = t; } };
     return {
-      // The desk bends around the robot, so it looks right from everywhere. The stool stands with it.
+      // A desk like in any office: a wooden top on steel legs, drawers, a panel in front. The keyboard lies on it and the chair stands behind it.
       desk() {
+        const h = heap(), z = .69;
+        const box = (m, x, y0, y1, z, w, d, r = .006) => placed(h, { x, z }, h => slab(h, m, plate(w, d, .012, 1), y0, y1, { r, k: 1, under: true, dark: (x, y) => mix(.45, 1, ramp(0, .5, y)) }));
+        placed(h, { z }, h => slab(h, M.wood, plate(1.40, .74, .035, 3), DESK - .042, DESK, { r: .010, k: 2, under: true }));
+        both(s => { for (const f of [-.31, .31]) box(M.metal, s * .655, 0, DESK - .04, z + f, .042, .042); box(M.metal, s * .655, .012, .045, z, .042, .60); });
+        box(M.white, -.42, .06, DESK - .044, z - .02, .34, .58); for (const y of [.075, .235, .395]) { box(M.white, -.42, y, y + .148, z + .275, .325, .02); box(M.white, -.42, y, y + .148, z - .315, .325, .02); box(M.metal, -.42, y + .105, y + .12, z - .33, .12, .014); }
+        box(M.panel, .09, .17, DESK - .044, z + .315, 1.10, .022); placed(h, { z: z + .328 }, h => { const p = [[-.45, .185], [.63, .185], [.63, .197], [-.45, .197]].map(([a, b]) => put(h, a, b, 0, 0, 0, 1, M.neon)); quad(h, ...p); });
+        placed(h, { z: .525 }, h => slab(h, M.rubber, plate(.53, .185, .02, 2), DESK, DESK + .013, { r: .005, k: 1 }));
+        // The chair: five legs on castors, a gas spring, a seat and a back that leans a little.
+        for (let i = 0; i < 5; i++) { const g = i / 5 * 2 * PI + .3, x = sin(g), c = cos(g); tube(h, M.metal, [[0, .085, 0], [x * .13, .075, c * .13], [x * .25, .055, c * .25]], .017, { sides: 5 }); blob(h, M.rubber, { w: .055, h: .055, d: .055, e: 2, s: 2, x: x * .25, y: .028, z: c * .25 }); }
+        lathe(h, M.metal, [[.034, .06], [.034, .16], [.022, .165], [.022, .25], [.10, .262]], { seg: 10, dark: y => mix(.35, .7, y * 3) });
+        slab(h, M.seat, plate(.47, .45, .12, 4), .262, CHAIR + .004, { r: .028, k: 2, under: true });
+        tube(h, M.metal, [[0, .27, -.12], [0, .27, -.30], [0, .36, -.335], [0, .62, -.335]], .022, { sides: 6 });
+        placed(h, { y: .71, z: -.295, rx: -.10 }, h => blob(h, M.seat, { w: .56, h: .60, d: .075, e: 4.2, f: 3.2, s: 5, bend: p => { p[2] += p[0] * p[0] * .42; } }));
+        both(s => { tube(h, M.metal, [[s * .22, .28, -.05], [s * .30, .30, -.05], [s * .305, .46, -.05]], .014, { sides: 5 }); placed(h, { x: s * .305, z: -.03 }, h => slab(h, M.rubber, plate(.055, .22, .025, 2), .455, .48, { r: .008, k: 1, under: true })); });
+        return h;
+      },
+      // A monitor on its foot, which stands on the desk at y 0. What it shows is drawn by a shader of its own.
+      monitor() {
+        const h = heap(), y = SCREEN.y - DESK, w = SCREEN.w + .035, t = SCREEN.h + .035;
+        slab(h, M.metal, plate(.26, .19, .03, 2), 0, .012, { r: .004, k: 1 });
+        placed(h, { y: .01, z: -.055, rx: -.06 }, h => slab(h, M.metal, plate(.055, .022, .008, 1), 0, y + .03, { r: .003, k: 1 }));
+        placed(h, { y, rx: PI / 2 - SCREEN.lean }, h => { slab(h, M.rubber, plate(w, t, .022, 2), -.030, .004, { r: .005, k: 1, under: true }); placed(h, { y: -.03 }, h => slab(h, M.rubber, plate(w * .55, t * .5, .03, 2), -.022, 0, { r: .008, k: 1, under: true })); });
+        return h;
+      },
+      // The other half of the desk: a lamp, a mug, and some paper with a pen.
+      clutter() {
         const h = heap();
-        slab(h, M.top, band(.455, .83, 1.2, 18, 6), DESK - .05, DESK, { r: .014, k: 2 });
-        strip(h, M.neon, .834, 1.13, DESK - .037, DESK - .021, 18);
-        strip(h, M.panel, .765, .98, .06, DESK - .05, 14, .3); strip(h, M.rubber, .742, .94, 0, .07, 10); strip(h, M.neon, .768, .86, .086, .098, 14);
-        for (const g of [-.62, -.55, -.48, .48, .55, .62]) placed(h, { ry: g }, h => { const a = put(h, -.011, .20, .7665, 0, 0, 1, M.faint), b = put(h, .011, .20, .7665, 0, 0, 1, M.faint), c = put(h, .011, .42, .7665, 0, 0, 1, M.faint), d = put(h, -.011, .42, .7665, 0, 0, 1, M.faint); quad(h, a, b, c, d); });
-        both(s => placed(h, { x: s * .605, y: DESK, z: .265 }, h => lathe(h, M.rubber, [[.092, -.002], [.084, .012], [.070, .014, M.neon], [.062, .014, M.rubber], [.054, .006], [0, .006]], { seg: 18 })));
-        slab(h, M.rubber, band(.52, .70, .43, 10, 4), DESK, DESK + .014, { r: .005, k: 1 });
-        placed(h, { x: -.462, y: DESK, z: .468, ry: -.9 }, h => {      // even robots like a mug on the desk
+        lathe(h, M.metal, [[.072, 0], [.070, .010], [.012, .016], [0, .016]], { seg: 18, z: .15 }); tube(h, M.metal, [[0, .01, .15], [0, .15, .20], [0, .27, .13], [0, .29, .03]], .009, { sides: 6 });
+        placed(h, { y: .275, z: .01, rx: .35 }, h => { lathe(h, M.tint, [[.020, .045], [.030, .03], [.066, -.035]], { seg: 16 }); lathe(h, M.neon, [[.060, -.030], [0, -.030]], { seg: 14 }); });
+        placed(h, { x: .13, z: .16, ry: .7 }, h => {      // even robots like a mug on the desk
           lathe(h, M.shell, [[.033, 0], [.038, .006], [.038, .022, M.tint], [.038, .04, M.shell], [.038, .078], [.032, .078, M.rubber], [.031, .062], [0, .062]], { seg: 14 });
           tube(h, M.shell, [[.034, .062, 0], [.06, .06, 0], [.066, .038, 0], [.055, .018, 0], [.034, .018, 0]], .0065, { sides: 5 });
         });
-        lathe(h, M.metal, [[.19, 0], [.186, .014], [.045, .03], [.032, .06], [.032, .24], [.06, .262, M.rubber], [.19, .272], [.207, .3], [.192, .326], [0, .33]], { seg: 14, dark: y => mix(.35, .7, y * 3) });
+        for (const [a, y] of [[.10, 0], [-.07, .005]]) placed(h, { x: -.03, z: -.17, y, ry: a }, h => slab(h, M.paper, plate(.15, .20, .004, 1), 0, .005));
+        placed(h, { x: -.02, y: .017, z: -.17, ry: .6, rz: PI / 2 }, h => slab(h, M.tint, plate(.008, .008, .003, 1), -.07, .07, { under: true }));
         return h;
       },
       // Sits on the stool: y 0 is the seat.
@@ -372,7 +382,12 @@
       },
       // Simple stand-ins that throw the shadows. Nobody can see fingers in a shadow, and this way they cost next to nothing.
       shade: {
-        desk() { const h = heap(); slab(h, M.top, band(.455, .83, 1.2, 9, 3), DESK - .05, DESK - .002, { under: true }); slab(h, M.top, band(.70, .765, .98, 7, 2), 0, DESK - .05, { under: true }); return h; },
+        desk() {
+          const h = heap(), box = (x, y0, y1, z, w, d) => placed(h, { x, z }, h => slab(h, M.top, plate(w, d, .01, 1), y0, y1, { under: true }));
+          box(0, DESK - .04, DESK - .002, .69, 1.39, .73); box(-.42, .05, DESK - .05, .67, .33, .57); box(.09, .17, DESK - .05, 1.0, 1.1, .03); both(s => { for (const f of [-.31, .31]) box(s * .655, 0, DESK - .05, .69 + f, .045, .045); });
+          box(0, .26, .32, 0, .46, .44); box(0, .42, .98, -.31, .54, .07); box(0, .02, .26, 0, .06, .06); box(0, .02, .06, 0, .46, .05); box(0, .02, .06, 0, .05, .46); return h;
+        },
+        monitor() { const h = heap(), y = SCREEN.y - DESK; placed(h, { y, rx: PI / 2 }, h => slab(h, M.top, plate(SCREEN.w + .03, SCREEN.h + .03, .01, 1), -.04, 0, { under: true })); placed(h, { z: -.05 }, h => slab(h, M.top, plate(.06, .03, .01, 1), 0, y, { under: true })); return h; },
         body() { const h = heap(); lathe(h, M.top, [[0, 0], [.2, .05], [.226, .17], [.2, .33], [.09, .45], [0, .5]], { seg: 10 }); return h; },
         head() { const h = heap(); blob(h, M.top, { ...HEAD, s: 4 }); return h; },
         hand() { const h = heap(); blob(h, M.top, { w: .12, h: .06, d: .19, e: 2.5, s: 2, z: .085 }); return h; },
@@ -381,156 +396,24 @@
     };
   }
 
-  /* ---------- holograms ----------
-     The small thing over each desk that says what its robot does: bars of light and thin panes, in a box from -.5 to .5.
-     Every point knows whose it is and how it moves, so all of them together are one draw call. */
-  const HOW = { still: 0, turn: 1, wheel: 2, swing: 3, bob: 4, build: 5, page: 6, grow: 7, ripple: 8, blink: 9 }, WHOLE = { faces: 0, sways: 1, turns: 2 };
-  function holograms(kits) {
-    const h = { at: [], dir: [], look: [], mid: [], move: [], whose: [], tri: [] };
-    let mid = [0, 0, 0], move = [0, 0, 0, 0], whose = [0, 0], where = 0;
-    const put = (p, d, bright, white, pane) => { h.at.push(...p); h.dir.push(...d); h.look.push(bright, white, pane, where); h.mid.push(...mid); h.move.push(...move); h.whose.push(...whose); return h.at.length / 3 - 1; };
-    // What `draw` adds moves by itself around a point.
-    const part = (how, around, speed, phase, amount, draw) => { const keep = [mid, move]; mid = around; move = [HOW[how], speed, phase, amount]; draw(); [mid, move] = keep; };
-    const bar = (a, b, r = .018, bright = 1, white = .25) => {
-      const d = b.map((v, k) => v - a[k]), l = hypot(...d) || 1, o = abs(d[1]) / l < .9 ? [0, 1, 0] : [1, 0, 0], u = [d[1] * o[2] - d[2] * o[1], d[2] * o[0] - d[0] * o[2], d[0] * o[1] - d[1] * o[0]], n = hypot(...u), v = [(d[1] * u[2] - d[2] * u[1]) / l, (d[2] * u[0] - d[0] * u[2]) / l, (d[0] * u[1] - d[1] * u[0]) / l], at = h.at.length / 3;
-      for (const p of [a, b]) for (const [s, t] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) { const w = u.map((x, k) => (x * s + v[k] * t) / n); put(p.map((x, k) => x + w[k] * r), w, bright, white, 0); }
-      for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; h.tri.push(at + i, at + j, at + 4 + j, at + i, at + 4 + j, at + 4 + i); }
-    };
-    const path = (list, r, bright, white, closed) => { for (let i = 0; i < list.length - (closed ? 0 : 1); i++) bar(list[i], list[(i + 1) % list.length], r, bright, white); };
-    const pane = (list, bright = .5, white = 0) => {
-      const [a, b, c] = list, u = b.map((v, k) => v - a[k]), v = c.map((x, k) => x - a[k]), d = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = hypot(...d) || 1, at = h.at.length / 3;
-      for (const p of list) put(p, d.map(x => x / l), bright, white, 1);
-      for (let i = 2; i < list.length; i++) h.tri.push(at, at + i - 1, at + i);
-    };
-    const ring = (r, tube, n, at, bright, white, from = 0, to = 2 * PI) => path(Array.from({ length: n + 1 }, (_, i) => { const g = mix(from, to, i / n); return at(cos(g) * r, sin(g) * r); }), tube, bright, white);
-    const box = (x, y, z, w, t, d, { r = .014, bright = 1, white = .2, fill = .5 } = {}) => {
-      const c = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]].map(([a, b, e]) => [x + a * w / 2, y + b * t / 2, z + e * d / 2]);
-      for (const f of [[0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7], [1, 5, 6, 2], [3, 2, 6, 7], [4, 5, 1, 0]]) pane(f.map(i => c[i]), fill);
-      for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) bar(c[a], c[b], r, bright, white);
-    };
-    const flat = (x, y) => [x, y, 0], level = (x, z) => [x, 0, z];
-
-    const draw = {
-      // Jarvis: a core of light in a cage, with two rings around it.
-      orb() {
-        whose[1] = WHOLE.faces;
-        const g = (1 + sqrt(5)) / 2, v = []; for (const a of [-1, 1]) for (const b of [-g, g]) v.push([0, a, b], [a, b, 0], [b, 0, a]);
-        part('turn', [0, 0, 0], .8, 0, 0, () => { const p = v.map(q => q.map(x => x * .155)); for (let i = 0; i < 12; i++) for (let j = 0; j < i; j++) if (abs(hypot(...v[i].map((x, k) => x - v[j][k])) - 2) < .01) bar(p[i], p[j], .011, .8, .15); });
-        part('turn', [0, 0, 0], -1.3, 0, 0, () => ring(.44, .012, 26, (a, b) => [a, b * .35, b * .93], 1, .35));
-        part('wheel', [0, 0, 0], .9, 0, 0, () => ring(.5, .01, 20, flat, .8, .2, 0, 4.6));
-        part('turn', [0, 0, 0], 2, 0, 0, () => box(0, 0, 0, .13, .13, .13, { r: .02, white: .9, fill: 1 }));
-      },
-      // Claude Max: blocks that build themselves up between two code brackets.
-      blocks() {
-        whose[1] = WHOLE.sways;
-        for (const s of [-1, 1]) path([[s * .36, .3, 0], [s * .56, 0, 0], [s * .36, -.3, 0]], .034, 1, .55);
-        box(-.115, -.24, 0, .21, .21, .21); box(.115, -.24, 0, .21, .21, .21, { fill: .9 });
-        [[-.115, 0], [.115, 0], [0, .24]].forEach(([x, y], i) => part('build', [x, y, 0], .26, i * .13, .5, () => box(x, y, 0, .21, .21, .21, { fill: i === 1 ? .4 : .8 })));
-      },
-      // ChatGPT / Codex: a gear, and the prompt it is waiting at.
-      gear() {
-        whose[1] = WHOLE.faces;
-        const n = 9, out = []; for (let i = 0; i < n; i++) for (const [a, r] of [[-.30, .385], [-.17, .5], [.17, .5], [.30, .385]]) { const g = (i + a) / n * 2 * PI; out.push([cos(g) * r, sin(g) * r, 0]); }
-        part('wheel', [0, 0, 0], .55, 0, 0, () => { for (const z of [-.05, .05]) path(out.map(p => [p[0], p[1], z]), .014, z > 0 ? 1 : .45, .1, true); });
-        ring(.29, .012, 26, flat, .7, .1);
-        path([[-.14, .11, .02], [-.01, 0, .02], [-.14, -.11, .02]], .03, 1, .8);
-        part('blink', [0, 0, 0], 1.3, 0, 0, () => bar([.03, -.12, .02], [.17, -.12, .02], .026, 1, .8));
-      },
-      // Real Estate Leads: a house with somebody home.
-      house() {
-        whose[1] = WHOLE.turns;
-        const w = .30, d = .25, y0 = -.42, y1 = -.05, top = .3, over = .07;
-        box(0, (y0 + y1) / 2, 0, w * 2, y1 - y0, d * 2, { fill: .55 });
-        for (const s of [-1, 1]) {
-          pane([[0, top, -d - over], [0, top, d + over], [s * (w + over), y1 - .05, d + over], [s * (w + over), y1 - .05, -d - over]], 1);
-          path([[0, top, s * (d + over)], [w + over, y1 - .05, s * (d + over)]], .018, 1, .3); path([[0, top, s * (d + over)], [-w - over, y1 - .05, s * (d + over)]], .018, 1, .3);
-          bar([s * (w + over), y1 - .05, -d - over], [s * (w + over), y1 - .05, d + over], .018, 1, .3);
-          pane([[-w, y1, s * d], [w, y1, s * d], [0, top - .03, s * d]], .5);
-          path([[-.07, y0, s * (d + .01)], [-.07, y0 + .22, s * (d + .01)], [.07, y0 + .22, s * (d + .01)], [.07, y0, s * (d + .01)]], .014, 1, .6);
-          for (const x of [-.19, .19]) pane([[x - .06, -.27, s * (d + .012)], [x + .06, -.27, s * (d + .012)], [x + .06, -.15, s * (d + .012)], [x - .06, -.15, s * (d + .012)]], 3, .6);
-        }
-        bar([0, top, -d - over], [0, top, d + over], .02, 1, .4);
-        box(.17, .27, -.08, .09, .22, .09, { fill: .8 });
-      },
-      // Marketplace Flipper: parcels, and a price tag that swings.
-      parcels() {
-        whose[1] = WHOLE.sways;
-        const parcel = (x, y, z, w, t, d) => { box(x, y, z, w, t, d, { fill: .7 }); const f = d / 2 + z + .004, u = y + t / 2 + .004; pane([[x - .035, y - t / 2, f], [x + .035, y - t / 2, f], [x + .035, u, f], [x - .035, u, f]], 2.2, .5); pane([[x - .035, u, z - d / 2], [x + .035, u, z - d / 2], [x + .035, u, f], [x - .035, u, f]], 2.2, .5); };
-        parcel(-.17, -.27, 0, .42, .30, .36); parcel(.24, -.31, .06, .28, .22, .26);
-        part('bob', [0, 0, 0], 1.6, 0, .045, () => parcel(-.12, .10, -.02, .28, .24, .26));
-        part('swing', [.3, .42, .1], 1.7, 0, .28, () => {
-          const t = [[.3, .36, .1], [.4, .25, .1], [.4, -.02, .1], [.2, -.02, .1], [.2, .25, .1]];
-          pane(t, 1.6, .2); path(t, .017, 1, .6, true); path([[.3, .42, .1], [.3, .30, .1]], .01, 1, .8); bar([.25, .13, .11], [.35, .13, .11], .015, 1, 1); bar([.25, .06, .11], [.32, .06, .11], .012, .8, .8);
-        });
-      },
-      // Kalshi Forecaster: how likely is it? A dial with a needle.
-      gauge() {
-        whose[1] = WHOLE.faces;
-        const y = -.2, on = (g, r) => [cos(g) * r, sin(g) * r + y, 0];
-        ring(.47, .022, 12, (a, b) => [a, b + y, 0], .45, 0, PI * .55, PI); ring(.47, .03, 12, (a, b) => [a, b + y, 0], 1, .45, 0, PI * .5);
-        for (let i = 0; i <= 10; i++) { const g = PI * i / 10; bar(on(g, .33), on(g, i % 5 ? .38 : .41), i % 5 ? .009 : .016, .9, .3); }
-        part('swing', [0, y, 0], .9, 0, .75, () => { bar([0, y, .02], [0, y + .36, .02], .022, 1, .9); });
-        part('turn', [0, y, 0], 0, 0, 0, () => ring(.055, .02, 10, (a, b) => [a, b + y, .02], 1, .8));
-        bar([-.5, y - .12, 0], [.5, y - .12, 0], .012, .6, .2); bar([-.36, y - .21, 0], [-.12, y - .21, 0], .022, .5, 0); bar([.12, y - .21, 0], [.36, y - .21, 0], .022, 1, .7);
-      },
-      // Quant: a surface of numbers that never sits still.
-      surface() {
-        whose[1] = WHOLE.turns;
-        const n = 6, at = (i, j) => { const x = i / n - .5, z = j / n - .5; return [x, .5 * exp(-9 * (x * x + z * z)) - .22, z]; };
-        part('ripple', [0, 0, 0], 2.1, 0, .07, () => { for (let i = 0; i <= n; i++) for (let j = 0; j < n; j++) { bar(at(i, j), at(i, j + 1), .0095, 1, .25); bar(at(j, i), at(j + 1, i), .0095, .75, 0); } });
-        path([[-.5, -.4, -.5], [.5, -.4, -.5], [.5, -.4, .5], [-.5, -.4, .5]], .012, .45, 0, true);
-      },
-      // Trade Research: candles going up and down, mostly up.
-      candles() {
-        whose[1] = WHOLE.sways;
-        [[-.30, .22, 0], [-.16, .30, 1], [-.24, .20, 0], [-.05, .34, 1], [.02, .22, 1], [.0, .2, 0], [.12, .30, 1]].forEach(([y, t, up], i) => {
-          const x = (i - 3) * .15;
-          part('grow', [x, y, 0], 1.1 + dice(i) * .7, i * 1.9, .28, () => { box(x, y + t / 2 - .08, 0, .092, t, .092, { fill: up ? 2.2 : .3, white: up ? .5 : .05, r: .011 }); bar([x, y - .17, 0], [x, y - .08, 0], .011, 1, .3); bar([x, y + t - .08, 0], [x, y + t + .03, 0], .011, 1, .3); });
-        });
-        bar([-.53, -.5, 0], [.53, -.5, 0], .012, .6, .1);
-      },
-      // Sermon Builder: an open book, its light, and a page that turns.
-      book() {
-        whose[1] = WHOLE.faces;
-        const leaf = (s, lift, bright) => {
-          const p = [0, .16, .33, .5].map((x, i) => [s * x, [0, .075, .065, .02][i] + lift]);
-          for (let i = 0; i < 3; i++) pane([[p[i][0], p[i][1] - .2, -.27], [p[i + 1][0], p[i + 1][1] - .2, -.27], [p[i + 1][0], p[i + 1][1] - .2, .27], [p[i][0], p[i][1] - .2, .27]], bright, .35);
-          for (const z of [-.27, .27]) path(p.map(q => [q[0], q[1] - .2, z]), .015, 1, .5);
-          bar([s * .5, p[3][1] - .2, -.27], [s * .5, p[3][1] - .2, .27], .015, 1, .5);
-        };
-        const tilt = () => { const from = h.at.length; return () => { for (let i = from; i < h.at.length; i += 3) for (const l of [h.at, h.dir]) { const y = l[i + 1], z = l[i + 2]; l[i + 1] = y * .82 - z * .57; l[i + 2] = y * .57 + z * .82; } }; }, done = tilt();
-        leaf(-1, 0, 1.1); leaf(1, 0, 1.1); bar([0, -.2, -.28], [0, -.2, .28], .024, 1, .6);
-        for (const s of [-1, 1]) for (let i = 0; i < 5; i++) bar([s * .10, -.115, -.17 + i * .085], [s * (i === 4 ? .26 : .40), -.115, -.17 + i * .085], .0085, .9, .8);
-        done();
-        part('page', [0, -.17, 0], .22, 0, 0, () => { const done = tilt(); leaf(1, .012, 1.3); done(); });
-        for (let i = 0; i < 6; i++) { const g = i * 1.05, r = .13 + .05 * (i % 2); pane([[cos(g) * .05, -.12, sin(g) * .05], [cos(g + .6) * .05, -.12, sin(g + .6) * .05], [cos(g + .6) * r * 1.6, .5, sin(g + .6) * r * 1.6], [cos(g) * r * 1.6, .5, sin(g) * r * 1.6]], -.55, .3); }
-      },
-      // AI Study Coach: flash cards that turn over, one after the other.
-      cards() {
-        whose[1] = WHOLE.sways;
-        [[-.31, -.05, -.1], [0, .06, 0], [.31, -.05, -.1]].forEach(([x, y, z], i) => part('turn', [x, y, z], .75, i * 1.3, 0, () => {
-          const c = [[-.13, -.2], [.13, -.2], [.13, .2], [-.13, .2]].map(([a, b]) => [x + a, y + b, z]);
-          pane(c, 1.1, .15); path(c, .016, 1, .4, true); ring(.045, .015, 9, (a, b) => [x + a, y + .06 + b, z], 1, .8); bar([x - .07, y - .07, z], [x + .07, y - .07, z], .012, .9, .5); bar([x - .07, y - .12, z], [x + .03, y - .12, z], .012, .7, .3);
-        }));
-      },
-      // Anybody new on the board.
-      crystal() {
-        whose[1] = WHOLE.turns;
-        const v = [[0, .46, 0], [.26, 0, 0], [0, 0, .26], [-.26, 0, 0], [0, 0, -.26], [0, -.46, 0]];
-        for (let i = 1; i < 5; i++) { const j = i % 4 + 1; for (const e of [0, 5]) { pane([v[e], v[i], v[j]], 1); bar(v[e], v[i], .016, 1, .3); } bar(v[i], v[j], .016, 1, .3); }
-        part('turn', [0, 0, 0], -1.6, 0, 0, () => ring(.46, .01, 22, level, .8, .1));
-      },
-    };
-    kits.forEach((kit, i) => {
-      whose = [i, 0]; where = 0; draw[kit.prop]();
-      if (kit.halo) { where = 1; whose[1] = WHOLE.faces; const at = (a, b) => [a, .385, b]; ring(.40, .0075, 44, at, .75, .1); part('turn', [0, .385, 0], 1.1, 0, 0, () => { for (const g of [0, 2.1, 4.2]) ring(.40, .017, 7, at, 1, .8, g, g + .5); }); }
+  /* ---------- the ring over Jarvis ----------
+     So that you always see at once which one he is. Every point knows whose it is and which way it faces. */
+  function halo(kits) {
+    const h = { at: [], dir: [], look: [], whose: [], tri: [] };
+    kits.forEach((kit, s) => {
+      if (!kit.halo) return;
+      for (const [r, thick, n, bright, from, to] of [[.40, .0075, 44, .8, 0, 2 * PI], ...[0, 2.1, 4.2].map(g => [.40, .017, 7, 1.7, g, g + .5])]) {
+        const first = h.at.length / 3;
+        for (let i = 0; i <= n; i++) { const g = mix(from, to, i / n), c = cos(g), q = sin(g); for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) { h.at.push(c * (r + a * thick), b * thick, q * (r + a * thick)); h.dir.push(c * a, b, q * a); h.look.push(bright, bright > 1 ? 1 : 0); h.whose.push(s); } }
+        for (let i = 0; i < n; i++) for (let j = 0; j < 4; j++) { const a = first + i * 4 + j, b = first + i * 4 + (j + 1) % 4; h.tri.push(a, b, b + 4, a, b + 4, a + 4); }
+      }
     });
     return h;
   }
 
   /* ---------- shaders ----------
      What a robot is doing goes to all shaders as a few numbers per seat. */
-  const SCREEN = { x: .735, y: .905, z: .13, w: .80, h: .52, turn: .58, lean: .22, bow: .75 };      // the screen beside the robot: where, how big, turned and tilted how far; bow: how far around it bends
+  const SCREEN = { x: .555, y: .955, z: .60, w: .74, h: .46, turn: 1.06, lean: .05, bow: .04 };      // the monitor on the desk: where, how big, turned and tilted how far, so that its robot can see it and Timothy too; bow: how far around it bends
   const n = (v, d = 4) => v.toFixed(d);      // a number the way GLSL wants it
   const AMBER = 'vec3(1., .52, .06)', AMBER_ON_SCREEN = 'vec3(1., .761, .29)';
   const SEATS = `
@@ -560,7 +443,7 @@
       attribute vec4 paint, stuff;
       varying vec4 vPaint, vStuff; varying vec3 vWorld;
       #ifdef FLOOR
-        attribute vec3 zone; varying vec3 vZone;
+        attribute vec3 zone; varying vec3 vZone;      // what it is (1 wood, 2 carpet, 3 a window, 4 a wall), and where on it
       #else
         attribute float seat; ${SEATS}
         varying vec4 vHue, vLamp; varying vec3 vScreen, vBeam; varying vec4 vTurn;
@@ -601,7 +484,19 @@
     fragmentHead: `
       varying vec4 vPaint, vStuff; varying vec3 vWorld; vec4 mine, kind; ${INK}      // mine, kind: what it is made of right here
       #ifdef FLOOR
-        varying vec3 vZone; uniform vec2 uPlate; uniform float uFloor, uTime; ${NOISE}
+        varying vec3 vZone; uniform float uFloor, uTime; ${NOISE}
+        // The city at night, seen from high up: u goes along the wall, v from the sill to the top of the window.
+        vec3 street(vec2 p, float wide, float low, float high, float far) {
+          float b = floor(p.x / wide), roof = low + high * chance(b * 3.7 + far * 11.), in_ = ink((p.y - roof) * .5); vec2 g = vec2(p.x / wide * 5., p.y * 22.), c = floor(g), f = abs(fract(g) - .5), w = fwidth(g);
+          float lit = step(.60, chance(c.x * 7.3 + c.y * 31.1 + far * 5.)) * (1. - smoothstep(.20, .32, f.x)) * (1. - smoothstep(.22, .34, f.y)); lit = mix(lit, .10, smoothstep(.45, 1.1, max(w.x, w.y)));
+          vec3 tone = mix(vec3(1., .66, .30), vec3(.62, .80, 1.), step(.72, chance(c.x * 3.1 + b))); return vec3(in_, lit * in_, tone.b);
+        }
+        vec3 city(vec2 p) {
+          vec3 c = mix(vec3(.16, .075, .14), vec3(.010, .022, .066), smoothstep(.05, .85, p.y)) + vec3(1.) * step(.9965, chance(floor(p.x * 60.) + floor(p.y * 40.) * 91.)) * smoothstep(.5, .9, p.y) * .5;
+          vec3 a = street(p, .21, .30, .42, 1.), b = street(vec2(p.x + 7.3, p.y), .29, .12, .34, 2.);
+          c = mix(c, vec3(.030, .030, .060), a.x) + mix(vec3(1., .66, .30), vec3(.6, .8, 1.), step(.5, a.z)) * a.y * .42;
+          return mix(c, vec3(.007, .009, .018), b.x) + mix(vec3(1., .62, .26), vec3(.6, .8, 1.), step(.5, b.z)) * b.y * .95;
+        }
       #else
         varying vec4 vHue, vLamp; varying vec3 vScreen, vBeam; varying vec4 vTurn;
       #endif
@@ -619,6 +514,16 @@
     // What the surface is. On a head: white in front, the robot's colour behind a seam, and the black glass of the visor.
     fragmentPaint: `
       mine = vPaint; kind = vStuff;
+      #ifdef FLOOR
+        if (vZone.x > .5 && vZone.x < 1.5) {      // boards, each with a tone and a grain of its own
+          float row = floor(vWorld.z / .19), x = vWorld.x + chance(row) * 5.3, board = floor(x / 1.55) + row * 17.; vec2 f = vec2(abs(fract(x / 1.55) - .5) * 1.55, abs(fract(vWorld.z / .19) - .5) * .19), w = fwidth(vWorld.xz);
+          float grain = swell(vWorld.z * 46. + swell(x * 1.7 + board * 3.) * 4.) * .6 + swell(vWorld.z * 13. + board * 5. + swell(x * .8) * 2.) * .4, seam = max(smoothstep(.772 - w.x, .775, f.x), smoothstep(.093 - w.y, .095, f.y));
+          mine.rgb *= mix(.72, 1.22, chance(board * 1.3)) * mix(.82, 1.14, grain) * (1. - .55 * seam * (1. - smoothstep(.01, .05, max(w.x, w.y)))); kind.z += grain * .10;
+        } else if (vZone.x > 1.5 && vZone.x < 2.5) {      // a carpet with a border
+          vec2 g = vWorld.xz * 70., w = fwidth(g); float weave = mix(chance(floor(g.x) + floor(g.y) * 57.), .5, smoothstep(.4, 1.2, max(w.x, w.y))), edge = min(vZone.y, vZone.z);
+          mine.rgb *= (.80 + .40 * weave) * (1. + 1.6 * line(edge - .09, .012));
+        }
+      #endif
       #ifdef HEAD
         glass = 9.;
         if (abs(vStuff.x - .07) < .01) {      // the shell; the ears are something else
@@ -635,7 +540,9 @@
     // After the lamps: the screen as a soft light and as a mirror image, the beacon, and what glows by itself.
     fragmentGlow: `
       vec3 wn = inverseTransformDirection(geometry.normal, viewMatrix), look = normalize(vWorld - cameraPosition);
-      #ifndef FLOOR
+      #ifdef FLOOR
+        reflectedLight.indirectDiffuse *= mine.a; reflectedLight.indirectSpecular *= mine.a;
+      #else
         reflectedLight.indirectDiffuse *= mine.a; reflectedLight.indirectSpecular *= mine.a; reflectedLight.directSpecular *= mine.a;
         vec3 gap = vScreen - vWorld, front = vec3(vTurn.x, 0., vTurn.y); float d2 = dot(gap, gap);
         reflectedLight.directDiffuse += diffuseColor.rgb * vBeam * max(dot(wn, gap) * inversesqrt(d2) * .75 + .25, 0.) * .5 / (.22 + d2 * 1.7);
@@ -659,19 +566,12 @@
         }
       #endif
       #ifdef FLOOR
-        vec3 rim = mix(vec3(.027, .62, 1.), vec3(.62, .10, 1.), smoothstep(-2.4, 2.4, vWorld.x)); float x2 = vWorld.x * vWorld.x * uPlate.y;
-        if (vZone.x > 90.) {      // things that stand around. The front of a rack is all little lights, and they are busy
-          vec2 g = vZone.yz * vec2(8., 12.), c = floor(g), f = abs(fract(g) - .5); float id = c.x + c.y * 17. + vZone.x * 31., wide = step(.45, chance(c.y + vZone.x)), on = step(.42, chance(id + floor(uTime * (.8 + 3. * chance(id * 1.7)) + id)));
-          float led = ink(max(f.x - mix(.16, .52, wide * step(c.x, 4.)), f.y - .11)); vec3 tone = chance(id * 3.3) > .90 ? vec3(1., .45, .08) : rim;
-          totalEmissiveRadiance += kind.y * tone * led * (.10 + on * mix(1., .35, wide));
-        } else totalEmissiveRadiance += rim * kind.y;
-        if (vZone.x > 90.) {} else if (wn.y > .9) {
-          // How far it is to the edges, round corners included, and to the step up to the next floor.
-          float s = uPlate.x - abs(vWorld.x), f = vZone.x + x2 - vWorld.z, b = vWorld.z - vZone.y - x2 * vZone.z, near = min(f, b), d = min(s, near); vec2 c = .27 - vec2(s, near); if (min(c.x, c.y) > 0.) d = .27 - length(c);
-          vec2 w = fwidth(vWorld.xz), g = abs(fract(vWorld.xz / .445 + .5) - .5) * .445, far = abs(fract(vWorld.xz / 1.78 + .5) - .5) * 1.78;
-          vec2 fine = 1. - smoothstep(vec2(.5), vec2(1.5), g / w), wide = 1. - smoothstep(vec2(.5), vec2(1.5), far / w);
-          totalEmissiveRadiance += rim * (max(fine.x, fine.y) * .014 + max(wide.x, wide.y) * .035 + exp(-d * 11.) * .16 + exp(-d * 2.6) * .035);
-        } else totalEmissiveRadiance += rim * exp(-mine.a * 9.) * .30;
+        totalEmissiveRadiance += mine.rgb * kind.y;
+        if (vZone.x > 2.5 && vZone.x < 3.5) totalEmissiveRadiance += city(vZone.yz) * 1.15;
+        else if (vZone.x > 3.5) {      // a warm lamp shines down the wall over every desk
+          float d = abs(fract(vZone.y + .5) - .5), down = max(vZone.z, 0.), wide = .10 + down * .17;
+          totalEmissiveRadiance += mine.rgb * vec3(1., .74, .46) * (exp(-d * d / (wide * wide)) * exp(-down * .85) * 2.6 + .12);
+        }
       #endif
     `,
   };
@@ -687,33 +587,31 @@
         vec3 c = vec3(.008, .016, .039) + vec3(.010, .034, .070) * exp(-dot(p * vec2(1., 1.25), p * vec2(1., 1.25)) * 7.) + vec3(.040, .006, .060) * exp(-dot(p - vec2(.20, .16), p - vec2(.20, .16)) * 16.);
         gl_FragColor = vec4(c + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 160., 1.);      // the noise keeps the dark from showing steps
       }`],
-    // What falls on the floor around a desk: shade under it, light from it, its mark on the floor, the sweep of the beacon.
-    pool: [`attribute float seat; ${SEATS} varying vec2 vAt; varying vec4 vLife, vBeat; varying vec3 vHue; varying vec2 vSeat; ${HUE}
+    // What falls on the floor around a desk: shade under it, some light of its colour, the sweep of the beacon.
+    pool: [`attribute float seat; ${SEATS} varying vec2 vAt; varying vec4 vLife, vBeat; varying vec3 vHue; ${HUE}
       void main() {
-        int s = int(seat + .5); vec4 S = uSeat[s]; vec3 p = position * 1.7; vAt = p.xz; vLife = uLife[s]; vBeat = uBeat[s]; vHue = hue(uHue[s].rgb); vSeat = S.xw;
-        gl_Position = projectionMatrix * viewMatrix * vec4(S.xyz + p + vec3(0., .004, 0.), 1.);
-      }`, `varying vec2 vAt; varying vec4 vLife, vBeat; varying vec3 vHue; varying vec2 vSeat; uniform float uTime; uniform vec2 uPlate; ${INK}
+        int s = int(seat + .5); vec4 S = uSeat[s]; vec3 p = position * 1.25; vAt = p.xz; vLife = uLife[s]; vBeat = uBeat[s]; vHue = hue(uHue[s].rgb);
+        gl_Position = projectionMatrix * viewMatrix * vec4(placed(p + vec3(0., .012, 0.), S), 1.);
+      }`, `varying vec2 vAt; varying vec4 vLife, vBeat; varying vec3 vHue; uniform float uTime; ${INK}
       void main() {
-        float edge = min(${n(EDGE - .012)} + uPlate.y * vAt.x * (2. * vSeat.x + vAt.x) - vAt.y, uPlate.x - .012 - abs(vSeat.x + vAt.x));      // to the edge of the floor, which bends like the rows do
-        float r = length(vAt), a = atan(vAt.x, vAt.y), b = a - vSeat.y; b -= 6.28318 * floor(b / 6.28318 + .5);
-        float rest = max(0., 1. - vLife.x - vLife.y), power = vLife.x + vLife.y * .55 + rest * .34, front = smoothstep(1.35, .8, abs(b));
-        vec3 c = vHue * power * (exp(-r * r * 1.3) * .16 + front * exp(-abs(r - .79) * 8.) * .42);
-        c += vHue * (.2 + .3 * power) * (line(r - 1.04, .0045) * step(.16, abs(fract(a * 1.9099) - .5)) * .8 + line(r - 1.09, .012) * smoothstep(.06, .04, abs(fract(a * 1.9099) - .5)));
-        float sweep = pow(abs(cos(a - vBeat.y)), 26.) * smoothstep(.15, .5, r) * exp(-r * 1.15), wave = fract(uTime * .45 + vBeat.w), ring = exp(-pow((r - .85 - wave * .6) * 22., 2.)) * (1. - wave);
-        c += ${AMBER_ON_SCREEN} * vLife.z * (sweep * 1.1 + exp(-r * r * 1.8) * .20 + ring * .5);
-        gl_FragColor = vec4(c * vLife.w, .82 * smoothstep(1.12, .35, r)) * smoothstep(0., .02, edge) * smoothstep(1.7, 1.2, r);
+        float r = length(vAt), a = atan(vAt.x, vAt.y), rest = max(0., 1. - vLife.x - vLife.y), power = vLife.x + vLife.y * .55 + rest * .25;
+        float shade = 1. - smoothstep(-.10, .34, box(vAt - vec2(0., .62), vec2(.62, .34), .1)), seat = 1. - smoothstep(.05, .36, r);
+        vec3 c = vHue * power * exp(-r * r * 1.6) * .10;
+        float sweep = pow(abs(cos(a - vBeat.y)), 26.) * smoothstep(.15, .5, r) * exp(-r * 1.15), wave = fract(uTime * .45 + vBeat.w), ring = exp(-pow((r - .55 - wave * .5) * 22., 2.)) * (1. - wave);
+        c += ${AMBER_ON_SCREEN} * vLife.z * (sweep * .9 + exp(-r * r * 1.8) * .16 + ring * .35);
+        gl_FragColor = vec4(c * vLife.w, max(shade * .62, seat * .5)) * smoothstep(1.24, .85, r);
       }`],
     // The light the model throws on whatever it floats above.
     under: ['varying vec2 vAt; void main() { vAt = (modelMatrix * vec4(position, 1.)).xz; gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.); }', `
       uniform vec4 uBase; varying vec2 vAt; ${INK}
       void main() {
         vec2 p = vAt; float x = min(abs(p.x), uBase.x), f = uBase.y + uBase.w * x * x, d = box(p - vec2(0., (f + uBase.z) / 2.), vec2(uBase.x, (f - uBase.z) / 2.), .3), out_ = max(d, 0.);
-        gl_FragColor = vec4(mix(vec3(.05, .50, 1.), vec3(.58, .12, 1.), smoothstep(-2.4, 2.4, p.x)) * (exp(-out_ * 1.6) * .17 + exp(-out_ * 7.) * .16) * exp(min(d, 0.) * 4.) * smoothstep(2.6, 1.6, d), 0.);
+        gl_FragColor = vec4(mix(vec3(.05, .50, 1.), vec3(.58, .12, 1.), smoothstep(-2.4, 2.4, p.x)) * (exp(-out_ * 1.6) * .10 + exp(-out_ * 7.) * .16) * exp(min(d, 0.) * 4.) * smoothstep(2.6, 1.6, d), 0.);
       }`],
-    // The bloom of the neon lines along the floors.
-    rim: ['attribute float much; varying float vMuch, vX; void main() { vMuch = much; vX = position.x; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }', `
-      varying float vMuch, vX;
-      void main() { gl_FragColor = vec4(mix(vec3(.14, .74, 1.), vec3(.72, .24, 1.), smoothstep(-2.4, 2.4, vX)) * vMuch * vMuch * .5, 0.); }`],
+    // The bloom of the line of light along the floor of each office, in its colour.
+    rim: ['attribute float much; attribute vec3 tone; varying vec4 vGlow; void main() { vGlow = vec4(tone, much); gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }', `
+      varying vec4 vGlow;
+      void main() { gl_FragColor = vec4(vGlow.rgb * vGlow.a * vGlow.a * .42, 0.); }`],
     keys: [`attribute float seat; ${SEATS} uniform vec4 uKeys[${MOST}]; varying vec4 vKeys, vLife; varying vec3 vHue; varying vec2 vUv; varying float vSeed; ${HUE}
       void main() { int s = int(seat + .5); vUv = uv; vKeys = uKeys[s]; vLife = uLife[s]; vSeed = uBeat[s].w; vHue = hue(uHue[s].rgb); gl_Position = projectionMatrix * viewMatrix * vec4(placed(position, uSeat[s]), 1.); }`, `
       varying vec4 vKeys, vLife; varying vec3 vHue; varying vec2 vUv; varying float vSeed; uniform float uTime; ${NOISE}
@@ -740,7 +638,7 @@
     screen: [`attribute float seat, show; ${SEATS} varying vec2 vUv; varying vec4 vLife, vBeat; varying vec3 vHue; varying float vShow; ${HUE}
       void main() {
         int s = int(seat + .5); float side = uHue[s].w, bend = position.x * ${n(SCREEN.bow)}, r = ${n(SCREEN.w / SCREEN.bow)};
-        vec3 p = around(vec3(sin(bend) * r, (position.y - .5) * ${n(SCREEN.h * Math.cos(SCREEN.lean))}, (1. - cos(bend)) * r - (position.y - .5) * ${n(SCREEN.h * Math.sin(SCREEN.lean))}), -side * ${n(SCREEN.turn)}) + vec3(side * ${n(SCREEN.x)}, ${n(SCREEN.y)} + sin(uTime * .9 + uBeat[s].w * 40.) * .006, ${n(SCREEN.z)});
+        vec3 p = around(vec3(sin(bend) * r, (position.y - .5) * ${n(SCREEN.h * Math.cos(SCREEN.lean))}, (1. - cos(bend)) * r - (position.y - .5) * ${n(SCREEN.h * Math.sin(SCREEN.lean))}), -side * ${n(SCREEN.turn)}) + vec3(side * ${n(SCREEN.x)}, ${n(SCREEN.y)}, ${n(SCREEN.z)}) + around(vec3(0., 0., .007), -side * ${n(SCREEN.turn)});
         vUv = uv; vShow = show; vLife = uLife[s]; vBeat = uBeat[s]; vHue = hue(uHue[s].rgb); gl_Position = projectionMatrix * viewMatrix * vec4(placed(p, uSeat[s]), 1.);
       }`, `varying vec2 vUv; varying vec4 vLife, vBeat; varying vec3 vHue; varying float vShow; uniform float uTime; const float A = ${n(SCREEN.w / SCREEN.h)}; ${NOISE} ${INK}
       // Each of these gives (how bright, how white) at p, with 0 in the middle and heights from -.5 to .5.
@@ -806,36 +704,18 @@
         vec3 amber = ${AMBER_ON_SCREEN}; float card = box(p, vec2(A * .5 - .09, .37), .06), mark = ink(box(p - vec2(-.30, .045), vec2(.034, .135), .03)) + ink(length(p - vec2(-.30, -.175)) - .042), words = ink(box(p - vec2(.13, .12), vec2(.24, .026), .02)) + ink(box(p - vec2(.13, .01), vec2(.24, .018), .016)) * .7 + ink(box(p - vec2(.05, -.10), vec2(.16, .018), .016)) * .7;
         glow += vLife.y * amber * (.08 + ink(card) * .26 + line(card, .010) * 1. + (mark + words) * 1.);
         float rimline = line(pane + .008, .006) + ink(-pane - .10) * 0.; glow += mix(h, amber, vLife.y) * rimline * (.75 * vLife.x + .9 * vLife.y + .30 * rest);
-        gl_FragColor = vec4(glow * in_ * vLife.w, .42 * in_);
+        gl_FragColor = vec4((glow + h * .03 + .012) * in_ * vLife.w, in_);
       }`],
-    prop: [`attribute vec4 look, move; attribute vec3 mid; attribute vec2 whose; ${SEATS} uniform float uView; varying vec4 vLook; varying vec3 vHue; varying float vPower, vGraze, vUp; ${HUE}
-      vec2 spin(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c - p.y * s, p.x * s + p.y * c); }
+    halo: [`attribute vec2 look; attribute float whose; ${SEATS} varying vec3 vGlow; ${HUE}
       void main() {
-        int s = int(whose.x + .5); vec4 S = uSeat[s], life = uLife[s]; float clock = uBeat[s].z, t = clock * move.y + move.z, how = move.x, seen = 1., rest = max(0., 1. - life.x - life.y); vec3 p = position - mid, d = normal;
-        if (how > .5) {
-          if (how < 1.5) { p.xz = spin(p.xz, t); d.xz = spin(d.xz, t); }
-          else if (how < 2.5) { p.xy = spin(p.xy, -t); d.xy = spin(d.xy, -t); }
-          else if (how < 3.5) p.xy = spin(p.xy, (sin(t) + .35 * sin(t * 2.7)) * move.w);
-          else if (how < 4.5) p.y += sin(t) * move.w;
-          else if (how < 5.5) { float u = fract(t); p.y += pow(1. - smoothstep(0., .16, u), 2.) * move.w; seen = smoothstep(0., .08, u) * (1. - smoothstep(.80, .95, u)); }
-          else if (how < 6.5) { float u = smoothstep(.55, 1., fract(t)); p.xy = spin(p.xy, u * 3.1416); d.xy = spin(d.xy, u * 3.1416); seen = 1. - smoothstep(.96, 1., u); }
-          else if (how < 7.5) p.y *= 1. + sin(t) * move.w;
-          else if (how < 8.5) p.y += sin(position.x * 7. + position.z * 4. + t) * move.w;
-          else seen = step(.5, fract(t));
-        }
-        p += mid; float a = whose.y > 1.5 ? clock * .55 : whose.y > .5 ? sin(clock * .8) * .6 : 0.; p.xz = spin(p.xz, a); d.xz = spin(d.xz, a);
-        vec3 at; if (look.w < .5) { at = placed(vec3(-uHue[s].w * .585, ${n(DESK + .285)} + sin(uTime * 1.2 + uBeat[s].w * 30.) * .012, .26), S) + around(p, uView) * .37 * (1. - rest * .12); d = around(d, uView); } else { p.xy = spin(p.xy, sin(uTime * .5) * .05); at = uHead[s].xyz + p; }
-        vLook = look; vHue = hue(uHue[s].rgb); vPower = seen * life.w * (life.x + life.y * .6 + rest * .30 + uBeat[s].x * .5); vUp = p.y; vGraze = 1. - abs(dot(d, normalize(cameraPosition - at)));
-        gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.);
-      }`, `varying vec4 vLook; varying vec3 vHue; varying float vPower, vGraze, vUp; uniform float uTime;
-      void main() {
-        float a = vLook.z < .5 ? vLook.x * 1.05 : vLook.x < 0. ? -vLook.x * .12 * smoothstep(.5, -.1, vUp) : vLook.x * (.17 + .26 * vGraze * vGraze);
-        gl_FragColor = vec4(mix(vHue, vec3(1.), vLook.y * .62) * a * vPower * (.90 + .10 * sin(vUp * 90. - uTime * 5.)), 0.);
-      }`],
+        int s = int(whose + .5); vec4 life = uLife[s]; vec3 p = position; float a = uBeat[s].z * 1.1 * look.y, c = cos(a), q = sin(a); p.xz = vec2(p.x * c - p.z * q, p.x * q + p.z * c); p.xy = vec2(p.x, p.y + p.x * sin(uTime * .5) * .05);
+        vGlow = mix(hue(uHue[s].rgb), vec3(1.), .1 + .4 * look.y) * look.x * life.w * (life.x + life.y * .6 + max(0., 1. - life.x - life.y) * .35 + uBeat[s].x * .5);
+        gl_Position = projectionMatrix * viewMatrix * vec4(uHead[s].xyz + vec3(0., .385, 0.) + p, 1.);
+      }`, 'varying vec3 vGlow; void main() { gl_FragColor = vec4(vGlow, 0.); }'],
     // Small bits of light that rise from the keys and the screen while there is work going on. They need no sums per frame.
     bits: [`attribute float seat; attribute vec4 dice4; ${SEATS} uniform float uDot; varying float vMuch; varying vec3 vHue; ${HUE}
       void main() {
-        int s = int(seat + .5); vec4 D = dice4; float side = uHue[s].w, t = fract(uBeat[s].z * (.20 + .22 * D.x) + D.y); vec3 p = vec3((D.z - .5) * .52, ${n(DESK + .03)}, .61 + (D.w - .5) * .12 - abs(D.z - .5) * .16);
+        int s = int(seat + .5); vec4 D = dice4; float side = uHue[s].w, t = fract(uBeat[s].z * (.20 + .22 * D.x) + D.y); vec3 p = vec3((D.z - .5) * .52, ${n(DESK + .03)}, .52 + (D.w - .5) * .12);
         if (D.x > .62) p = around(vec3((D.z - .5) * ${n(SCREEN.w)}, (D.w - .5) * ${n(SCREEN.h)}, .06), -side * ${n(SCREEN.turn)}) + vec3(side * ${n(SCREEN.x)}, ${n(SCREEN.y)}, ${n(SCREEN.z)});
         p += vec3(sin(t * 5. + D.y * 40.) * .05, t * (.45 + .5 * D.w), cos(t * 4. + D.z * 40.) * .05 + t * .08);
         vHue = mix(hue(uHue[s].rgb), vec3(1.), .25 * step(.7, D.w)); vMuch = uLife[s].x * uLife[s].w * sin(t * 3.1416) * (.55 + .45 * sin(uTime * 9. + D.y * 60.));
@@ -849,8 +729,8 @@
         vec3 at = uHead[s].xyz + vec3(0., .40, 0.) + p * vec3(uLife[s].z); vAlong = along; vMuch = uLife[s].z * uLife[s].w; vEdge = abs(dot(d, normalize(cameraPosition - at))); gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.);
       }`, `varying vec2 vAlong; varying float vMuch, vEdge;
       void main() { float a = vAlong.x; gl_FragColor = vec4(${AMBER_ON_SCREEN} * vMuch * pow(1. - a, 1.7) * smoothstep(0., .06, a) * vEdge * vEdge * (vAlong.y < .5 ? .75 : .30), 0.); }`],
-    // Halos: a real lens would show them around everything this bright.
-    halo: [`attribute float seat, kind; ${SEATS} varying vec2 vAt; varying vec3 vGlow; ${HUE}
+    // Glare: a real lens would show it around everything this bright.
+    glare: [`attribute float seat, kind; ${SEATS} varying vec2 vAt; varying vec3 vGlow; ${HUE}
       void main() {
         int s = int(seat + .5); vec4 life = uLife[s]; float rest = max(0., 1. - life.x - life.y), size; vec3 at; vAt = position.xy; vec3 toward = cameraPosition - uHead[s].xyz;
         if (kind < .5) { float flash = pow(abs(dot(normalize(toward.xz), vec2(sin(uBeat[s].y), cos(uBeat[s].y)))), 10.); at = uHead[s].xyz + vec3(0., .40, 0.); size = .62 + .25 * flash; vGlow = ${AMBER_ON_SCREEN} * life.z * (.42 + .55 * flash); }
@@ -866,14 +746,14 @@
   };
 
   /* ---------- the office on the page ----------
-     opts: { labels: a layer that covers the canvas exactly, onPick(robotId), reduce: true for a still picture }.
+     opts: { labels: a layer that covers the canvas exactly, onPick(robotId), onOffice(officeId), reduce: true for a still picture }.
      dpr and debug are for tests: a fixed sharpness, and shader mistakes written to the console. */
   function mount(canvas, opts = {}) {
     try { return root.THREE && canvas && opts.labels ? open(root.THREE, canvas, opts) : null; }
     catch (e) { console.warn('The 3D office can\u2019t be shown on this device.', e); return null; }
   }
 
-  function open(T, canvas, { labels, onPick = () => {}, reduce = false, dpr = 0, debug = false }) {
+  function open(T, canvas, { labels, onPick = () => {}, onOffice = () => {}, reduce = false, dpr = 0, debug = false }) {
     const how = { alpha: false, antialias: true, depth: true, stencil: false, powerPreference: 'high-performance' };
     const gl = canvas.getContext('webgl2', how) || canvas.getContext('webgl', how); if (!gl) return null;
     const R = new T.WebGLRenderer({ ...how, canvas, context: gl }), clock = () => performance.now();
@@ -883,7 +763,7 @@
 
     const LENS = 16 * PI / 180;      // a long lens from far away is what makes things look small
     const S = shapes(T), P = parts(S), scene = new T.Scene(), cam = new T.PerspectiveCamera(16, 1, 4, 120), list = n => new Float32Array(n);
-    const U = { uTime: { value: 0 }, uView: { value: 0 }, uDot: { value: 1 }, uFloor: { value: 1 }, uSigns: { value: null }, uSize: { value: new T.Vector2() }, uMid: { value: new T.Vector2() }, uRoom: { value: new T.Vector3(1, 1, 1) }, uPlate: { value: new T.Vector2(1, .036) }, uBase: { value: new T.Vector4() } };
+    const U = { uTime: { value: 0 }, uDot: { value: 1 }, uFloor: { value: 1 }, uSigns: { value: null }, uSize: { value: new T.Vector2() }, uMid: { value: new T.Vector2() }, uRoom: { value: new T.Vector3(1, 1, 1) }, uBase: { value: new T.Vector4() } };
     for (const k of ['uSeat', 'uHue', 'uLife', 'uBeat', 'uHead', 'uEyes', 'uMood', 'uKeys']) U[k] = { value: list(MOST * 4) };
     const four = (k, i, a, b, c, d) => { const v = U[k].value; v[i * 4] = a; v[i * 4 + 1] = b; v[i * 4 + 2] = c; v[i * 4 + 3] = d; };
 
@@ -891,7 +771,7 @@
     const swap = (text, changes) => { for (const [k, v] of Object.entries(changes)) text = text.replace(`#include <${k}>`, v); return text; };
     const ARM = { beginnormal_vertex: SOLID.armNormal, begin_vertex: SOLID.armPoint };
     function solid(kind) {
-      const flat = kind === 'FLOOR', mat = new T[flat ? 'MeshStandardMaterial' : 'MeshPhysicalMaterial']({ metalness: 0, envMapIntensity: flat ? .3 : 1, dithering: true, ...(!flat && { clearcoat: 1, clearcoatRoughness: .10 }) });
+      const flat = kind === 'FLOOR', mat = new T[flat ? 'MeshStandardMaterial' : 'MeshPhysicalMaterial']({ metalness: 0, envMapIntensity: flat ? .45 : 1, dithering: true, ...(!flat && { clearcoat: 1, clearcoatRoughness: .10 }) });
       mat.defines = { ...mat.defines, [kind]: '' };
       mat.onBeforeCompile = s => {
         Object.assign(s.uniforms, U);
@@ -949,7 +829,7 @@
     }
 
     // Light with shadows from the front left, a cold one from behind for the edges, and a little from everywhere.
-    const key = new T.DirectionalLight(0xffe0be, 1.45), cold = new T.DirectionalLight(0x6ea6ff, 1.1), fill = new T.HemisphereLight(0x46587f, 0x07080d, .5);
+    const key = new T.DirectionalLight(0xffdcb4, 1.7), cold = new T.DirectionalLight(0x6ea6ff, .7), fill = new T.HemisphereLight(0x7f8bb4, 0x241a14, .6);
     key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -.0006; key.shadow.normalBias = .022; cold.position.set(4.5, 4, -7);
     scene.add(key, key.target, cold, fill);
 
@@ -965,6 +845,7 @@
     const steps = [
       reflections, signs,
       () => { it.desk = many(S.geometry(P.desk()), skin('PLAIN')); shade('desk', it.desk); },
+      () => { it.monitor = many(S.geometry(P.monitor()), skin('PLAIN')); shade('monitor', it.monitor); it.clutter = many(S.geometry(P.clutter()), skin('PLAIN')); },
       () => { it.body = many(S.geometry(P.body()), skin('PLAIN')); shade('body', it.body); },
       () => { it.head = many(S.geometry(P.head()), skin('HEAD')); shade('head', it.head); },
       () => { it.antenna = many(S.geometry(P.antenna()), skin('PLAIN'), { per: 2 }); it.lamp = many(S.geometry(P.lamp()), skin('PLAIN')); for (const k of WORN) it[k] = many(S.geometry(P[k]()), skin('PLAIN')); },
@@ -980,18 +861,18 @@
         const flat = new T.PlaneGeometry(2, 2), square = new T.PlaneGeometry(2, 2).rotateX(-PI / 2), full = new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
         it.sky = add(new T.Mesh(full, veil('sky', { transparent: false, depthTest: false, blending: T.NoBlending })), -10);
         it.pool = flock(square, veil('pool'), { order: 1 });
-        it.halo = flock(flat, veil('halo'), { per: 2, order: 7, more: { kind: new T.InstancedBufferAttribute(list(MOST * 2).map((_, i) => i % 2), 1) } });
+        it.glare = flock(flat, veil('glare'), { per: 2, order: 7, more: { kind: new T.InstancedBufferAttribute(list(MOST * 2).map((_, i) => i % 2), 1) } });
         const badge = new T.PlaneGeometry(.128, .128).rotateX(-.22).translate(0, .285 + .009 * sin(.22), .197 + .009 * cos(.22));
         it.badge = many(badge, veil('badge', { transparent: false, blending: T.NoBlending, depthWrite: true }), { like: it.body, lit: false }); it.badge.geometry.setAttribute('sign', new T.InstancedBufferAttribute(list(MOST), 1));
       },
       () => {
         const bent = new T.PlaneGeometry(1, 1, 16, 1).translate(0, .5, 0), keys = new T.PlaneGeometry(1, 1, 14, 1), k = keys.attributes.position;
-        for (let i = 0; i < k.count; i++) { const g = k.getX(i) * .80, r = .609 - k.getY(i) * .145; k.setXYZ(i, sin(g) * r, DESK + .0165, cos(g) * r); }
+        for (let i = 0; i < k.count; i++) { k.setXYZ(i, k.getX(i) * .50, DESK + .0155, .525 - k.getY(i) * .155); }
         it.keys = flock(keys, veil('keys'), { order: 2 });
         it.screen = flock(bent, veil('screen', { side: T.DoubleSide }), { order: 4, more: { show: new T.InstancedBufferAttribute(list(MOST), 1) } });
       },
       () => {
-        const n = 34, h = { at: [], dir: [], tri: [] }, along = [], g = new T.BufferGeometry(), seat = [], d = [];
+        const n = 14, h = { at: [], dir: [], tri: [] }, along = [], g = new T.BufferGeometry(), seat = [], d = [];
         for (let s = 0; s < MOST; s++) for (let i = 0; i < n; i++) { seat.push(s); d.push(dice(i * 3.1 + s * 17), dice(i * 5.7 + s * 29), dice(i * 7.3 + s * 41), dice(i * 9.1 + s * 53)); }
         g.setAttribute('position', new T.BufferAttribute(list(seat.length * 3), 3)); g.setAttribute('seat', new T.BufferAttribute(new Float32Array(seat), 1)); g.setAttribute('dice4', new T.BufferAttribute(new Float32Array(d), 4));
         it.bits = add(new T.Points(g, veil('bits')), 6); it.bits.each = n;
@@ -1010,49 +891,82 @@
       },
     ];
 
-    // What stands around on the floor. The front of a rack gets places from 0 to 1, for its lights.
-    function furnish(h, low, zone, { x, y, z, kind, turn }, id) {
-      const fill = (...v) => { while (zone.length < h.at.length) zone.push(...v); };
-      S.placed(h, { x, y, z, ry: turn }, h => {
-        if (kind === 'rack') {
-          S.slab(h, [.022, .027, .038, 0, 0, .32, 0], S.plate(.50, .44, .05, 3), 0, 1.02, { r: .02, k: 2, dark: (x, y) => mix(.4, 1, ramp(0, .3, y)) }); fill(99, 0, 0);
-          const p = [[-.2, .10], [.2, .10], [.2, .94], [-.2, .94]].map(([a, b]) => S.put(h, a, b, .2215, 0, 0, 1, [.004, .005, .008, 0, 2.2, .2, 0])); S.quad(h, ...p); for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 1]]) zone.push(99 + id, a, b);
-        } else {
-          S.lathe(h, [.62, .63, .67, 0, 0, .35, 0], [[.085, 0], [.095, .01], [.135, .17], [.137, .20], [.124, .204, [.02, .015, .012, 0, 0, .9, 0]], [.118, .185], [0, .185]], { seg: 16 });
-          for (let i = 0; i < 9; i++) {      // bent leaves, seen from both sides
-            const g = i * 2.4 + id, long = .30 + .20 * dice(i + id), up = 1.15 - (i % 3) * .28, c = cos(g), s = sin(g), rows = [];
-            for (let j = 0; j <= 4; j++) { const t = j / 4, r = long * t * (.35 + .5 * t) + .02, b = .18 + long * up * (t * 1.5 - t * t * .75), w = .062 * sin(PI * (.10 + .90 * t)) + .004; rows.push([[s * r + c * w, b - .02 * t, c * r - s * w], [s * r, b - .018, c * r], [s * r - c * w, b - .02 * t, c * r + s * w]]); }
-            for (const f of [1, -1]) { const m = [.022, .15 + .05 * (i % 2), .075, 0, 0, .38, 0], at = rows.map((q, j) => q.map(([a, b, d], k) => S.put(h, a, b, d, f * (-s * .5 + c * (1 - k) * .5), f, f * (-c * .5 - s * (1 - k) * .5), m, mix(.35, 1, j / 4)))); for (let j = 0; j < 4; j++) for (let k = 0; k < 2; k++) S.quad(h, at[j][k], at[j][k + 1], at[j + 1][k + 1], at[j + 1][k]); }
-          }
-        }
-        fill(99, 0, 0);
-      });
-      S.placed(low, { x, y, z, ry: turn }, low => kind === 'rack' ? S.slab(low, M.top, S.plate(.48, .42, .02, 1), 0, 1, { under: true }) : (S.lathe(low, M.top, [[0, 0], [.1, 0], [.13, .2], [0, .2]], { seg: 8 }), S.blob(low, M.top, { w: .55, h: .26, d: .55, e: 2, s: 2, y: .48 })));
+    // A box from one corner to the other. zone: see the shader of the floors; front: something else for its face to the front.
+    function block(h, m, [x0, y0, z0], [x1, y1, z1], dark = 1) {
+      for (const [n, c] of [[[0, 0, 1], [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]]], [[0, 0, -1], [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]]], [[1, 0, 0], [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]]], [[-1, 0, 0], [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]]], [[0, 1, 0], [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]]]]) S.quad(h, ...c.map(p => S.put(h, ...p, ...n, m, dark)));
     }
-    // The floors: one bent terrace per row, each a step higher, with a line of light along its edge.
+    // red, green, blue; nothing; light it gives; roughness; nothing
+    const boards = [.115, .060, .030, 0, 0, .42, 0], oak = [.135, .070, .034, 0, 0, .5, 0], cream = [.30, .305, .32, 0, 0, .5, 0], dark = [.022, .025, .032, 0, 0, .42, 0], BOOKS = [[.42, .07, .06], [.06, .17, .32], [.48, .34, .10], [.08, .24, .15], [.46, .44, .40], [.22, .09, .26], [.05, .06, .09]];
+    // What stands around in an office. low: a simple stand-in that throws the shadow.
+    const THINGS = {
+      shelf(h, low, id) {
+        const w = .33, d = .13, top = 1.52; block(h, oak, [-w, 0, -d], [-w + .03, top, d]); block(h, oak, [w - .03, 0, -d], [w, top, d]); block(h, oak, [-w, 0, -d], [w, top, -d + .02], .5); for (let i = 0; i < 5; i++) block(h, oak, [-w, i * .37 + .01, -d], [w, i * .37 + .04, d]);
+        for (let i = 0; i < 4; i++) for (let x = -w + .045, k = 0; x < w - .09; k++) {      // books, with a gap now and then
+          const r = dice(id * 13 + i * 31 + k * 7), t = .035 + .03 * dice(r * 91), gap = dice(r * 57) > .86 ? .09 : .002, tall = .19 + .10 * dice(r * 33); if (x + t > w - .04) break;
+          block(h, [...BOOKS[floor(r * 7) % 7], 0, 0, .6, 0], [x, i * .37 + .04, -.09], [x + t, i * .37 + .04 + tall, .075 - .03 * dice(r * 17)], .8); x += t + gap;
+        }
+        block(low, M.top, [-w, 0, -d], [w, top, d]);
+      },
+      cabinet(h, low, id) {      // drawers with the printer of the office on top
+        const w = .30, d = .17; block(h, cream, [-w, .03, -d], [w, .74, d]); for (let i = 0; i < 3; i++) { block(h, cream, [-w + .015, .05 + i * .23, d], [w - .015, .265 + i * .23, d + .012], .92); block(h, dark, [-.07, .20 + i * .23, d + .012], [.07, .216 + i * .23, d + .024]); }
+        block(h, dark, [-.23, .74, -.14], [.23, .93, .13]); block(h, [.72, .72, .70, 0, 0, .8, 0], [-.13, .79, .12], [.13, .80, .22]); block(h, [.2, 1, .5, 0, 1.4, .5, 0], [.15, .885, .13], [.19, .90, .133]);
+        block(low, M.top, [-w, 0, -d], [w, .74, d]); block(low, M.top, [-.23, .74, -.14], [.23, .93, .13]);
+      },
+      printer(h, low, id) { THINGS.cabinet(h, low, id); },
+      lamp(h, low) {      // a floor lamp with a warm shade
+        S.lathe(h, dark, [[.13, 0], [.128, .018], [.014, .03], [.012, 1.24], [0, 1.25]], { seg: 14 }); S.lathe(h, [1, .66, .34, 0, 1.15, .8, 0], [[.17, 1.16], [.115, 1.46]], { seg: 20 }); S.lathe(h, [1, .80, .52, 0, 2, .8, 0], [[.112, 1.455], [0, 1.455]], { seg: 14 });
+        S.lathe(low, M.top, [[.12, 0], [.12, .02], [.012, .03], [.012, 1.16], [.17, 1.16], [.115, 1.46], [0, 1.46]], { seg: 8 });
+      },
+      plant(h, low, id) {
+        S.lathe(h, [.62, .60, .56, 0, 0, .5, 0], [[.10, 0], [.112, .01], [.155, .24], [.157, .27], [.142, .274, [.02, .015, .012, 0, 0, .9, 0]], [.135, .25], [0, .25]], { seg: 16 });
+        for (let i = 0; i < 13; i++) {      // bent leaves, seen from both sides
+          const g = i * 2.4 + id, long = .40 + .24 * dice(i + id), up = 1.35 - (i % 3) * .30, c = cos(g), s = sin(g), rows = [];
+          for (let j = 0; j <= 4; j++) { const t = j / 4, r = long * t * (.28 + .42 * t) + .02, b = .24 + long * up * (t * 1.6 - t * t * .7), w = .062 * sin(PI * (.10 + .90 * t)) + .004; rows.push([[s * r + c * w, b - .02 * t, c * r - s * w], [s * r, b - .018, c * r], [s * r - c * w, b - .02 * t, c * r + s * w]]); }
+          for (const f of [1, -1]) { const m = [.030, .15 + .06 * (i % 2), .060, 0, 0, .45, 0], at = rows.map((q, j) => q.map(([a, b, d], k) => S.put(h, a, b, d, f * (-s * .5 + c * (1 - k) * .5), f, f * (-c * .5 - s * (1 - k) * .5), m, mix(.35, 1, j / 4)))); for (let j = 0; j < 4; j++) for (let k = 0; k < 2; k++) S.quad(h, at[j][k], at[j][k + 1], at[j + 1][k + 1], at[j + 1][k]); }
+        }
+        S.lathe(low, M.top, [[0, 0], [.11, 0], [.15, .26], [0, .26]], { seg: 8 }); S.blob(low, M.top, { w: .55, h: .50, d: .55, e: 2, s: 2, y: .62 });
+      },
+    };
+    // The offices: a wooden floor with a carpet under the desks, a wall with windows over the city, low walls at the sides, and
+    // a line of light in the colour of the office along the front.
     function ground(p) {
-      const h = S.heap(), stone = [.0105, .0135, .021, 0, 0, .30, 0], neon = [.01, .01, .01, 0, 2.2, .5, 0], glow = { at: [], dir: [], tri: [] }, much = [], zone = [], thick = .30, last = p.floors.length - 1;
-      p.floors.forEach((f, i) => {
-        const at = (x, z) => [x, z + p.bow * x * x], xs = [-1, ...Array.from({ length: 13 }, (_, k) => mix(-.86, .86, k / 12)), 1].map(x => x * p.half), y0 = i ? p.floors[i - 1].y - .02 : -thick;
-        const line = S.soft([...xs.map(x => at(x, f.front)), ...xs.reverse().map(x => at(x, p.back))], .24, 6, true);
-        S.slab(h, stone, line, y0, f.y, { r: .022, k: 2, dark: (x, y, z, up) => up ? 1 : f.y - y });
-        S.slab(h, neon, S.grown(line, .003), f.y - .046, f.y - .030, { top: null, dark: () => 9 });
-        const from = glow.at.length / 3, n = line.length;      // bloom: brightest on the line, gone a little above and below it
-        for (const [up, m] of [[.10, 0], [-.038, 1], [-.20, 0]]) for (const q of S.grown(line, .008)) { glow.at.push(q[0], f.y + up, q[1]); glow.dir.push(0, 1, 0); much.push(m); }
-        for (const k of [0, n]) for (let j = 0; j < n; j++) { const a = from + k + j, b = from + k + (j + 1) % n; glow.tri.push(a, b, b + n, a, b + n, a + n); }
-        while (zone.length < h.at.length) zone.push(f.front, i < last ? p.floors[i + 1].front : p.back, 1);
+      const h = S.heap(), low = S.heap(), zone = [], glow = { at: [], dir: [], tri: [] }, much = [], tone = [], fill = (...v) => { while (zone.length < h.at.length) zone.push(...v); };
+      p.rooms.forEach(o => {
+        const hue = teams[o.team]?.hue || [.03, .62, 1], tint = (a, k) => [...a.map((v, i) => mix(v, hue[i] * .30, k)), 0, 0, .75, 0], { x0, x1, y, front, back } = o, top = y + o.wall, T_ = .10, bar = [.34, .35, .38, 0, 0, .4, 0];
+        block(h, [.030, .034, .044, 0, 0, .5, 0], [x0, y - PLACE.base, back - T_], [x1, y - .004, front], .8); fill(0, 0, 0);
+        S.quad(h, ...[[x0, front], [x1, front], [x1, back], [x0, back]].map(([a, b]) => S.put(h, a, y, b, 0, 1, 0, boards, 1))); fill(1, 0, 0);
+        // The carpet. Its zone says how far it is to its edges.
+        const cx0 = x0 + .34, cx1 = x1 - .34, cz0 = back + .52, cz1 = front - .16, rug = tint([.030, .036, .050], .16);
+        for (const [ax, bx] of [[cx0, (cx0 + cx1) / 2], [(cx0 + cx1) / 2, cx1]]) for (const [az, bz] of [[cz0, (cz0 + cz1) / 2], [(cz0 + cz1) / 2, cz1]]) S.quad(h, ...[[ax, bz], [bx, bz], [bx, az], [ax, az]].map(([a, b]) => { const at = S.put(h, a, y + .006, b, 0, 1, 0, rug, 1); fill(2, min(a - cx0, cx1 - a), min(b - cz0, cz1 - b)); return at; }));
+        // The wall at the back, with a window over every desk. The lamps over them shine down on it.
+        const paint = tint([.105, .112, .135], .10), n = max(1, round((x1 - x0 - PLACE.side) / o.pitch)), w0 = (x0 + x1) / 2 - n * o.pitch / 2, sill = y + .98, head = top - .60, half = o.pitch / 2 - .27;
+        const wall = (a, b, c, d) => { if (b - a < .001 || d - c < .001) return; const m = 4; for (let i = 0; i < m; i++) { const u0 = mix(a, b, i / m), u1 = mix(a, b, (i + 1) / m); S.quad(h, ...[[u0, c], [u1, c], [u1, d], [u0, d]].map(([x, v]) => { const at = S.put(h, x, v, back, 0, 0, 1, paint, 1); fill(4, (x - w0) / o.pitch - .5, top - v); return at; })); } };
+        wall(x0, x1, y, sill); wall(x0, x1, head, top); let from = x0;
+        for (let i = 0; i < n; i++) {
+          const c = w0 + (i + .5) * o.pitch, a = c - half, b = c + half; wall(from, a, sill - .008, head + .008); from = b;      // a little longer than needed, so that no gap shows between the pieces
+          S.quad(h, ...[[a, sill], [b, sill], [b, head], [a, head]].map(([x, v]) => { const at = S.put(h, x, v, back - .03, 0, 0, 1, [.004, .005, .008, 0, 0, .08, 0], 1); fill(3, x + o.team * 9.7, (v - sill) / (head - sill)); return at; }));
+          for (const [q, r, u, v] of [[a - .035, a, sill, head], [b, b + .035, sill, head], [c - .011, c + .011, sill, head], [a - .035, b + .035, head, head + .035]]) block(h, bar, [q, u, back - .03], [r, v, back + .03]);
+          block(h, bar, [a - .07, sill - .04, back - .03], [b + .07, sill, back + .085]); fill(0, 0, 0);
+        }
+        wall(from, x1, sill - .008, head + .008);
+        block(h, tint([.05, .053, .062], .10), [x0, y, back], [x1, y + .10, back + .018]); block(h, bar, [x0, top, back - T_], [x1, top + .035, back + .03]); fill(0, 0, 0);
+        for (const [a, b] of [[x0, x0 + .06], [x1 - .06, x1]]) { block(h, paint, [a, y, back], [b, y + .46, front - .5], .9); block(h, oak, [a - .008, y + .46, back], [b + .008, y + .485, front - .49]); } fill(0, 0, 0);
+        block(low, M.top, [x0, y, back - T_], [x1, top, back - .02]);
+        // The line of light, and its bloom.
+        const lit = [...hue, 0, 2.1, .5, 0]; block(h, lit, [x0, y - .055, front], [x1, y - .038, front + .006]); fill(0, 0, 0);
+        const first = glow.at.length / 3; for (const [up, m] of [[.07, 0], [-.046, 1], [-.20, 0]]) for (const x of [x0, x1]) { glow.at.push(x, y + up, front + .012); glow.dir.push(0, 0, 1); much.push(m); tone.push(...hue.map(v => pow(v, .4545))); }
+        for (const q of [0, 2]) glow.tri.push(first + q, first + q + 1, first + q + 3, first + q, first + q + 3, first + q + 2);
       });
-      const low = S.heap(); p.spots.forEach((s, i) => furnish(h, low, zone, s, i + 1));
+      p.spots.forEach((s, i) => { const at = { x: s.x, y: s.y, z: s.z, ry: s.turn }; S.placed(h, at, h => S.placed(low, at, low => THINGS[s.kind](h, low, i + 1))); fill(0, 0, 0); });
       for (const k of ['floor', 'rim', 'shade things']) if (it[k]) { it[k].parent.remove(it[k]); it[k].geometry.dispose(); }
-      if (low.tri.length) stand(it['shade things'] = new T.Mesh(S.geometry(low), dull), { per: 0 }); else delete it['shade things'];
+      stand(it['shade things'] = new T.Mesh(S.geometry(low), dull), { per: 0 });
       it.floor = add(new T.Mesh(S.geometry(h, { zone: [zone, 3] }), skin('FLOOR')), 0, true);
-      it.rim = add(new T.Mesh(S.geometry(glow, { much: [much, 1] }), mats.rim ??= veil('rim', { side: T.DoubleSide })), 1);
-      U.uPlate.value.set(p.half, p.bow); U.uBase.value.set(p.half, p.floors[0].front, p.back, p.bow);
-      it.under.position.set(0, 0, 0); it.under.scale.set(p.half * 2 + 6, 1, p.floors[0].front - p.back + 7); it.under.position.set(0, -thick - .35, (p.floors[0].front + p.back) / 2);
+      it.rim = add(new T.Mesh(S.geometry(glow, { much: [much, 1], tone: [tone, 3] }), mats.rim ??= veil('rim', { side: T.DoubleSide })), 1);
+      U.uBase.value.set(p.half, p.front, p.back, 0); it.under.scale.set(p.half * 2 + 6, 1, p.front - p.back + 7); it.under.position.set(0, -PLACE.base - .35, (p.front + p.back) / 2);
     }
 
     /* ---------- the robots ---------- */
-    let crew = [], room = null, focused = null, ready = false, lost = false, dead = false, on = true, still = reduce;
+    let crew = [], teams = [], room = null, focused = null, visited = null, ready = false, lost = false, dead = false, on = true, still = reduce;
     const seedOf = id => { let h = 7; for (const c of id) h = (h * 31 + c.codePointAt(0)) % 9973; return h / 9973; };
     const linear = hex => { const c = new T.Color(/^#[0-9a-f]{6}$/i.test(hex) ? hex : '#2ee6ff').convertSRGBToLinear(); return [c.r, c.g, c.b]; };
 
@@ -1060,11 +974,17 @@
       const b = document.createElement('button'); b.type = 'button'; b.className = 'rlabel'; b.dataset.robot = r.id; b.append(document.createElement('b'), document.createElement('small')); b.style.setProperty('--c', r.color); b.style.visibility = 'hidden'; labels.append(b);
       return { id: r.id, color: r.color, hue: linear(r.color), kit: KIT[r.id] || OTHER, seed: seedOf(r.id), x: 0, y: 0, z: 0, yaw: 0, side: 1, from: null, to: null, work: 0, rev: 0, bea: 0, lit: 1, goal: {}, clock: seedOf(r.id) * 40, hi: 0, hiUntil: 0, hopAt: -9, voice: 0, voiceGoal: 0, talks: 0, rise: 0, hy: 0, hp: 0, hr: 0, an: 0, v: { hy: 0, hp: 0, hr: 0, an: 0 }, gx: 0, gy: 0, smile: 0, label: b, spot: { x: 0, y: 0, w: 0, h: 0 }, shown: null, px: 1e9, py: 1e9 };
     }
+    // The sign of an office, on its wall. It opens the office.
+    function hang(o) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'olabel'; b.dataset.office = o.id; b.append(document.createElement('b'), document.createElement('small')); b.style.setProperty('--c', o.color); b.style.visibility = 'hidden'; labels.append(b);
+      return { id: o.id, color: o.color, hue: linear(o.color), label: b, spot: { x: 0, y: 0, w: 0, h: 0 }, shown: null, px: 1e9, py: 1e9 };
+    }
     // What crew.js says about a robot, turned into goals. The robot gets there by itself.
     function tell(w, r) {
       const { word } = w.goal = acts(r), beacon = !!w.goal.bea, b = w.label;
       if (b.firstChild.textContent !== r.short) b.firstChild.textContent = r.short || r.name;
-      if (b.lastChild.textContent !== word) { b.lastChild.textContent = word; stale = true; }
+      const job = r.state === 'working' && r.doing ? r.doing : word;      // while it works, its desk says on what
+      if (b.lastChild.textContent !== job) { b.lastChild.textContent = job; stale = true; }
       b.dataset.state = WORD[r.state] ? r.state : 'standby'; b.toggleAttribute('data-beacon', beacon);
       b.setAttribute('aria-label', `${r.name || r.short}, ${word}${beacon && r.state !== 'review' ? ', and something needs you' : ''}. ${r.line || ''}`.trim());
     }
@@ -1073,30 +993,39 @@
     // Everybody gets a seat. On the first call they rise out of the floor; when the shape of the page changes a lot they fly over.
     function sit(p, fresh) {
       const moving = room && !fresh && !still;
-      room = p;
-      crew.forEach((w, i) => { const s = p.seats[i], to = { x: s.x, y: s.y, z: s.z, yaw: s.yaw }; w.side = s.side; w.row = s.row; w.from = moving && w.to ? { x: w.x, y: w.y, z: w.z, yaw: w.yaw } : to; w.to = to; Object.assign(w, w.from); });
-      flight = moving ? 0 : 1; U.uRoom.value.set(p.half * 2, 3.5, p.floors[0].front - p.back);
+      room = p; labels.toggleAttribute('data-narrow', !p.stack && p.rooms.length > 1); stale = true;      // side by side, the signs have less room
+      crew.forEach((w, i) => { const s = p.seats[i], to = { x: s.x, y: s.y, z: s.z, yaw: s.yaw }; w.side = s.side; w.row = s.room; w.from = moving && w.to ? { x: w.x, y: w.y, z: w.z, yaw: w.yaw } : to; w.to = to; Object.assign(w, w.from); });
+      flight = moving ? 0 : 1; U.uRoom.value.set(p.half * 2, 3.5, p.front - p.back);
       if (!moving) { ground(p); U.uFloor.value = 1; }
       lamps(p); aim();
     }
     // The light that throws shadows only looks at the model, as closely as it can.
     const eye = new T.Object3D(), spot = new T.Vector3(), flip = new T.Matrix4();
     function lamps(p) {
-      const c = key.shadow.camera, top = p.floors[p.floors.length - 1].y + 1.5, f = p.floors[0].front, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-      key.target.position.set(0, 0, 0); key.position.set(-6, 13, 8.5); eye.position.copy(key.position); eye.lookAt(0, 0, 0); eye.rotateY(PI); eye.updateMatrixWorld(); flip.copy(eye.matrixWorld).invert();
-      for (const x of [-p.half, p.half]) for (const [y, z] of [[0, f], [1.4, f - .4], [top - 1.5, p.back], [top, p.back + .5]]) { spot.set(x, y, z).applyMatrix4(flip); ['x', 'y', 'z'].forEach((k, i) => { lo[i] = min(lo[i], spot[k]); hi[i] = max(hi[i], spot[k]); }); }
+      const c = key.shadow.camera, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+      key.target.position.set(0, 0, 0); key.position.set(-5, 11, 10); eye.position.copy(key.position); eye.lookAt(0, 0, 0); eye.rotateY(PI); eye.updateMatrixWorld(); flip.copy(eye.matrixWorld).invert();
+      for (const o of p.rooms) for (const x of [o.x0, o.x1]) for (const [y, z] of [[o.y, o.front], [o.y, o.back], [o.y + 1.6, o.front - .8], [o.y + o.wall, o.back]]) { spot.set(x, y, z).applyMatrix4(flip); ['x', 'y', 'z'].forEach((k, i) => { lo[i] = min(lo[i], spot[k]); hi[i] = max(hi[i], spot[k]); }); }
       c.left = lo[0] - .2; c.right = hi[0] + .2; c.bottom = lo[1] - .2; c.top = hi[1] + .2; c.near = -hi[2] - 2; c.far = -lo[2] + 2; c.updateProjectionMatrix(); key.updateMatrixWorld(); key.target.updateMatrixWorld();
     }
 
-    function set(robots) {
+    // robots: see crew.js. offices: who sits together, with { id, label, color, line, robots }.
+    function set(robots, offices = [{ id: '', label: '', color: '#2ee6ff', line: '', robots }]) {
       if (dead) return;
-      const next = robots.slice(0, MOST), same = next.length === crew.length && next.every((r, i) => r.id === crew[i].id && r.color === crew[i].color), first = !crew.length;
+      const next = offices.flatMap(o => o.robots.map(r => ({ r, o }))).slice(0, MOST), houses = offices.filter(o => next.some(n => n.o === o)), like = houses.map(o => o.id + ':' + next.filter(n => n.o === o).length).join(' ');
+      const same = like === teams.like && next.length === crew.length && next.every(({ r }, i) => r.id === crew[i].id && r.color === crew[i].color), first = !crew.length;
       if (!same) {
-        const old = crew; crew = next.map(r => old.find(w => w.id === r.id && w.color === r.color) || join(r));
+        const old = crew, were = teams; crew = next.map(({ r }) => old.find(w => w.id === r.id && w.color === r.color) || join(r));
         for (const w of old) if (!crew.includes(w)) { w.label.remove(); if (focused === w) focused = null; }
-        for (const w of crew) labels.append(w.label);      // in the order of the list, for the keyboard
+        teams = houses.map(o => were.find(t => t.id === o.id && t.color === o.color) || hang(o)); teams.like = like;
+        for (const t of were) if (!teams.includes(t)) { t.label.remove(); if (visited === t) visited = null; }
+        next.forEach(({ o }, i) => { crew[i].team = houses.indexOf(o); });
+        teams.forEach((t, n) => { labels.append(t.label); for (const w of crew) if (w.team === n) labels.append(w.label); });      // for the keyboard: an office, then who is in it
       }
-      next.forEach((r, i) => { const w = crew[i], known = 'work' in w.goal; tell(w, r); if (!known || still) hurry(w); });
+      houses.forEach((o, i) => {
+        const b = teams[i].label, say = (e, text) => { if (e.textContent !== text) { e.textContent = text; stale = true; } }; say(b.firstChild, o.label); say(b.lastChild, o.line);
+        b.hidden = !o.label; b.toggleAttribute('data-beacon', o.asks > 0); b.toggleAttribute('data-busy', o.working > 0); b.setAttribute('aria-label', `${o.name || o.label}: ${o.line}`);
+      });
+      next.forEach(({ r }, i) => { const w = crew[i], known = 'work' in w.goal; tell(w, r); if (!known || still) hurry(w); });
       if (ready && !same) { dress(); seatAll(true); } else if (first) seatAll(true);
       ask();
     }
@@ -1104,11 +1033,11 @@
     function dress() {
       const n = crew.length;
       for (const m of Object.values(it)) if (m.isInstancedMesh) m.count = n * m.per; else if (m.geometry.isInstancedBufferGeometry) m.geometry.instanceCount = n * m.per;
-      crew.forEach((w, i) => { it.badge.geometry.attributes.sign.array[i] = max(0, SIGNS.indexOf(w.kit.prop)); it.screen.geometry.attributes.show.array[i] = w.kit.show; four('uHue', i, w.hue[0], w.hue[1], w.hue[2], w.side); });
+      crew.forEach((w, i) => { it.badge.geometry.attributes.sign.array[i] = max(0, SIGNS.indexOf(w.kit.sign)); it.screen.geometry.attributes.show.array[i] = w.kit.show; four('uHue', i, w.hue[0], w.hue[1], w.hue[2], w.side); });
       for (const k of WORN) { let c = 0; crew.forEach((w, i) => { if (w.kit.wears === k) { w.wornAt = c; it[k].geometry.attributes.seat.array[c++] = i; } }); it[k].count = c; it[k].geometry.attributes.seat.needsUpdate = true; } it.bits.geometry.setDrawRange(0, n * it.bits.each);
       it.badge.geometry.attributes.sign.needsUpdate = it.screen.geometry.attributes.show.needsUpdate = true;
-      const h = holograms(crew.map(w => w.kit)); if (it.prop) { scene.remove(it.prop); it.prop.geometry.dispose(); }
-      it.prop = add(new T.Mesh(S.geometry(h, { look: [h.look, 4], mid: [h.mid, 3], move: [h.move, 4], whose: [h.whose, 2] }), mats.prop ??= veil('prop', { side: T.DoubleSide })), 3);
+      const h = halo(crew.map(w => w.kit)); if (it.halo) { scene.remove(it.halo); it.halo.geometry.dispose(); }
+      it.halo = add(new T.Mesh(S.geometry(h, { look: [h.look, 2], whose: [h.whose, 1] }), mats.halo ??= veil('halo', { side: T.DoubleSide })), 3); it.halo.visible = h.tri.length > 0;
     }
 
     const O = new T.Object3D(), chair = new T.Matrix4(), body = new T.Matrix4(), head = new T.Matrix4(), M1 = new T.Matrix4(), A = new T.Vector3(), C = new T.Vector3(), D = new T.Vector3(), hands = {};
@@ -1118,7 +1047,7 @@
 
     function pose(w, i, t, dt) {
       const { seed, side } = w, k = still ? 1 : 0, settle = still ? 1 : 0, go = (now, goal, rate) => settle ? goal : ease(now, goal, rate, dt);
-      w.work = go(w.work, w.goal.work, 3.2); w.rev = go(w.rev, w.goal.rev, 3.2); w.bea = go(w.bea, w.goal.bea, 4); w.lit = go(w.lit, focused && focused !== w ? .34 : 1, 4);
+      w.work = go(w.work, w.goal.work, 3.2); w.rev = go(w.rev, w.goal.rev, 3.2); w.bea = go(w.bea, w.goal.bea, 4); w.lit = go(w.lit, (focused && focused !== w) || (visited && teams[w.team] !== visited) ? .34 : 1, 4);
       w.voice = go(w.voice, w.voiceGoal, 16); w.talks = go(w.talks, talker === w ? 1 : 0, 5); w.hi = go(w.hi, (still ? focused === w : t < w.hiUntil) ? 1 : 0, 7);
       const a = w.work, r = w.rev, s = max(0, 1 - a - r), g = max(w.hi, w.talks), breath = sin(t * 1.35 + seed * 6), waves = still ? .55 : wave(t, seed) * r;
       w.clock += dt * (.3 + .7 * a + .25 * r); typing(still ? 1.31 + seed : w.clock, seed, hands);
@@ -1132,6 +1061,7 @@
       if (settle) { w.hy = hy; w.hp = hp; w.hr = hr; w.an = 0; } else { const d = min(dt, .034); pull(w, 'hy', hy, 95, 15, d); pull(w, 'hp', hp, 120, 15, d); pull(w, 'hr', hr, 90, 14, d); pull(w, 'an', -w.v.hp * .10 - hands.nod * .05 * a - hop * 2, 260, 9, d); }
 
       at(chair, null, w.x, w.y + w.rise, w.z, 0, w.yaw); it.desk.setMatrixAt(i, chair);
+      at(M1, chair, side * SCREEN.x, DESK, SCREEN.z, 0, -side * SCREEN.turn); it.monitor.setMatrixAt(i, M1); at(M1, chair, -side * .47, DESK, .70); it.clutter.setMatrixAt(i, M1);
       at(body, chair, 0, CHAIR + a * hands.nod * .006 + s * breath * .005 + abs(waves) * .012 + hop, 0, bp, by, br); it.body.setMatrixAt(i, body);
       at(head, body, 0, .742, .015, w.hp, w.hy, w.hr); it.head.setMatrixAt(i, head);
       const he = head.elements; four('uHead', i, he[12], he[13], he[14], w.yaw + by + w.hy);
@@ -1155,7 +1085,7 @@
       const lids = still ? 1 : blink(t, seed, s * .8); w.gx = go(w.gx, a * (look * side * .95 + (1 - look) * (hands.lx + hands.rx) * .22), 13); w.gy = go(w.gy, mix(a * mix(-.85, .1, look) + r * .25 - s * .5, .15, g), 13); w.smile = go(w.smile, max(w.hi, r * (still || abs(waves) > .05 ? .9 : 0)), 9);
       four('uSeat', i, w.x, w.y + w.rise, w.z, w.yaw); U.uHue.value[i * 4 + 3] = side; four('uLife', i, a, r, w.bea, w.lit * ramp(-1.2, -.1, w.rise)); four('uBeat', i, w.voice * w.talks, t * 3.5 + seed * 6, w.clock, seed);
       four('uEyes', i, w.gx, w.gy, (a * .95 + r * 1.12 + s * mix(.62, 1, g)) * lids, w.smile); four('uMood', i, s * .60 * (1 - g) + a * .10, a + r * 1.15 + s * mix(.62, 1, g) + w.voice * w.talks * .9, w.voice * w.talks + w.talks * .12, 0);
-      const key = (h, x) => .5 + atan2(h * HAND.x + x * .055, .6) / .82; four('uKeys', i, key(-1, hands.lx), hands.lk * a, key(1, hands.rx), hands.rk * a);
+      const key = (h, x) => .5 + (h * HAND.x + x * .055) / .50; four('uKeys', i, key(-1, hands.lx), hands.lk * a, key(1, hands.rx), hands.rk * a);
     }
 
     /* ---------- the camera ----------
@@ -1165,8 +1095,8 @@
     const clear = { left: 0, top: 0, right: 0, bottom: 0 }, free = () => { clear.left = inset.left; clear.top = inset.top; clear.right = W - inset.right; clear.bottom = H - inset.bottom; return clear; };      // the part of the canvas that nothing covers
     function aim() {
       if (!W || !room || !crew.length) return;
-      const area = free(), w = max(60, area.right - area.left), h = max(60, area.bottom - area.top), pad = min(w, h) * .02 + 2, close = focused && room.seats[crew.indexOf(focused)];
-      const points = close ? corners(close, true) : outline(room);
+      const area = free(), w = max(60, area.right - area.left), h = max(60, area.bottom - area.top), pad = min(w, h) * .02 + 2, close = focused && room.seats[crew.indexOf(focused)], house = visited && room.rooms.find(o => teams[o.team] === visited);
+      const points = close ? corners(close) : house ? around(house) : outline(room);
       const tilt = close ? .44 : room.tilt, yaw = close ? close.yaw * .35 : 0;
       goal = { ...frame(points, { yaw, tilt, zoom, w: w - pad * 2, h: h - pad * 2, sway: still ? 0 : .05 }), yaw, tilt, mx: area.left + w / 2, my: area.top + h / 2 };
       if (!('x' in view) || still) Object.assign(view, goal, { v: {} });
@@ -1184,20 +1114,22 @@
       const calm = still ? 0 : focused ? .5 : 1, yaw = view.yaw + me.yaw + calm * .05 * sin(t * .23), tilt = clamp(view.tilt + me.tilt + calm * .018 * sin(t * .17 + 1), .12, 1.25), far = view.far / me.zoom * (1 + calm * .008 * (sin(t * .13) + 1));
       cam.position.set(view.x + sin(yaw) * cos(tilt) * far, view.y + sin(tilt) * far, view.z + cos(yaw) * cos(tilt) * far); cam.lookAt(view.x, view.y, view.z); cam.near = max(1, far - 16); cam.far = far + 22;
       const mx = view.mx + me.x, my = view.my + me.y; cam.setViewOffset(W, H, W / 2 - mx, H / 2 - my, W, H); cam.updateMatrixWorld();
-      U.uView.value = atan2(cam.position.x - view.x, cam.position.z - view.z); U.uMid.value.set(mx * sharp, (H - my) * sharp);
+      U.uMid.value.set(mx * sharp, (H - my) * sharp);
     }
 
     /* ---------- names ---------- */
     const shownNow = [];
     function names() {
-      if (stale) { stale = false; for (const w of crew) { w.spot.w = w.label.offsetWidth; w.spot.h = w.label.offsetHeight; } }
+      if (stale) { stale = false; for (const w of [...crew, ...teams]) { w.spot.w = w.label.offsetWidth; w.spot.h = w.label.offsetHeight; } }
       const area = free(); shownNow.length = 0;
-      for (const w of crew) {
-        A.set(w.x, w.y + w.rise + NAME.y, w.z + NAME.z).project(cam); const s = w.spot; s.x = (A.x + 1) * W / 2; s.y = (1 - A.y) * H / 2;
-        const seen = (!focused || focused === w) && w.rise > -.3 && s.x > area.left - 24 && s.x < area.right + 24 && s.y > area.top - 16 && s.y < area.bottom + 30;
+      const see = (w, x, y, z, may) => {
+        A.set(x, y, z).project(cam); const s = w.spot; s.x = (A.x + 1) * W / 2; s.y = (1 - A.y) * H / 2;
+        const seen = may && s.x > area.left - 24 && s.x < area.right + 24 && s.y > area.top - 16 && s.y < area.bottom + 30;
         if (seen !== w.shown) { w.shown = seen; w.label.style.opacity = seen ? '' : '0'; w.label.style.visibility = seen ? '' : 'hidden'; }
         if (seen) shownNow.push(s), s.who = w;
-      }
+      };
+      for (const o of room.rooms) { const t = teams[o.team]; if (!t.label.hidden) see(t, o.x, o.y + o.wall - SIGN.down, o.back + SIGN.z, !focused && (!visited || visited === t)); }
+      for (const w of crew) see(w, w.x + sin(w.yaw) * NAME.z, w.y + w.rise + NAME.y, w.z + cos(w.yaw) * NAME.z, (!focused || focused === w) && (!visited || teams[w.team] === visited) && w.rise > -.3);
       arrange(shownNow, area, 3);
       for (const s of shownNow) { const w = s.who, x = s.x - s.w / 2, y = s.y - s.h / 2; if (abs(x - w.px) + abs(y - w.py) > .04) { w.px = x; w.py = y; w.label.style.transform = `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)`; } }
     }
@@ -1251,7 +1183,7 @@
       if (abs(e.deltaX) > abs(e.deltaY) && !e.ctrlKey) return;      // sideways turns the page
       e.preventDefault(); zoomTo(me.zoom * exp(-e.deltaY * (e.ctrlKey ? .010 : .0016) * (e.deltaMode === 1 ? 16 : 1)), e.clientX, e.clientY); ask();
     }
-    const click = e => { const b = e.target.closest?.('.rlabel'), w = b && crew.find(w => w.label === b); if (!w || (ignore && e.detail)) { ignore = false; return; } pick(w); };      // the end of a drag is no tap; a keyboard click has no detail
+    const click = e => { const b = e.target.closest?.('.rlabel,.olabel'), w = b && crew.find(w => w.label === b), t = b && teams.find(t => t.label === b); if ((!w && !t) || (ignore && e.detail)) { ignore = false; return; } if (w) pick(w); else onOffice(t.id); };      // the end of a drag is no tap; a keyboard click has no detail
     const off = []; const hear = (el, what, f, more) => { el.addEventListener(what, f, more); off.push(() => el.removeEventListener(what, f, more)); };
     for (const el of [canvas, labels]) { hear(el, 'pointerdown', down); hear(el, 'pointermove', move); hear(el, 'pointerup', up); hear(el, 'pointercancel', up); hear(el, 'wheel', wheel, { passive: false }); }
     hear(labels, 'click', click);
@@ -1268,7 +1200,7 @@
 
     /* ---------- every picture ---------- */
     let raf = 0, last = 0, now = 0, frames = 0, busy = 0, slow = 0, count = { fps: 0, at: 0, n: 0 }, drawn = { calls: 0, triangles: 0, lines: 0, points: 0 }, waits = 0, built = { ms: 0, longest: 0 };
-    const MOVES = ['desk', 'body', 'head', 'antenna', 'lamp', ...WORN, 'left', 'right'], BENDS = ['from', 'over', 'to'], SPOT = ['x', 'y', 'z', 'yaw'];
+    const MOVES = ['desk', 'monitor', 'clutter', 'body', 'head', 'antenna', 'lamp', ...WORN, 'left', 'right'], BENDS = ['from', 'over', 'to'], SPOT = ['x', 'y', 'z', 'yaw'];
     // While it is not shown, it still gets built and draws one picture nobody sees. That way the first swipe to it finds everything ready.
     const ask = () => { if (!raf && (on || !frames) && !dead && !lost) raf = requestAnimationFrame(tick); };
     function size() {
@@ -1279,8 +1211,8 @@
     function sharpen(d) { sharp = d; R.setPixelRatio(d); R.setSize(W, H, false); U.uDot.value = zoom * d; U.uSize.value.set(W * d, H * d); slow = 0; }
     function seatAll(fresh) {
       if (!ready || !crew.length || !size()) return;
-      const a = free(), w = max(60, a.right - a.left), h = max(60, a.bottom - a.top), p = plan(crew.length, w, h);
-      if (focused && room && !fresh) return aim();      // the panel over a robot in focus is not a new shape of page
+      const a = free(), w = max(60, a.right - a.left), h = max(60, a.bottom - a.top), p = plan(teams.map((_, n) => crew.filter(c => c.team === n).length), w, h);
+      if ((focused || visited) && room && !fresh) return aim();      // the panel over a robot in focus is not a new shape of page
       if (fresh || !room || !settled(room, p, w, h)) sit(p, fresh); else aim();
     }
     // The rest of the work after building: the graphics card prepares the shaders on the side while the page stays usable.
@@ -1289,7 +1221,7 @@
     function build() {
       const t0 = clock(); while (steps.length && clock() - t0 < 6) steps.shift()();
       const ms = clock() - t0; built.ms += ms; built.longest = max(built.longest, ms); if (steps.length) return;
-      ready = true; dress(); seatAll(true); if (!still) crew.forEach((w, i) => { w.rise = -1.7; w.up = .25 + (room ? room.seats[i].row * .12 : 0) + i * .045; });
+      ready = true; dress(); seatAll(true); if (!still) crew.forEach((w, i) => { w.rise = -1.7; w.up = .25 + (room ? room.seats[i].room * .12 : 0) + i * .045; });
       const t1 = clock(); if (room) { cam.position.set(0, 20, 30); R.compile(scene, cam); } built.ms += clock() - t0 - ms; built.longest = max(built.longest, clock() - t1);
     }
     function tick(ms) {
@@ -1327,19 +1259,20 @@
 
     return {
       set,
-      focus(id) { const w = crew.find(w => w.id === id) || null; if (w === focused) return; focused = w; me.home = true; me.vy = me.vt = 0; if (w) greet(w); if (ready) { aim(); if (!w) seatAll(); } ask(); },
+      // A robot or an office to look at from close by, or null for all of them.
+      focus(id) { const w = crew.find(w => w.id === id) || null, t = !w && teams.find(t => 'office:' + t.id === id) || null; if (w === focused && t === visited) return; focused = w; visited = t; me.home = true; me.vy = me.vt = 0; if (w) greet(w); if (ready) { aim(); if (!w && !t) seatAll(); } ask(); },
       talk(id, level = 0) { const w = crew.find(w => w.id === id) || null; if (talker && talker !== w) talker.voiceGoal = 0; talker = w; if (w) w.voiceGoal = clamp(+level || 0, 0, 1); ask(); },
       inset(i) { const next = { ...inset, ...i }; if (['top', 'right', 'bottom', 'left'].every(k => next[k] === inset[k])) return; inset = next; if (ready) seatAll(); ask(); },
       run(yes) { on = !!yes; last = 0; if (on || !frames) ask(); else { cancelAnimationFrame(raf); raf = 0; } },
       resize() { if (size() && ready) seatAll(); ask(); },
-      stats: () => ({ fps: still ? 0 : count.fps, dpr: sharp, ...drawn, frames, ms: +busy.toFixed(2), build: round(built.ms), longest: round(built.longest), robots: crew.length, rows: room?.rows || [] }),
+      stats: () => ({ fps: still ? 0 : count.fps, dpr: sharp, ...drawn, frames, ms: +busy.toFixed(2), build: round(built.ms), longest: round(built.longest), robots: crew.length, offices: teams.length, plan: room?.key || '' }),
       dispose() {
-        if (dead) return; dead = true; cancelAnimationFrame(raf); off.forEach(f => f()); crew.forEach(w => w.label.remove()); canvas.style.cursor = '';
+        if (dead) return; dead = true; cancelAnimationFrame(raf); off.forEach(f => f()); [...crew, ...teams].forEach(w => w.label.remove()); canvas.style.cursor = '';
         for (const m of Object.values(it)) { m.geometry.dispose(); m.material.dispose(); m.customDepthMaterial?.dispose(); } studio?.dispose(); U.uSigns.value?.dispose(); key.shadow.map?.dispose(); R.dispose();
       },
     };
   }
 
-  const Office = { mount, plan, settled, outline, frame, arrange, acts, typing, blink, wave, NAME, MOST };
+  const Office = { mount, plan, settled, outline, frame, arrange, acts, typing, blink, wave, NAME, SIGN, PLACE, MOST };
   if (typeof module === 'object' && module.exports) module.exports = Office; else root.Office = Office;
 })(globalThis);

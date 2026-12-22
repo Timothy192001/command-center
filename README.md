@@ -5,8 +5,9 @@ A personal "Jarvis" for your phone and computer. Swipe between three screens:
 1. **Neural front screen.** Your work as a living 3D constellation. Six glowing domains (Game Forge, Real Estate, Trading Desk,
    Memory Cortex, Content Studio and Comm) float in it; tap one to see its live tasks and projects. Drag to look around, flick
    to change page, or use **PAN**, **PAUSE** and **REVERSE**. The green **SYSTEMS** panel says what is live, on call or on standby.
-2. **AI office.** A miniature 3D office where every one of your AIs is a little robot at its own desk: typing away when it is
-   working, a beacon when it needs you, calm when it is on standby. Tap one to see what it is doing, and ask it.
+2. **AI office.** Three real-looking offices in 3D, the **ChatGPT**, the **Claude** and the **Grok office**, where your AIs sit at
+   desks with a monitor and a keyboard: typing away when they work, a beacon when one needs you, calm on standby. Tap the sign
+   on the wall to see what everybody in that office is working on, or tap one of them, and ask.
 3. **Projects.** What needs you first, your brief, the shared projects board (what you worked on in the last 4 days, with buttons
    for all and for completed projects), the task queues of your assistants, the weather, checklists and priority emails.
 
@@ -83,6 +84,18 @@ In a browser, other sites at the same web address (your own other GitHub pages) 
 What each robot does comes from `projects.json`: its own entry under `agents`, its task queue, and the projects it owns. An AI
 that has posted nothing is simply on standby, nothing is made up. To bring a desk to life, tap its robot, press **Copy status
 instructions**, and paste them to that AI. From then on it posts its own status to the shared board.
+
+Who sits where:
+
+| Office | Leads it | Also there |
+|---|---|---|
+| ChatGPT | ChatGPT / Codex | Sermon Builder, AI Study Coach |
+| Claude | Claude Max | Quant, Trade Research |
+| Grok | Jarvis (Grok) | Real Estate Leads, Marketplace Flipper, Kalshi Forecaster |
+
+To move a desk, give that AI an entry under `agents` in `projects.json` with `"office"`: `"chatgpt"`, `"claude"` or `"grok"`.
+Without it, `"runsOn"` decides, and without that the table above. You can also just ask: *"open the Claude office"* or *"who is
+in the Grok office?"*
 
 ## Desktop app
 

@@ -39,6 +39,23 @@
     { id: 'sermon-builder', name: 'Sermon Builder', short: 'SERMONS', runsOn: '', color: '#a6ff3d', home: ['content-studio'], role: 'Outlines and drafts sermons.' },
     { id: 'ai-study-coach', name: 'AI Study Coach', short: 'STUDY', runsOn: '', color: '#ff6fb5', home: ['memory-cortex'], role: 'Plans what to learn next and quizzes you on it.' },
   ];
+  /* ---------- the three offices ----------
+     Every AI has a desk in one of them. "office" in its entry on the board says which. Without that it is the company it
+     runs on, and for the ones that have not said that either: the desk they were given here. lead: who answers for the office. */
+  const OFFICES = [
+    { id: 'chatgpt', name: 'ChatGPT Office', label: 'CHATGPT OFFICE', color: '#4dffa6', lead: 'chatgpt', runs: /\b(chat ?gpt|codex|open ?ai|gpt)\b/i, desks: ['chatgpt', 'sermon-builder', 'ai-study-coach'] },
+    { id: 'claude', name: 'Claude Office', label: 'CLAUDE OFFICE', color: '#ff9a3d', lead: 'claude', runs: /\b(claude|anthropic)\b/i, desks: ['claude', 'quant', 'trade-research'] },
+    { id: 'grok', name: 'Grok Office', label: 'GROK OFFICE', color: '#2ee6ff', lead: 'jarvis', runs: /\b(grok|x ?ai)\b/i, desks: ['jarvis', 'real-estate-leads', 'marketplace-flipper', 'kalshi-forecaster'] },
+  ];
+  const officeOf = (id, post, runsOn = '') => (OFFICES.find(o => o.id === Board.slug(post?.office || '').replace(/-office$/, '')) || OFFICES.find(o => o.runs.test(runsOn)) || OFFICES.find(o => o.desks.includes(id)) || OFFICES[2]).id;      // a newcomer who says nothing sits with Jarvis, who runs the team
+  // The offices with who is in there, the lead first. line: what is going on, in a few words.
+  function offices(crew) {
+    return OFFICES.map(({ runs, desks, ...o }) => {
+      const team = crew.filter(r => r.office === o.id).sort((a, b) => (b.id === o.lead) - (a.id === o.lead)), working = team.filter(r => r.state === 'working').length, asks = team.filter(r => r.beacon).length;
+      return { ...o, robots: team, working, asks, line: [working && working + ' working', asks && asks + (asks === 1 ? ' needs you' : ' need you')].filter(Boolean).join(' \u00b7 ') || (team.length ? 'on standby' : 'nobody here yet') };
+    }).filter(o => o.robots.length);
+  }
+
   const GROUPS = { Jarvis: 'jarvis', Claude: 'claude', ChatGPT: 'chatgpt' };
   // Which robot an owner's name means: "Grok" is Jarvis, "Codex" is ChatGPT. Timothy is not a robot.
   const robotOf = owner => GROUPS[Board.ownerGroup(owner)] || (/^codex\b/i.test(owner) ? 'chatgpt' : ROBOTS.find(r => r.id === Board.slug(owner))?.id || '');
@@ -87,7 +104,7 @@
         : state === 'review' ? 'Waiting on you: ' + (doing || 'something to review')
         : doing || (next.length ? 'Ready. Next up: ' + next[0].title : silent ? 'On standby. No status posted yet.' : 'On standby.');
       return {
-        ...r, name: post?.name || r.name, runsOn: post?.runsOn || r.runsOn, role: post?.role || r.role,
+        ...r, name: post?.name || r.name, runsOn: post?.runsOn || r.runsOn, role: post?.role || r.role, office: officeOf(r.id, post, post?.runsOn || r.runsOn),
         state, beacon: state === 'review' || review.length > 0, silent, doing, line,
         project: at ? { id: at.id, name: at.name, pct: Board.progress(at).pct } : null,
         tasks, live, due, next, done: having('done').length, review, projects: mine, updated: post?.updated || '',
@@ -162,7 +179,7 @@
 
   // What to tell an AI so that its robot shows what it is really doing.
   function howToPost(r) {
-    const example = { id: r.id, name: r.name, runsOn: r.runsOn, role: r.role, status: 'working', now: 'What you are doing, in one line', review: '', updated: Board.today() };
+    const example = { id: r.id, name: r.name, runsOn: r.runsOn, office: r.office, role: r.role, status: 'working', now: 'What you are doing, in one line', review: '', updated: Board.today() };
     return `You are ${r.name}, one of Timothy's AI assistants. His Command Center shows each of you as a robot at a desk, and it reads what you are doing from projects.json on the main branch of Timothy192001/command-center.
 
 Whenever you start something, finish it, or need Timothy, update your own entry in the "agents" list there:
@@ -181,6 +198,6 @@ Change nothing else in the file, and commit it to main. If you cannot write to G
 The repository is public. Never put names of clients or leads, addresses, phone numbers, account numbers, balances, positions, passwords or keys in it.`;
   }
 
-  const Crew = { DOMAINS, ROBOTS, QUIET, domainOf, robotOf, projects: projectsOf, robots, triage, domains, systems, howToPost, shippable };
+  const Crew = { DOMAINS, ROBOTS, OFFICES, QUIET, offices, domainOf, robotOf, projects: projectsOf, robots, triage, domains, systems, howToPost, shippable };
   if (typeof module === 'object' && module.exports) module.exports = Crew; else root.Crew = Crew;
 })(globalThis);
