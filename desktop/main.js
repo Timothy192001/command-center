@@ -1,15 +1,22 @@
 // Command Center — desktop app.
 // The dashboard runs in this window; Grok, ChatGPT and Claude run in a side panel
 // as their real websites, signed in with your own accounts (no API keys).
-const { app, BrowserWindow, ipcMain, session, clipboard, net, shell, webContents } = require("electron");
+const { app, BrowserWindow, ipcMain, session, clipboard, dialog, net, shell, webContents } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
+const { mkdirSync, writeFileSync, renameSync } = require("node:fs");
 
 const PARTITION = "persist:ai"; // keeps you signed in between launches
 const STATE = () => path.join(app.getPath("userData"), "state.json");
+const BOARD = path.join(__dirname, "..", "projects.json"); // the shared project board that came with this copy of the app
 
 // Hosts the dashboard itself may fetch (weather + location lookup).
 const FETCH_OK = ["api.open-meteo.com", "geocoding-api.open-meteo.com", "api.bigdatacloud.net", "get.geojs.io", "ipapi.co"];
+// On GitHub it may read the shared board and nothing else.
+const BOARD_OK = [
+  "https://api.github.com/repos/Timothy192001/command-center/contents/projects.json",
+  "https://raw.githubusercontent.com/Timothy192001/command-center/main/projects.json",
+];
 
 // Present as a normal Chrome browser so the AI sites load as usual.
 function cleanUA(ua) {
@@ -89,10 +96,11 @@ ipcMain.handle("state:load", async () => {
   try { return JSON.parse(await fs.readFile(STATE(), "utf8")); } catch { return null; }
 });
 
-ipcMain.handle("state:save", async (_e, data) => {
-  await fs.mkdir(path.dirname(STATE()), { recursive: true });
-  await fs.writeFile(STATE() + ".tmp", JSON.stringify(data));
-  await fs.rename(STATE() + ".tmp", STATE());
+// Written in one go, so a change made just before closing the app is not lost.
+ipcMain.handle("state:save", (_e, data) => {
+  mkdirSync(path.dirname(STATE()), { recursive: true });
+  writeFileSync(STATE() + ".tmp", JSON.stringify(data));
+  renameSync(STATE() + ".tmp", STATE());
   return true;
 });
 
@@ -100,10 +108,24 @@ ipcMain.handle("clipboard:read", () => clipboard.readText());
 
 ipcMain.handle("net:json", async (_e, url) => {
   const u = new URL(url);
-  if (u.protocol !== "https:" || !FETCH_OK.includes(u.hostname)) throw new Error("Blocked host");
+  if (u.protocol !== "https:" || !(FETCH_OK.includes(u.hostname) || BOARD_OK.includes(u.origin + u.pathname))) throw new Error("Blocked address");
   const res = await net.fetch(url);
   if (!res.ok) throw new Error("HTTP " + res.status);
   return res.json();
+});
+
+ipcMain.handle("board:load", async () => JSON.parse(await fs.readFile(BOARD, "utf8")));
+
+// Copies the board and saves it where you choose. Returns that path, or "" if you cancelled.
+ipcMain.handle("board:export", async (_e, text) => {
+  let board;
+  try { board = typeof text === "string" && JSON.parse(text); } catch {}
+  if (!Array.isArray(board?.projects)) throw new Error("That is not a project board");
+  clipboard.writeText(text);
+  const { canceled, filePath } = await dialog.showSaveDialog(win, { title: "Save projects.json", defaultPath: BOARD, filters: [{ name: "JSON", extensions: ["json"] }] });
+  if (canceled || !filePath) return "";
+  await fs.writeFile(filePath, text);
+  return filePath;
 });
 
 // Find the chat box on the AI site and focus it. Runs inside the AI page.
