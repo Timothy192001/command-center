@@ -289,12 +289,11 @@ describe('changes from two sides', () => {
   });
 
   test('a project added here stays until the file has it', () => {
-    const d = new Device(file()), id = d.add({ name: 'Podcast', status: 'Active', owners: ['Jarvis'], next: 'Plan', steps: steps('Record') });
+    const mine = { name: 'Podcast', status: 'Active', owners: ['Jarvis'], next: 'Plan', steps: steps('Record') }, d = new Device(file()), id = d.add(mine);
     d.sync(change(file(), 'forge', { next: 'Theirs' })).restart();
     deepEqual([d.show(id).next, d.show(id).local], ['Plan', 'added']);
     const out = JSON.parse(d.export());
-    equal(out.projects.length, 4);
-    equal(out.projects.at(-1).updated, '2026-12-22');
+    deepEqual(out.projects.slice(3), [project(id, { ...mine, updated: '2026-12-22' })]);
   });
 
   test('what is typed into a new project after the export is not lost when the export arrives', () => {
@@ -399,6 +398,11 @@ describe('steps from two sides', () => {
     deepEqual(d.sync(f).show('forge').steps, steps('x Playtest', 'Playtest', 'Ship'));
   });
 
+  test('steps put in another order by somebody else show in that order', () => {
+    const d = new Device(file()).tick('forge', 'Rig'), f = file(); f.projects[0].steps.reverse();
+    deepEqual(d.sync(f).show('forge').steps, steps('Animate', 'x Rig', 'x Model'));
+  });
+
   test('steps put in another order here stay in that order', () => {
     const d = new Device(file()).edit('forge', { steps: steps('Animate', 'x Model', 'Rig') }), f = file(); f.projects[0].steps[1].done = true;
     deepEqual(d.sync(f).show('forge').steps, steps('Animate', 'x Model', 'x Rig'));
@@ -456,6 +460,13 @@ describe('assistants\u2019 tasks', () => {
     equal(set('done'), 'done');
     equal(d.pending, 0);
     equal(set('queued'), 'queued');
+  });
+
+  test('a task that is started here is being worked on for everybody, and done when it is over', () => {
+    const d = new Device(file()), sent = d.send(d.task('g1')), shared = () => JSON.parse(d.export()).queues.chatgpt[0].status;
+    deepEqual([shared(), d.pending], ['working', 1]);
+    sent.answer('The answer');
+    deepEqual([shared(), d.pending], ['done', 1]);
   });
 
   test('asking again about a finished task does not open it again for everybody', () => {
