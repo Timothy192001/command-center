@@ -1,9 +1,9 @@
 {
   "name": "command-center",
   "productName": "Command Center",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "A personal command center dashboard with Grok, ChatGPT and Claude side panels.",
+  "description": "Jarvis, a 3D view of your work and an office full of AI robots, with Grok, ChatGPT and Claude in a side panel.",
   "main": "main.js",
   "scripts": {
     "start": "electron ."

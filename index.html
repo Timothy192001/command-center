@@ -3,469 +3,248 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#03080d">
+<meta name="theme-color" content="#02040a">
 <meta name="version" content="cc-dev">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Command">
+<meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>Command center</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.bigdatacloud.net https://get.geojs.io https://ipapi.co https://api.github.com https://raw.githubusercontent.com">
-<meta name="description" content="A futuristic personal command center with a rotating 3D particle core, floating pixel dust and glowing glass panels. You type prompts to an AI assistant, check live weather, tick off daily, weekly and monthly checklists, track priority emails and manage a priority queue with progress for each AI assistant. Like a sci-fi heads-up display or a personal AI butler dashboard.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link id="fonts" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" media="print"><!-- app.js switches it on once it has loaded -->
-<style>
-:root{color-scheme:dark;--bg:#03080d;--panel:rgba(10,28,38,.55);--line:rgba(90,220,255,.22);--ink:#e6f7ff;--dim:#8fb3c2;--cy:#4fe3ff;--cy2:#1aa6d6;--hot:#ff6b5a;--ok:#5dffb0;--r:16px}
-:root[data-theme=light]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:72px}
-body{margin:0;background:radial-gradient(ellipse at 50% 20%,#082232 0%,#03080d 60%) fixed,var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;min-height:100vh}
-#dust{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
-main{position:relative;z-index:1;max-width:1280px;margin:0 auto;padding:16px clamp(12px,3vw,28px) 48px}
-h1,h2,h3{font-family:"Chakra Petch",sans-serif;margin:0;letter-spacing:.02em}
-button,input,select,textarea{font:inherit;color:inherit}
-button{cursor:pointer;border:1px solid var(--line);background:rgba(79,227,255,.08);border-radius:10px;min-height:44px;padding:0 14px;transition:background .2s,border-color .2s}
-button:disabled{opacity:.4;cursor:default}
-button:hover{background:rgba(79,227,255,.18);border-color:var(--cy)}
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
-input,select,textarea{font-size:16px;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 12px}
-textarea{resize:vertical}
-.x{min-width:44px;padding:0;font-size:18px;line-height:1;background:none;border-color:transparent;color:var(--dim)}
-.x:hover{color:var(--hot);background:rgba(255,107,90,.1);border-color:transparent}
-
-header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:6px 0 10px}
-.brand{display:flex;align-items:center;gap:12px}
-.dot{width:12px;height:12px;border-radius:50%;background:var(--cy);box-shadow:0 0 14px var(--cy),0 0 34px var(--cy2);animation:pulse 2.4s infinite}
-@keyframes pulse{50%{opacity:.45}}
-.brand h1{font-size:clamp(22px,3vw,30px)}
-#clock{font-family:"Chakra Petch",sans-serif;font-size:clamp(26px,4vw,40px);font-weight:600;line-height:1;text-align:end;color:var(--cy);text-shadow:0 0 18px rgba(79,227,255,.5)}
-#date{color:var(--dim);font-size:14px;text-align:end}
-.hright{display:flex;align-items:center;gap:16px}
-#briefBtn{font:600 15px "Chakra Petch",sans-serif;color:var(--cy);border-color:var(--cy2);box-shadow:0 0 16px rgba(79,227,255,.2)}
-
-.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:center;min-height:min(62vh,560px)}
-#coreWrap{position:relative;height:min(58vh,520px);min-height:300px}
-#core{width:100%;height:100%;display:block}
-.hud{position:absolute;font:600 13px "Chakra Petch",sans-serif;color:var(--cy);opacity:.85;pointer-events:none}
-.hud.a{top:8%;left:4%}.hud.b{bottom:10%;right:4%;text-align:end}
-#greet{font-size:clamp(32px,4.6vw,52px);line-height:1.05;margin-bottom:8px}
-.sub{color:var(--dim);margin:0 0 18px}
-.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:18px}
-.stat{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--panel);backdrop-filter:blur(8px)}
-.stat b{display:block;font:700 26px "Chakra Petch",sans-serif;color:var(--cy)}
-.stat span{font-size:13px;color:var(--dim)}
-
-.cmd{border:1px solid var(--cy2);border-radius:var(--r);background:rgba(4,20,30,.75);padding:12px;box-shadow:0 0 30px rgba(79,227,255,.12),inset 0 0 20px rgba(79,227,255,.05)}
-.cmdrow{display:flex;gap:8px;flex-wrap:wrap}
-.cmdrow select{flex:0 0 auto}
-#prompt{flex:1 1 220px}
-#send{background:var(--cy);color:#00202b;border-color:var(--cy);font-weight:600}
-#send:hover{background:#8ff0ff}
-#reply{margin-top:10px;white-space:pre-wrap;max-height:300px;overflow:auto;color:var(--ink);font-size:15px}
-#reply:empty{display:none}
-.note{font-size:13px;color:var(--dim);margin:8px 0 0}
-.note a{color:var(--cy)}
-
-.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:18px;margin-top:22px}
-.panel{grid-column:span 4;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);backdrop-filter:blur(10px);padding:16px;position:relative;overflow:hidden}
-.panel::before{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,var(--cy),transparent);opacity:.7}
-.panel.wide{grid-column:span 8}.panel.full{grid-column:1/-1}
-.ph{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap}
-.ph h2{font-size:20px}
-.ph button{min-height:36px;font-size:14px}
-
-/* weather */
-#wxNow{display:flex;align-items:center;gap:16px}
-#wxIcon{width:72px;height:72px;flex:none}
-#wxTemp{font:700 52px/1 "Chakra Petch",sans-serif;color:var(--cy)}
-#wxCond{font-weight:600}
-#wxMeta{color:var(--dim);font-size:14px}
-#wxDays{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:14px;text-align:center;font-size:13px}
-#wxDays div{border:1px solid var(--line);border-radius:10px;padding:6px 2px;background:rgba(0,0,0,.2)}
-#wxDays svg{display:block;margin:2px auto}
-#wxDays b{display:block;font-family:"Chakra Petch",sans-serif;font-size:15px}
-.loc{display:flex;gap:6px;margin-top:12px}.loc input{flex:1}
-
-/* lists */
-.tabs{display:flex;gap:6px;flex-wrap:wrap}
-.tabs button{min-height:36px;font-size:14px}
-.tabs button[aria-pressed=true]{background:var(--cy);color:#00202b;border-color:var(--cy)}
-.listwrap{display:grid;grid-template-columns:120px minmax(0,1fr);gap:16px;align-items:start}
-.ring{position:relative;width:120px;height:120px}
-.ring svg{transform:rotate(-90deg)}
-.ring b{position:absolute;inset:0;display:grid;place-items:center;font:700 26px "Chakra Petch",sans-serif;color:var(--cy)}
-ul,ol{list-style:none;margin:0;padding:0}
-.items li{display:flex;align-items:center;gap:8px;border-bottom:1px solid rgba(90,220,255,.1);padding:2px 0}
-.items label{flex:1;display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
-.items input[type=checkbox]{appearance:none;width:22px;height:22px;min-height:0;padding:0;border:2px solid var(--cy2);border-radius:6px;flex:none;display:grid;place-items:center}
-.items input[type=checkbox]:checked{background:var(--cy);border-color:var(--cy)}
-.items input[type=checkbox]:checked::after{content:"";width:6px;height:11px;border:solid #00202b;border-width:0 2px 2px 0;transform:rotate(45deg) translate(-1px,-1px)}
-.items .done span{text-decoration:line-through;color:var(--dim)}
-.add{display:flex;gap:6px;margin-top:10px}.add input{flex:1}
-
-/* email */
-.mail li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid rgba(90,220,255,.1)}
-.flag{width:10px;height:10px;border-radius:50%}
-.flag.h{background:var(--hot);box-shadow:0 0 10px var(--hot)}.flag.m{background:#ffc857}.flag.l{background:var(--cy2)}
-.mail b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mail small{color:var(--dim)}
-.mailadd{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto auto;gap:6px;margin-top:10px}
-
-/* agents */
-.agents{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-.agent{border:1px solid var(--line);border-radius:14px;padding:14px;background:rgba(0,0,0,.25);display:flex;flex-direction:column;gap:10px}
-.agent header{padding:0}
-.agent h3{font-size:19px;display:flex;align-items:center;gap:8px}
-.agent .st{font-size:12px;padding:3px 8px;border-radius:20px;border:1px solid currentColor}
-.live{color:var(--ok)}.manual{color:#ffc857}
-.bar{height:8px;border-radius:8px;background:rgba(255,255,255,.08);overflow:hidden}
-.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--cy2),var(--cy));box-shadow:0 0 12px var(--cy);transition:width .5s}
-.now{font-size:14px;color:var(--dim)}.now b{color:var(--ink);font-weight:500}
-.q li{border:1px solid rgba(90,220,255,.12);border-radius:10px;padding:8px;margin-bottom:6px;font-size:14px;background:rgba(4,20,30,.5)}
-.q .top{display:flex;gap:6px;align-items:center}
-.q .top span:not(.num){flex:1}
-.q .num{font:700 13px "Chakra Petch",sans-serif;color:var(--cy);width:20px}
-.q .tag{font-size:11px;padding:2px 7px;border-radius:12px;border:1px solid}
-.tag.queued{color:var(--dim)}.tag.working{color:#ffc857}.tag.done{color:var(--ok)}
-.q .acts,.q .acts span{display:flex;gap:4px;flex-wrap:wrap}
-.q .acts{margin-top:6px}
-.q .acts button{min-height:34px;font-size:13px;padding:0 10px}
-.q pre{white-space:pre-wrap;font:13px/1.5 Inter,sans-serif;color:var(--dim);margin:6px 0 0;max-height:160px;overflow:auto;border-top:1px dashed var(--line);padding-top:6px}
-.q li.done .top span:not(.num){color:var(--dim);text-decoration:line-through}
-.q .from{margin:2px 0 0 26px;font-size:12px;color:var(--dim)}.q .from.away{margin-top:0;color:#ffc857}
-.q details{margin:0 0 0 26px;font-size:13px}
-.q summary{padding:7px 0;color:var(--cy);cursor:pointer}
-.q details p{margin:0 0 6px;white-space:pre-wrap;color:var(--dim)}
-.q li,.now,.ptask,.pfrom{overflow-wrap:anywhere}
-.syncnote{font-size:13px;color:var(--dim);text-align:center;margin-top:28px}
-
-@container (max-width:980px){.panel,.panel.wide{grid-column:1/-1}.agents{grid-template-columns:minmax(0,1fr)}}
-@container (max-width:760px){.hero{grid-template-columns:minmax(0,1fr)}#coreWrap{height:300px;order:-1}.mailadd{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.listwrap{grid-template-columns:minmax(0,1fr)}.ring{margin:0 auto}}
-
-/* ---- AI side panel ---- */
-:root{--pw:min(44vw,760px)}
-main{container-type:inline-size;transition:margin .3s}
-body.po main{margin-right:var(--pw)}
-body.po.pfull main{display:none}
-#side{position:fixed;top:0;right:0;bottom:0;width:var(--pw);z-index:5;display:flex;flex-direction:column;background:rgba(3,12,18,.92);border-left:1px solid var(--cy2);box-shadow:-10px 0 40px rgba(79,227,255,.12);transform:translateX(100%);transition:transform .3s}
-body.po #side{transform:none}
-body.pfull #side{width:100%}
-#side .bar2{display:flex;gap:6px;align-items:center;padding:8px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-#side .bar2 .sp{flex:1}
-#side .bar2 button{min-height:36px;font-size:14px;padding:0 12px}
-#ptabs button[aria-pressed=true]{background:var(--cy);color:#00202b;border-color:var(--cy)}
-#views{position:relative;flex:1}
-#views webview{position:absolute;inset:0;width:100%;height:100%;background:#fff}
-#views webview.hide{visibility:hidden;pointer-events:none}
-#pmsg{font-size:13px;color:var(--dim);padding:6px 10px;border-top:1px solid var(--line);min-height:30px}
-#opener{position:fixed;right:0;top:50%;transform:translateY(-50%) rotate(180deg);writing-mode:vertical-rl;z-index:4;border-radius:10px 0 0 10px;min-height:0;padding:16px 10px;font:600 15px "Chakra Petch",sans-serif;background:rgba(4,20,30,.9);border-color:var(--cy2);color:var(--cy);box-shadow:0 0 20px rgba(79,227,255,.25)}
-body.po #opener{display:none}
-.ctx{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);margin-top:8px;min-height:0}
-.ctx input{min-height:0;width:18px;height:18px;accent-color:var(--cy)}
-
-/* ---- agent office ---- */
-#office{background:linear-gradient(180deg,rgba(10,28,38,.55),rgba(4,14,22,.8)),repeating-linear-gradient(90deg,rgba(79,227,255,.05) 0 1px,transparent 1px 48px),repeating-linear-gradient(0deg,rgba(79,227,255,.05) 0 1px,transparent 1px 48px)}
-.pods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.pod{--c:var(--cy);position:relative;border:1px solid color-mix(in srgb,var(--c) 35%,transparent);border-radius:16px;padding:14px 14px 12px;background:radial-gradient(ellipse at 50% 85%,color-mix(in srgb,var(--c) 14%,transparent),transparent 65%),rgba(0,0,0,.25);text-align:center;cursor:pointer;transition:border-color .3s,box-shadow .3s}
-.pod:hover{border-color:var(--c)}
-.pod.working{box-shadow:0 0 28px color-mix(in srgb,var(--c) 25%,transparent)}
-.ringwrap{position:relative;width:118px;height:118px;margin:0 auto -6px;z-index:1}
-.ringwrap svg{width:100%;height:100%;transform:rotate(-90deg)}
-.rbg{fill:none;stroke:rgba(255,255,255,.08);stroke-width:9}
-.rfg{fill:none;stroke:var(--c);stroke-width:9;stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:100;transition:stroke-dashoffset 1s;filter:drop-shadow(0 0 6px var(--c))}
-.rtxt{position:absolute;inset:0;display:grid;place-content:center;line-height:1.1}
-.rtxt b{font:700 26px "Chakra Petch",sans-serif;color:var(--c)}
-.rtxt span{font-size:12px;color:var(--dim)}
-.scene{width:100%;max-width:280px;height:auto;display:block;margin:0 auto}
-.pod h3{font-size:19px;margin-top:2px;color:var(--c)}
-.ptask{margin:2px 0;font-size:14px;min-height:42px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.pfrom{margin:0;font-size:12px;min-height:18px;color:var(--dim)}
-.peta{margin:0;font-size:13px;color:var(--dim);text-wrap:balance}
-.peta span{display:inline-block}
-.pbar{height:6px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden;margin:8px 0}
-.pbar i{display:block;height:100%;background:var(--c);transition:width 1s}
-.pbtns{display:flex;gap:6px;justify-content:center;margin-top:8px}
-.pbtns button{min-height:36px;font-size:13px}
-.pbtns button[aria-pressed=true]{background:var(--c);color:#00202b;border-color:var(--c)}
-/* robot animation */
-.bot{transition:transform .5s}
-.code rect{fill:var(--c);opacity:.7}
-.zz,.yay{opacity:0;transition:opacity .4s}
-.pod.idle .bot{transform:translateY(5px) rotate(-3deg);transform-origin:75px 110px}
-.pod.idle .eye{transform:scaleY(.2);transform-box:fill-box;transform-origin:center}
-.pod.idle .zz{opacity:1;animation:zz 2.4s ease-in-out infinite}
-.pod.idle .screen{opacity:.35}
-.pod.working .armR,.pod.working .armL{animation:type .22s ease-in-out infinite alternate;transform-box:fill-box;transform-origin:0 0}
-.pod.working .armL{animation-delay:.11s}
-.pod.working .head{animation:bob 1.6s ease-in-out infinite;transform-box:fill-box;transform-origin:center bottom}
-.pod.working .code{animation:scroll 1.4s linear infinite}
-.pod.working .eye{animation:blink 3.5s infinite;transform-box:fill-box;transform-origin:center}
-.pod.working .ant{animation:pulse 1s infinite}
-.pod.unsure .ringwrap svg{animation:turn 2.4s linear infinite}
-.pod.done .yay{opacity:1;animation:pop .8s ease-out infinite alternate}
-.pod.done .armR{transform:rotate(-120deg);transform-box:fill-box;transform-origin:0 0}
-@keyframes turn{to{transform:rotate(270deg)}}
-@keyframes type{to{transform:translateY(3px)}}
-@keyframes bob{50%{transform:translateY(-2px) rotate(2deg)}}
-@keyframes scroll{to{transform:translateY(-16px)}}
-@keyframes blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
-@keyframes zz{50%{transform:translate(4px,-6px)}}
-@keyframes pop{to{transform:scale(1.15)}}
-@container (max-width:760px){.pods{grid-template-columns:minmax(0,1fr)}}
-@container (width>760px){.pod{display:flex;flex-direction:column}.pbtns{margin-top:auto;padding-top:8px}}   /* side by side: buttons on one line */
-
-/* ---- projects ---- */
-.jump{display:flex;gap:6px}
-.jump a{display:grid;place-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:10px;background:rgba(79,227,255,.08);color:var(--ink);font:600 15px "Chakra Petch",sans-serif;text-decoration:none;transition:background .2s,border-color .2s}
-.jump a:hover{background:rgba(79,227,255,.18);border-color:var(--cy)}
-.jump a:focus-visible,#projects a:focus-visible,#projects summary:focus-visible{outline:2px solid var(--cy);outline-offset:2px;border-radius:10px}
-#projects{overflow:clip}   /* with "hidden" the message below could not stay at the bottom of the screen */
-#projects .ph button{min-height:44px}
-#projMeta{flex:1 1 300px;margin:0;overflow-wrap:anywhere}
-#projMeta::before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:var(--dim)}
-#projMeta button{min-height:0;margin:-12px -4px;padding:12px 6px;background:none;border-color:transparent;font-size:13px;color:var(--cy);text-decoration:underline}
-#projMeta.ok::before{background:var(--ok)}#projMeta.warn::before{background:#ffc857}
-#projReload{min-width:164px}
-#projAdd,#projExport.due{color:var(--cy);border-color:var(--cy2)}
-.pfilt{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 18px;margin-bottom:14px}
-.pfilt[hidden]{display:none}
-.pfilt button{padding:0 11px}
-.pfilt b{margin-left:4px;font:600 14px "Chakra Petch",sans-serif;color:var(--cy)}
-.pfilt [aria-pressed=true] b{color:inherit}
-.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));grid-auto-flow:dense;gap:12px}
-.pempty{grid-column:1/-1;padding:26px 12px;text-align:center;color:var(--dim)}
-.pempty p{margin:0 0 12px}.pempty button{color:var(--ink)}
-.proj{--c:var(--dim);position:relative;display:flex;flex-direction:column;gap:10px;border:1px solid var(--line);border-radius:14px;padding:14px;background:rgba(0,0,0,.25);overflow-wrap:anywhere}
-.proj::before{content:"";position:absolute;left:-1px;top:16px;bottom:16px;width:2px;border-radius:2px;background:var(--c);box-shadow:0 0 10px var(--c)}
-.proj.flash{animation:pflash 1.6s ease-out}
-@keyframes pflash{from{border-color:var(--cy);box-shadow:0 0 28px rgba(79,227,255,.5)}}
-.ptop{display:flex;align-items:flex-start;gap:8px}
-.ptop h3{flex:1;font-size:18px;line-height:1.3}
-.proj .quiet{min-height:44px;margin:-10px -10px -10px 0;padding:0 10px;flex:none;font-size:13px;background:none;border-color:transparent;color:var(--dim)}
-.proj .quiet:hover{color:var(--cy)}
-.pwho{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;margin-top:-4px;font-size:13px;color:var(--dim)}
-.pstat{padding:2px 8px;border-radius:20px;border:1px solid color-mix(in srgb,var(--c) 50%,transparent);font-size:12px;color:var(--c)}
-.prepo{margin:-12px -5px;padding:12px 5px;color:var(--dim)}
-.ptext{display:flex;flex-direction:column;gap:7px}
-.pline{display:flex;gap:10px;font-size:15px;line-height:1.45}
-.pline b{flex:0 0 48px;font:600 12px/1.8 "Chakra Petch",sans-serif;color:var(--dim)}
-.pline span{flex:1}
-.pline .none{color:var(--dim)}.pline .quiet{color:var(--cy)}
-.pline.stop{margin:0 -8px;padding:6px 7px;border:1px solid rgba(255,107,90,.4);border-radius:10px;background:rgba(255,107,90,.1)}
-.pline.stop b{color:var(--hot)}
-.pfoot{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:10px;margin-top:auto;font-size:12px;color:var(--dim)}
-.pfoot>span{min-width:9.6em;margin-right:72px;line-height:24px}
-.pmore{grid-column:1/-1;color:var(--ink)}
-.pmore summary{position:absolute;top:-10px;right:-10px;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px 0 10px;font-size:13px;color:var(--dim);cursor:pointer;list-style:none}
-.pmore summary::-webkit-details-marker{display:none}
-.pmore summary::after{content:"";width:6px;height:6px;margin-top:-3px;border:solid;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);transition:transform .2s}
-.pmore[open] summary::after{margin-top:3px;transform:rotate(-135deg)}
-.pgrid:has(.pmore[open],.pclash){align-items:start}
-.pmore summary:hover,.prepo:hover{color:var(--cy)}
-.pmore p{margin:10px 0 0;font-size:14px}
-.pmore .note{font-size:12px}
-.pnotes{white-space:pre-wrap}
-.pnotes:empty,.pmore .items:empty{display:none}
-.pmore .items{margin-top:6px;font-size:14px}
-.pmine{display:flex;align-items:center;gap:8px;margin-bottom:-6px;padding-top:8px;border-top:1px solid rgba(90,220,255,.12);font-size:13px;color:var(--dim)}
-.pmine span{flex:1}
-.pmine .quiet{margin:-6px -10px -6px 0;color:var(--cy)}
-.pclash{padding:10px 12px;border:1px solid rgba(255,200,87,.45);border-radius:10px;background:rgba(255,200,87,.08);font-size:14px}
-.pclash b{font-weight:600;color:#ffc857}
-.pclash p{margin:4px 0}.pclash span{color:var(--dim)}
-.pclash div{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.pclash button{flex:1 1 auto;font-size:14px}
-.proj.editing{grid-column:1/-1;border-color:var(--cy2);background:rgba(4,20,30,.75)}
-.proj.editing::before{display:none}
-.pform{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px 14px;outline:0}
-.pform h3{grid-column:1/-1;font-size:18px}
-.pform fieldset{border:0;margin:0;padding:0}
-.pf{grid-column:span 4;display:flex;flex-direction:column;gap:4px}
-.pf-status,.pf-progress{grid-column:span 3}.pf-owners,.pf-steps{grid-column:span 5}
-.pf label,.pf legend{padding:0;font-size:13px;color:var(--dim)}
-.pf select{padding-inline:8px}
-.pf .hint{font-size:12px;color:var(--dim)}
-.pf .bad{font-size:13px;color:var(--hot)}
-.pf .bad:empty{display:none}
-.pf [aria-invalid=true]{border-color:var(--hot)}
-.pchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
-.pchips label{display:flex;align-items:center;gap:7px;min-height:44px;padding:0 11px 0 9px;border:1px solid var(--line);border-radius:10px;font-size:14px;color:var(--ink);cursor:pointer}
-.pchips input{appearance:none;flex:none;width:18px;height:18px;min-height:0;padding:0;display:grid;place-items:center;border:2px solid var(--cy2);border-radius:5px}
-.pchips input:checked{background:var(--cy);border-color:var(--cy)}
-.pchips input:checked::after{content:"";width:5px;height:9px;border:solid #00202b;border-width:0 2px 2px 0;transform:rotate(45deg) translate(-1px,-1px)}
-.pchips label:has(:checked){border-color:var(--cy2);background:rgba(79,227,255,.14)}
-.pform ::placeholder{color:color-mix(in srgb,var(--dim) 78%,transparent);opacity:1}
-.pform:has([name=steps]:not(:placeholder-shown)) [name=progress]{opacity:.55}
-.pacts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
-.pacts [type=submit]{background:var(--cy);color:#00202b;border-color:var(--cy);font-weight:600;padding:0 22px}
-.pacts [type=submit]:hover{background:#8ff0ff}
-.pacts [data-premove]{margin-left:auto;background:none;border-color:transparent;color:var(--hot)}
-.pacts [data-premove].sure{background:var(--hot);border-color:var(--hot);color:#1f0500;font-weight:600}
-.pnote{position:sticky;bottom:max(12px,env(safe-area-inset-bottom));z-index:2;display:flex;align-items:flex-start;gap:6px;font-size:15px}
-.pnote.on{margin-top:14px;padding:8px 4px 8px 16px;border:1px solid var(--cy2);border-radius:12px;background:#04141e;box-shadow:0 0 24px rgba(79,227,255,.25)}
-#projNote{flex:1;align-self:center;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;overflow-wrap:anywhere}
-#projNote span{flex:1 1 230px}
-#projNote a,#projNote button{display:grid;place-items:center;min-height:44px;padding:0 14px;border:1px solid var(--cy2);border-radius:10px;background:rgba(79,227,255,.08);color:var(--cy);text-decoration:none}
-@container (max-width:980px){#projects .ph h2{flex:1 0 auto}#projMeta{order:3;flex-basis:100%}.pf{grid-column:span 6}.pf-owners{grid-column:1/-1}}
-@container (max-width:860px){.jump{order:1;flex:1 1 100%}}
-@container (max-width:560px){.hright{flex:1 0 auto;justify-content:space-between}.jump a{flex:1}
-  #projAdd{order:1}#projReload,#projExport{order:2;flex:1 0 calc(50% - 4px);min-width:0;padding:0 4px}
-  .pfilt>.tabs{flex:1 1 100%;flex-wrap:nowrap;gap:4px}.pfilt button{flex:1 1 auto;min-width:36px;display:flex;flex-direction:column-reverse;align-items:center;justify-content:center;padding:4px 3px;font-size:12px;line-height:1.25}.pfilt b{margin:0;font-size:15px}
-  .proj{padding:12px;gap:9px}.ptop h3{font-size:17px}
-  .pf{grid-column:1/-1}.pchips{display:grid;grid-template-columns:1fr 1fr}.pacts button{flex:1 0 40%}}
-
-/* ---- phone / browser version ---- */
-body.web #side,body.web #opener,body.web [data-autorun],body.web #startAll{display:none!important}
-body.web main{margin-right:auto}
-main{padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(48px,env(safe-area-inset-bottom))}
-#toast{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translate(-50%,140%);z-index:9;max-width:min(560px,92vw);padding:12px 16px;border-radius:12px;background:#04141e;border:1px solid var(--cy2);box-shadow:0 0 24px rgba(79,227,255,.25);font-size:15px;transition:transform .3s}
-#toast.show{transform:translate(-50%,0)}
-#toast:empty{display:none}
-@container (max-width:560px){.hright{gap:10px}#clock{font-size:24px}.stats b{font-size:20px}#wxDays{gap:4px;font-size:12px}.mailadd{grid-template-columns:minmax(0,1fr)}}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-</style>
+<title>Command Center</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.bigdatacloud.net https://get.geojs.io https://ipapi.co https://api.github.com https://raw.githubusercontent.com https://api.x.ai https://api.openai.com https://api.anthropic.com">
+<meta name="description" content="A personal command center: a living 3D neural constellation of your work, a miniature office where your AI assistants sit at their desks, and Jarvis, who answers out loud in a British accent. Behind it are a shared project board, task queues, live weather, checklists and priority emails.">
+<link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
-<canvas id="dust"></canvas>
-<main>
-  <header>
-    <div class="brand"><div class="dot"></div><h1>Command center</h1></div>
-    <nav class="jump" aria-label="Sections"><a href="#projects">Projects</a><a href="#office">Agents</a><a href="#lists">Today</a></nav>
-    <div class="hright"><button type="button" id="briefBtn">Brief me</button><div><div id="clock">--:--</div><div id="date"></div></div></div>
+<main id="main">
+
+  <!-- What is going on right now, on every page -->
+  <header id="tele">
+    <div class="tread">
+      <p class="tstate" id="hudState" data-mood="idle"><i></i><b id="hudWord">STANDING BY</b></p>
+      <p class="tlive"><i></i>LIVE <time id="clock">--:--:--</time></p>
+      <p class="tdate" id="date"></p>
+    </div>
+    <nav class="pill" id="tabs" aria-label="Pages">
+      <button type="button" data-goto="neural" aria-current="page">Neural</button>
+      <button type="button" data-goto="office">AI office</button>
+      <button type="button" data-goto="projects">Projects</button>
+    </nav>
+    <div class="ctl" id="ctl" role="group" aria-label="3D view">
+      <button type="button" id="btnPan" aria-pressed="true">PAN</button>
+      <button type="button" id="btnPause" aria-pressed="false">PAUSE</button>
+      <button type="button" id="btnReverse" aria-pressed="false">REVERSE</button>
+      <button type="button" class="hot" data-voice>JARVIS VOICE</button>
+      <button type="button" class="sys" id="btnSystems" aria-controls="systems" aria-expanded="false">SYSTEMS</button>
+      <button type="button" class="sys" id="opener">AI PANEL</button>
+    </div>
+    <p class="tline" id="hudLine"></p>
+    <p class="tline" id="teamLine"></p>
   </header>
 
-  <section class="hero">
-    <div id="coreWrap">
-      <canvas id="core" aria-label="Rotating 3D particle core"></canvas>
-      <div class="hud a">CORE ONLINE<br><span id="hudSys">Systems nominal</span></div>
-      <div class="hud b"><span id="hudTasks">0 tasks open</span><br><span id="hudLoc">LOCATING…</span></div>
-    </div>
-    <div>
-      <h2 id="greet">Good evening</h2>
-      <p class="sub" id="brief">Loading your day…</p>
-      <div class="stats">
-        <div class="stat"><b id="sDay">0%</b><span>Today done</span></div>
-        <div class="stat"><b id="sMail">0</b><span>Urgent emails</span></div>
-        <div class="stat"><b id="sAi">0</b><span>AI tasks active</span></div>
-      </div>
-      <form class="cmd" id="cmdForm">
-        <div class="cmdrow">
-          <select id="target" aria-label="Send to">
-            <option value="grok">Grok</option>
-            <option value="gpt">ChatGPT</option>
-            <option value="claude">Claude</option>
-            <option value="all">All three</option>
-          </select>
-          <input id="prompt" placeholder="Ask anything, or say “plan my day”" autocomplete="off">
-          <button id="send" type="submit">Send</button>
+  <!-- Swipe between these three -->
+  <div id="pager">
+    <section class="page" id="neural" data-page="neural" aria-label="Neural front screen">
+      <canvas id="neuralCv" aria-hidden="true"></canvas>
+      <div class="over" id="dlabels" role="group" aria-label="Domains"></div>
+      <p class="hint" id="hint" hidden>drag to look · flick to change page · tap a domain</p>
+    </section>
+
+    <section class="page" id="office" data-page="office" aria-label="AI office">
+      <canvas id="officeCv" aria-hidden="true"></canvas>
+      <div class="over" id="rlabels" role="group" aria-label="AI robots"></div>
+    </section>
+
+    <section class="page" id="board" tabindex="-1" data-page="projects" aria-label="Projects and brief">
+      <div class="wrap">
+        <nav class="jump" aria-label="Sections"><a href="#today">Brief</a><a href="#projects">Projects</a><a href="#ai">Agents</a><a href="#lists">Lists</a></nav>
+
+        <div class="grid">
+          <section class="panel full" id="today">
+            <div class="ph"><h2 id="greet">Good evening</h2><button type="button" id="briefBtn">BRIEF ME</button></div>
+            <p class="lead" id="brief">Loading your day…</p>
+            <div class="stats">
+              <div class="stat"><b id="sDay">0%</b><span>today done</span></div>
+              <div class="stat"><b id="sMail">0</b><span>urgent emails</span></div>
+              <div class="stat"><b id="sAi">0</b><span>AI tasks active</span></div>
+            </div>
+          </section>
+
+          <section class="full first" id="first" aria-label="What needs you first"></section>
+
+          <section class="panel full" id="projects">
+            <div class="ph">
+              <h2>Projects</h2>
+              <p class="note" id="projMeta" aria-live="polite"></p>
+              <button type="button" id="projReload">Reload from GitHub</button>
+              <button type="button" id="projExport">Export projects.json</button>
+              <button type="button" id="projAdd">Add project</button>
+            </div>
+            <div class="pfilt" id="projFilt">
+              <div class="tabs" id="projStatus" role="group" aria-label="Show by status">
+                <button type="button" data-st="All" aria-pressed="false">All<b></b></button>
+                <button type="button" data-st="In Progress" aria-pressed="false">In Progress<b></b></button>
+                <button type="button" data-st="Needs Review" aria-pressed="false" data-some>Needs Review<b></b></button>
+                <button type="button" data-st="Ready to Ship" aria-pressed="false" data-some>Ready to Ship<b></b></button>
+                <button type="button" data-st="Blocked" aria-pressed="false">Blocked<b></b></button>
+                <button type="button" data-st="Automated" aria-pressed="false">Automated<b></b></button>
+                <button type="button" data-st="Queued" aria-pressed="false">Queued<b></b></button>
+              </div>
+              <div class="tabs" id="projOwner" role="group" aria-label="Show by owner">
+                <button type="button" data-ow="All" aria-pressed="false">Everyone<b></b></button>
+                <button type="button" data-ow="Claude" aria-pressed="false">Claude<b></b></button>
+                <button type="button" data-ow="ChatGPT" aria-pressed="false">ChatGPT<b></b></button>
+                <button type="button" data-ow="Jarvis" aria-pressed="false">Jarvis<b></b></button>
+                <button type="button" data-ow="Timothy" aria-pressed="false">Timothy<b></b></button>
+              </div>
+            </div>
+            <ul class="pgrid" id="projGrid" role="list"></ul>
+            <div class="pnote"><div id="projNote" aria-live="polite"></div><button type="button" class="x" id="projHush" aria-label="Close this message" hidden>&times;</button></div>
+          </section>
+
+          <section class="panel full" id="ai">
+            <div class="ph"><h2>AI agents</h2><span class="note" id="aiNote">Send a task, read the answer in the panel, then save it here</span><button type="button" id="startAll">Start everyone</button></div>
+            <div class="agents" id="agents"></div>
+            <p class="note">Percent and time left are estimates, based on how long each assistant has taken on your earlier tasks. For work running in other sessions, the ring shows how far that project is.</p>
+          </section>
+
+          <section class="panel" id="weather">
+            <div class="ph"><h2>Weather</h2><div class="row"><button id="wxHere" type="button">My location</button><button id="wxRefresh" type="button">Refresh</button></div></div>
+            <div id="wxNow">
+              <svg id="wxIcon" viewBox="0 0 64 64" aria-hidden="true"></svg>
+              <div><div id="wxTemp">--°</div><div id="wxCond">Finding you…</div><div id="wxMeta"></div></div>
+            </div>
+            <div hidden>
+              <svg id="wxGraph" viewBox="0 0 320 104" role="img"></svg>
+              <p class="note" id="wxAt"></p>
+              <details class="hours"><summary>Hour by hour</summary>
+                <table><thead><tr><th scope="col">Hour</th><th scope="col">Temp</th><th scope="col">Sky</th><th scope="col">Rain</th></tr></thead><tbody id="wxHours"></tbody></table>
+              </details>
+            </div>
+            <div id="wxDays"></div>
+            <form class="loc" id="locForm"><input id="loc" aria-label="City" placeholder="Or type a city and state" autocomplete="off"><button type="submit">Set</button></form>
+            <p class="note" id="wxNote">Weather from Open-Meteo.</p>
+          </section>
+
+          <section class="panel wide" id="lists">
+            <div class="ph"><h2>Checklists</h2>
+              <div class="tabs" role="group" aria-label="Checklist period" title="Daily items reset each morning, weekly on Monday, monthly on the 1st">
+                <button type="button" data-l="daily" aria-pressed="true">Daily</button>
+                <button type="button" data-l="weekly" aria-pressed="false">Weekly</button>
+                <button type="button" data-l="monthly" aria-pressed="false">Monthly</button>
+                <button type="button" id="clearDone">Clear done</button>
+              </div>
+            </div>
+            <div class="listwrap">
+              <div class="ring"><svg width="120" height="120" aria-hidden="true"><circle cx="60" cy="60" r="50"/><circle id="ringArc" cx="60" cy="60" r="50" stroke-dasharray="314" stroke-dashoffset="314"/></svg><b id="ringPct">0%</b></div>
+              <div>
+                <ul class="items" id="items"></ul>
+                <form class="add" id="addItem"><input id="newItem" placeholder="Add a task" aria-label="Add a task" autocomplete="off"><button type="submit">Add</button></form>
+                <p class="note">Ticks clear on their own: daily each morning, weekly on Monday, monthly on the 1st.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel wide" id="mail">
+            <div class="ph"><h2>Priority emails</h2><button type="button" id="triage">Ask Claude what to answer first</button></div>
+            <ul class="mail" id="mailList"></ul>
+            <form class="mailadd" id="mailForm">
+              <input id="mFrom" placeholder="From" aria-label="From" autocomplete="off">
+              <input id="mSub" placeholder="Subject or what it's about" aria-label="Subject" autocomplete="off">
+              <select id="mPri" aria-label="Priority"><option value="h">Urgent</option><option value="m">Soon</option><option value="l">Later</option></select>
+              <button type="submit">Add</button>
+            </form>
+            <p class="note">Add the important ones from Yahoo here. The button above asks Claude which to answer first.</p>
+            <div id="triageOut" class="note"></div>
+          </section>
+
+          <section class="panel" id="focus">
+            <div class="ph"><h2>Focus</h2></div>
+            <p class="now">Next up today</p>
+            <ul class="items" id="focusList"></ul>
+            <p class="now">This week</p>
+            <div class="bar"><i id="weekBar"></i></div>
+            <p class="now">This month</p>
+            <div class="bar"><i id="monthBar"></i></div>
+          </section>
         </div>
-        <label class="ctx"><input type="checkbox" id="withCtx"> Include my tasks, emails and weather</label>
-        <div id="reply" aria-live="polite"></div>
-        <p class="note" id="cmdNote">Your prompt is typed into the assistant on the right, using your own account.</p>
-      </form>
-    </div>
-  </section>
-
-  <div class="grid">
-    <section class="panel full" id="projects">
-      <div class="ph">
-        <h2>Projects</h2>
-        <p class="note" id="projMeta" aria-live="polite"></p>
-        <button type="button" id="projReload">Reload from GitHub</button>
-        <button type="button" id="projExport">Export projects.json</button>
-        <button type="button" id="projAdd">Add project</button>
+        <p class="syncnote" id="sync">Starting up…</p>
       </div>
-      <div class="pfilt" id="projFilt">
-        <div class="tabs" id="projStatus" role="group" aria-label="Show by status">
-          <button type="button" data-st="All" aria-pressed="false">All<b></b></button>
-          <button type="button" data-st="In Progress" aria-pressed="false">In Progress<b></b></button>
-          <button type="button" data-st="Blocked" aria-pressed="false">Blocked<b></b></button>
-          <button type="button" data-st="Automated" aria-pressed="false">Automated<b></b></button>
-          <button type="button" data-st="Queued" aria-pressed="false">Queued<b></b></button>
-        </div>
-        <div class="tabs" id="projOwner" role="group" aria-label="Show by owner">
-          <button type="button" data-ow="All" aria-pressed="false">Everyone<b></b></button>
-          <button type="button" data-ow="Claude" aria-pressed="false">Claude<b></b></button>
-          <button type="button" data-ow="ChatGPT" aria-pressed="false">ChatGPT<b></b></button>
-          <button type="button" data-ow="Jarvis" aria-pressed="false">Jarvis<b></b></button>
-          <button type="button" data-ow="Timothy" aria-pressed="false">Timothy<b></b></button>
-        </div>
-      </div>
-      <ul class="pgrid" id="projGrid" role="list"></ul>
-      <div class="pnote"><div id="projNote" aria-live="polite"></div><button type="button" class="x" id="projHush" aria-label="Close this message" hidden>&times;</button></div>
-    </section>
-
-    <section class="panel" id="weather">
-      <div class="ph"><h2>Weather</h2><div style="display:flex;gap:6px"><button id="wxHere" type="button">Use my location</button><button id="wxRefresh" type="button">Refresh</button></div></div>
-      <div id="wxNow">
-        <svg id="wxIcon" viewBox="0 0 64 64"></svg>
-        <div><div id="wxTemp">--°</div><div id="wxCond">Finding you…</div><div id="wxMeta"></div></div>
-      </div>
-      <div id="wxDays"></div>
-      <form class="loc" id="locForm"><input id="loc" aria-label="City" placeholder="Or type a city and state"><button type="submit">Set</button></form>
-      <p class="note" id="wxNote">Weather from Open-Meteo.</p>
-    </section>
-
-    <section class="panel wide" id="lists">
-      <div class="ph"><h2>Checklists</h2>
-        <div class="tabs" role="group" aria-label="Checklist period" title="Daily items reset each morning, weekly on Monday, monthly on the 1st">
-          <button type="button" data-l="daily" aria-pressed="true">Daily</button>
-          <button type="button" data-l="weekly" aria-pressed="false">Weekly</button>
-          <button type="button" data-l="monthly" aria-pressed="false">Monthly</button>
-          <button type="button" id="clearDone">Clear done</button>
-        </div>
-      </div>
-      <div class="listwrap">
-        <div class="ring"><svg width="120" height="120"><circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="10"/><circle id="ringArc" cx="60" cy="60" r="50" fill="none" stroke="#4fe3ff" stroke-width="10" stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314" style="filter:drop-shadow(0 0 6px #4fe3ff);transition:stroke-dashoffset .6s"/></svg><b id="ringPct">0%</b></div>
-        <div>
-          <ul class="items" id="items"></ul>
-          <form class="add" id="addItem"><input id="newItem" placeholder="Add a task" autocomplete="off"><button type="submit">Add</button></form>
-          <p class="note">Ticks clear on their own: daily each morning, weekly on Monday, monthly on the 1st.</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="panel wide" id="mail">
-      <div class="ph"><h2>Priority emails</h2><button type="button" id="triage">Ask Claude what to answer first</button></div>
-      <ul class="mail" id="mailList"></ul>
-      <form class="mailadd" id="mailForm">
-        <input id="mFrom" placeholder="From" autocomplete="off">
-        <input id="mSub" placeholder="Subject or what it's about" autocomplete="off">
-        <select id="mPri" aria-label="Priority"><option value="h">Urgent</option><option value="m">Soon</option><option value="l">Later</option></select>
-        <button type="submit">Add</button>
-      </form>
-      <p class="note">Add the important ones from Yahoo here. The button above sends this list to Claude in the side panel.</p>
-      <div id="triageOut" class="note" style="white-space:pre-wrap"></div>
-    </section>
-
-    <section class="panel" id="focus">
-      <div class="ph"><h2>Focus</h2></div>
-      <p class="now">Next up today</p>
-      <ul class="items" id="focusList"></ul>
-      <p class="now" style="margin-top:14px">This week</p>
-      <div class="bar"><i id="weekBar" style="width:0"></i></div>
-      <p class="now" style="margin-top:10px">This month</p>
-      <div class="bar"><i id="monthBar" style="width:0"></i></div>
-    </section>
-
-    <section class="panel full" id="office">
-      <div class="ph"><h2>Agent office</h2><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="note" id="teamLine" style="margin:0"></span><button type="button" id="startAll">Start everyone</button></div></div>
-      <div class="pods" id="pods"></div>
-      <p class="note">Percent and time left are estimates, based on how long each assistant has taken on your earlier tasks. For work running in other sessions, the ring shows how far that project is.</p>
-    </section>
-
-    <section class="panel full" id="ai">
-      <div class="ph"><h2>AI agents</h2><span class="note" id="aiNote" style="margin:0">Send a task, read the answer in the panel, then save it here</span></div>
-      <div class="agents" id="agents"></div>
     </section>
   </div>
-  <p class="syncnote" id="sync">Starting up…</p>
+
+  <!-- On the right of a computer screen, a drawer on a phone -->
+  <aside id="systems" aria-label="Systems">
+    <div class="shead"><h2>SYSTEMS</h2><button type="button" class="x" id="sysClose" aria-label="Close the systems panel">&times;</button></div>
+    <ul id="sysList" role="list"></ul>
+    <p id="sysNote"></p>
+    <button type="button" id="openSettings">VOICE &amp; AI SETTINGS</button>
+  </aside>
+  <div id="shade"></div>
+
+  <!-- Under your thumb: priorities, one box for everything, and the pages -->
+  <footer id="dock">
+    <section id="answer" aria-label="Answer" hidden>
+      <div id="reply" aria-live="polite"></div>
+      <div class="chips" id="replyActs"></div>
+      <button type="button" class="x" id="answerClose" aria-label="Close the answer">&times;</button>
+    </section>
+    <div class="tri" id="tri" role="group" aria-label="Priorities">
+      <button type="button" data-tri="review"><b>0</b><span>needs my review</span></button>
+      <button type="button" data-tri="running"><b>0</b><span>running now</span></button>
+      <button type="button" data-tri="ready"><b>0</b><span>ready to ship</span></button>
+    </div>
+    <form class="cmd" id="cmdForm">
+      <label class="tosel"><span class="sr">Send to</span>
+        <select id="target">
+          <option value="jarvis">Jarvis</option>
+          <option value="grok">Grok</option>
+          <option value="gpt">ChatGPT</option>
+          <option value="claude">Claude</option>
+          <option value="all">All three</option>
+        </select></label>
+      <input id="prompt" aria-label="Ask or tell Jarvis anything" placeholder="ask or tell jarvis anything" autocomplete="off" autocapitalize="sentences" enterkeyhint="send">
+      <button id="send" type="submit" aria-label="Send">&#10148;</button>
+      <label class="ctx" id="ctxBox" hidden><input type="checkbox" id="withCtx"> include my projects, tasks, emails and weather</label>
+    </form>
+    <div class="dots" id="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+    <nav class="nav" id="nav" aria-label="Pages and voice">
+      <button type="button" data-goto="neural" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="7" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="13" r="2.4"/><circle cx="6" cy="19" r="2"/><circle cx="19" cy="18" r="2"/><path d="M6.6 8.2l3.7 3.2M16.5 6.4l-3.2 4.7M10.4 14.8l-3 2.8M14.2 14.2l3.1 2.6M7 7l9-1.6"/></svg>neural</button>
+      <button type="button" data-goto="office"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="10" rx="3.5"/><path d="M12 7V4M9 20h6M2.5 11v3M21.5 11v3"/><circle cx="12" cy="3.2" r="1"/><circle cx="9.3" cy="12" r="1.2"/><circle cx="14.7" cy="12" r="1.2"/></svg>office</button>
+      <button type="button" class="talk" data-voice aria-label="Talk to Jarvis"><span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></span></button>
+      <button type="button" data-goto="projects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 5v14h16V5M4 10h16M9.5 10v9M14.8 10v9"/></svg>projects</button>
+      <button type="button" class="sys" id="navSystems" aria-controls="systems" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-7 4.5 14 2.5-7H21"/></svg>systems</button>
+    </nav>
+  </footer>
 </main>
+
+<!-- Slides up for a domain, a robot, a priority list or the settings. hud.js fills it in. -->
+<dialog id="sheet" aria-labelledby="shTitle">
+  <div class="grip" id="grip"><i></i></div>
+  <header class="shhead"><div><h2 id="shTitle" tabindex="-1"></h2><p id="shSub"></p></div><button type="button" class="x" id="shClose" aria-label="Close">&times;</button></header>
+  <div class="shbody" id="shBody"></div>
+  <form class="shask" id="shAsk" hidden>
+    <input id="shText" autocomplete="off" enterkeyhint="send"><button type="button" class="mic" id="shMic" aria-label="Ask by voice"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button><button type="submit" aria-label="Ask">&#10148;</button>
+  </form>
+</dialog>
+
+<!-- Jarvis voice mode -->
+<dialog id="voice" tabindex="-1" aria-label="Jarvis voice" data-mood="idle">
+  <header class="vtop"><p class="tstate" id="vState" data-mood="idle"><i></i><b id="vWord" role="status">STANDING BY</b></p>
+    <div class="row"><button type="button" id="vMute" aria-pressed="false">MUTE</button><button type="button" id="vSet">VOICE</button><button type="button" class="x" id="vClose" aria-label="Close voice mode">&times;</button></div></header>
+  <div class="vorb" id="vOrb"><canvas id="orbCv" aria-hidden="true"></canvas></div>
+  <div class="vtalk"><p class="you" id="vYou"></p><p class="says" id="vSays" aria-live="polite"></p><div class="chips" id="vActs"></div></div>
+  <form id="vForm"><input id="vText" aria-label="Type to Jarvis" placeholder="or type here" autocomplete="off" enterkeyhint="send"><button type="submit" aria-label="Send">&#10148;</button></form>
+  <button type="button" id="vMic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span id="vMicText">TAP TO SPEAK</span></button>
+</dialog>
+
 <div id="toast" role="status" aria-live="polite"></div>
-<button id="opener" type="button">AI panel</button>
+
+<!-- Desktop app only: the AI sites themselves -->
 <aside id="side" aria-label="AI assistants">
   <div class="bar2">
     <div id="ptabs" class="tabs" role="group" aria-label="Assistant">
@@ -486,6 +265,14 @@ main{padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(48px,env(
 <script src="web.js"></script>
 <script src="three.min.js"></script>
 <script src="board.js"></script>
+<script src="crew.js"></script>
+<script src="jarvis.js"></script>
+<script src="ai.js"></script>
+<script src="voice.js"></script>
+<script src="neural.js"></script>
+<script src="orb.js"></script>
+<script src="office.js"></script>
 <script src="app.js"></script>
+<script src="hud.js"></script>
 </body>
 </html>

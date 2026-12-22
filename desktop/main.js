@@ -24,14 +24,18 @@ function cleanUA(ua) {
 }
 
 let win;
+// Two copies of the app would save over each other's data. Starting it again brings the one that is open to the front.
+const first = app.requestSingleInstanceLock();
+if (!first) app.quit();
+app.on("second-instance", () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
 
 function createWindow() {
   win = new BrowserWindow({
     width: 1600,
     height: 1000,
-    minWidth: 900,
+    minWidth: 920,      // up to 16 of these are the window's frame, and below 900 the page takes its layout for phones
     minHeight: 600,
-    backgroundColor: "#03080d",
+    backgroundColor: "#02040a",
     title: "Command Center",
     autoHideMenuBar: true,
     webPreferences: {
@@ -52,13 +56,15 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!first) return;
   const ai = session.fromPartition(PARTITION);
   ai.setUserAgent(cleanUA(ai.getUserAgent()));
-  // AI sites may ask for the mic or notifications; only allow clipboard + notifications quietly.
-  ai.setPermissionRequestHandler((_wc, perm, cb) => cb(["clipboard-sanitized-write", "clipboard-read", "notifications", "fullscreen"].includes(perm)));
+  // AI sites may copy to the clipboard and send notifications without asking. They get no microphone, and can't read the clipboard: pasting works without that.
+  ai.setPermissionRequestHandler((_wc, perm, cb) => cb(["clipboard-sanitized-write", "notifications", "fullscreen"].includes(perm)));
 
-  // The dashboard window may use your location for the weather.
-  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === "geolocation"));
+  // The dashboard window may use your location for the weather, and the microphone (never the camera) to hear you.
+  const justSound = (types) => types?.length === 1 && types[0] === "audio";
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, details) => cb(perm === "geolocation" || (perm === "media" && justSound(details.mediaTypes))));
 
   createWindow();
   app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && createWindow());

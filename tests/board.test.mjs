@@ -614,12 +614,12 @@ describe('a lot of it', () => {
     const f = file(), many = 3000, names = Array.from({ length: 20 }, (_, n) => 'Step ' + n);
     f.projects = Array.from({ length: many }, (_, i) => project('p' + i, { steps: steps(...names), notes: 'Long text \ud83d\ude80 '.repeat(20) }));
     for (const k of Board.QUEUES) f.queues[k] = Array.from({ length: many }, (_, i) => task(k + i));
-    const start = Date.now(), d = new Device(f);
+    const start = process.cpuUsage(), d = new Device(f);
     for (let i = 0; i < 50; i++) d.edit('p' + i, { next: 'Mine' });
     f.projects.reverse(); f.queues.claude.reverse(); d.sync(f);
     equal(d.pending, 50);
     equal(JSON.parse(d.export()).projects.length, many);
-    ok(Date.now() - start < 10e3, `took ${Date.now() - start} ms`);
+    const { user, system } = process.cpuUsage(start), ms = (user + system) / 1e3; ok(ms < 10e3, `took ${ms} ms`);      // its own work, so that a busy computer does not count
   });
 });
 

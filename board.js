@@ -4,17 +4,19 @@
 // lost and nothing new from the other assistants is hidden.
 // There is no page or storage code in this file, so tests/ can run it in Node as well.
 (root => {
-  const STATUSES = ['In Progress', 'Active', 'Blocked', 'Automated', 'Queued'];
+  const STATUSES = ['In Progress', 'Active', 'Needs Review', 'Ready to Ship', 'Blocked', 'Automated', 'Queued'];
   const OWNERS = { Claude: 'Claude Max', ChatGPT: 'ChatGPT', Jarvis: 'Jarvis', Timothy: 'Timothy' };   // filter name -> name used in the file
-  const QUEUES = ['jarvis', 'chatgpt', 'claude'];
-  const TASK_STATUSES = ['queued', 'working', 'done'];
-  const TASK_WORDS = { 'in progress': 'working', active: 'working', running: 'working', started: 'working', complete: 'done', completed: 'done', finished: 'done' };   // what people write instead
+  const QUEUES = ['jarvis', 'chatgpt', 'claude'];      // the assistants this app can hand a task to; other queues in the file are only shown
+  const TASK_STATUSES = ['queued', 'working', 'review', 'done'];      // review: finished enough for Timothy to look at
+  const TASK_WORDS = { 'in progress': 'working', active: 'working', running: 'working', started: 'working', 'in review': 'review', 'needs review': 'review', 'ready for review': 'review', complete: 'done', completed: 'done', finished: 'done' };   // what people write instead
+  const AGENT_STATUSES = ['working', 'review', 'standby'];
+  const AGENT_WORDS = { busy: 'working', 'needs review': 'review', 'in review': 'review', 'waiting on review': 'review', 'waiting for review': 'review', blocked: 'review', 'stand by': 'standby', idle: 'standby', ready: 'standby', off: 'standby', paused: 'standby', queued: 'standby', done: 'standby' };
 
   const str = v => typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
   const words = v => str(v).toLowerCase().replace(/[\s_-]+/g, ' ');      // "In-Progress" and "in_progress" are the same words
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k) ? o[k] : undefined;
-  const slug = s => str(s).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 60).replace(/-$/, '') || 'item';
+  const slug = s => (str(s).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 60).replace(/-$/, '') || 'item').replace(/^constructor$/, 'constructor-1');      // every object in JavaScript has a "constructor" already
   // An id that nothing else has yet: forge, forge-2, forge-3.
   function free(id, taken) {
     let out = id;
@@ -44,12 +46,18 @@
     const name = str(raw.name) || str(raw.title) || str(raw.id); if (!name) return null;
     const p = { id: slug(str(raw.id) || name) };
     for (const f of FIELDS) p[f] = CLEAN[f](f === 'name' ? name : f === 'owners' ? raw.owners ?? raw.owner : raw[f]);
-    return { ...p, updated: str(raw.updated) };
+    return { ...p, updated: str(raw.updated), ...(str(raw.domain) && { domain: slug(raw.domain) }) };      // domain: its place on the front screen (see crew.js)
   }
   function readTask(raw) {
     const title = str(raw.title) || str(raw.name) || str(raw.prompt).slice(0, 80); if (!title) return null;
     const s = words(raw.status);
     return { id: slug(str(raw.id) || title), project: str(raw.project) && slug(raw.project), title, prompt: str(raw.prompt) || title, status: TASK_STATUSES.includes(s) ? s : own(TASK_WORDS, s) || 'queued' };
+  }
+  // One of Timothy's AIs, and what it says about itself. With no status, crew.js works it out from the board.
+  function readAgent(raw) {
+    const name = str(raw.name) || str(raw.title); if (!name && !str(raw.id)) return null;      // crew.js knows the names of the usual ones
+    const s = words(raw.status), status = AGENT_STATUSES.includes(s) ? s : own(AGENT_WORDS, s) || (own(TASK_WORDS, s) === 'working' ? 'working' : '');
+    return { id: slug(str(raw.id) || name), name, runsOn: str(raw.runsOn), role: str(raw.role), status, now: str(raw.now), review: str(raw.review), updated: str(raw.updated) };
   }
   // `at` is the place in the file. With the same id twice one of the two would disappear, so the
   // second one gets an id of its own.
@@ -64,7 +72,11 @@
     if (!file || !Array.isArray(file.projects)) throw new Error('projects.json has no "projects" list');
     const projects = readList(file.projects, readProject);
     if (file.projects.length && !projects.length) throw new Error('projects.json has no readable projects');
-    return { updated: str(file.updated), updatedBy: str(file.updatedBy), projects, queues: Object.fromEntries(QUEUES.map(k => [k, readList(file.queues?.[k], readTask)])), file };
+    const others = Object.keys(file.queues || {}).filter(k => !QUEUES.includes(k) && Array.isArray(file.queues[k]));
+    return {
+      updated: str(file.updated), updatedBy: str(file.updatedBy), projects, queues: Object.fromEntries(QUEUES.map(k => [k, readList(file.queues?.[k], readTask)])),
+      agents: readList(file.agents, readAgent), crewQueues: Object.fromEntries(others.map(k => [slug(k), readList(file.queues[k], readTask)])), file,
+    };
   }
 
   /* ---------- this device's changes ----------
@@ -271,6 +283,6 @@
   function day(v) { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(str(v)), d = m ? new Date(+m[1], m[2] - 1, +m[3]) : new Date(str(v) || NaN); return isNaN(d) ? null : d; }
   const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-  const Board = { STATUSES, OWNERS, QUEUES, TASK_STATUSES, FIELDS, read, blank, view, settle, diff, edit, add, remove, undo, takeShared, keepMine, runningHere, syncTasks, pending, write, newer, progress, ownerGroup, matches, repoLink, day, today };
+  const Board = { STATUSES, OWNERS, QUEUES, TASK_STATUSES, AGENT_STATUSES, FIELDS, slug, read, blank, view, settle, diff, edit, add, remove, undo, takeShared, keepMine, runningHere, syncTasks, pending, write, newer, progress, ownerGroup, matches, repoLink, day, today };
   if (typeof module === 'object' && module.exports) module.exports = Board; else root.Board = Board;
 })(globalThis);

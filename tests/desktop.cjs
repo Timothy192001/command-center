@@ -5,7 +5,7 @@
 // This file is loaded twice: by Node as the test, and by the app, before its own code, as a stand-in
 // for the outside world. So nothing leaves this machine, and your real saved data is never opened.
 const assert = require('node:assert/strict'), fs = require('node:fs'), net = require('node:net'), os = require('node:os'), path = require('node:path');
-const { execSync, spawnSync } = require('node:child_process'), { pathToFileURL } = require('node:url');
+const { execSync, spawn, spawnSync } = require('node:child_process'), { pathToFileURL } = require('node:url');
 const ROOT = path.join(__dirname, '..'), DESKTOP = path.join(ROOT, 'desktop');
 
 /* ---------- inside the app ---------- */
@@ -35,7 +35,6 @@ function standIn() {
     }),
     'api.bigdatacloud.net': () => json({ city: 'Testville' }),
     'get.geojs.io': () => json({ city: 'Testville', region: 'Texas', latitude: '30', longitude: '-97' }),
-    'fonts.googleapis.com': () => new Response('', { headers: { 'Content-Type': 'text/css' } }),
     'api.github.com': () => json({ encoding: 'base64', content: onGitHub().toString('base64').replace(/.{60}/g, '$&\n') }),
     'raw.githubusercontent.com': () => new Response(onGitHub()),
   };
@@ -66,17 +65,20 @@ async function test() {
 
   let app, page, failed = 0;
   const quit = async () => { const was = app; app = null; if (was) await Promise.race([was.close().catch(() => {}), sleep(10e3)]); };
-  // The switches make sure that nothing the stand-in misses can get out, and let machines without a graphics card draw the 3D core.
-  // With `dead`, the port of a server that never says anything, that is where every address leads.
-  const start = async dead => {
+  // The switches make sure that nothing the stand-in misses can get out, let machines without a graphics card draw the 3D, and give
+  // them a pretend microphone and camera. Whether the page may use those is still up to the app.
+  // With `dead`, the port of a server that never says anything, that is where every address leads. `there`: what shows that it is ready.
+  const start = async (dead, there = '#projGrid .proj') => {
     await quit();
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k))), CC_TEST_FOLDER: dir, ...(dead && { CC_TEST_DEAD: '1' }) };
-    const args = ['-r', __filename, `--host-resolver-rules=MAP * ${dead ? '127.0.0.1:' + dead : '~NOTFOUND'}`, '--no-proxy-server', '--enable-unsafe-swiftshader', DESKTOP];
+    const args = ['-r', __filename, `--host-resolver-rules=MAP * ${dead ? '127.0.0.1:' + dead : '~NOTFOUND'}`, '--no-proxy-server', '--enable-unsafe-swiftshader', '--use-fake-device-for-media-stream', DESKTOP];
     app = await _electron.launch({ executablePath, env, args, chromiumSandbox: process.getuid?.() !== 0 });      // the root user has to do without the sandbox
     assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), path.join(dir, 'data'));
     page = await app.firstWindow(); page.setDefaultTimeout(15e3);
-    await page.locator('#projGrid .proj').first().waitFor();
+    await page.locator(there).first().waitFor();
   };
+  // Most of this is about the projects page. The app opens on the front screen.
+  const projectsPage = async () => { await page.locator('#tabs [data-goto=projects]').click(); await until('the projects page is there', () => page.evaluate(() => !document.getElementById('board').inert)); };
   const inApp = (run, arg) => app.evaluate(run, arg), card = id => page.locator(`.proj[data-pid="${id}"]`), tasks = a => page.locator(`.agent[data-a="${a}"] li[data-t]`);
   const noErrors = async () => assert.deepEqual(await inApp(() => globalThis.standIn.errors.splice(0)), []);
   const check = async (name, run) => {
@@ -111,6 +113,9 @@ async function test() {
       await until('GitHub was read', state(s => s.board.from === 'GitHub'));
       assert.match(page.url(), /^file:.*\/index\.html$/);
       assert.equal(await page.evaluate(() => !!window.cc.web || document.body.classList.contains('web')), false, 'this is not the phone version');
+      assert.equal(await page.locator('#dlabels [data-domain]').count(), 6, 'the front screen has its six domains');
+      assert.equal(await page.evaluate(() => document.getElementById('neural').classList.contains('flat')), false, 'the 3D works');
+      await projectsPage();
       assert.deepEqual(await page.locator('#projGrid .proj').evaluateAll(list => list.map(c => c.dataset.pid)), projects.map(p => p.id));
       for (const p of projects) assert.ok((await card(p.id).textContent()).includes(p.name), p.name);
       for (const [queue, a] of [['jarvis', 'grok'], ['chatgpt', 'gpt'], ['claude', 'claude']]) {
@@ -120,6 +125,18 @@ async function test() {
       }
       await until('the weather is shown', async () => (await page.locator('#wxTemp').textContent()) === '71\u00b0');
       await noErrors();
+    });
+
+    await check('the microphone may be used to talk to Jarvis, the camera may not', async () => {
+      const ask = what => page.evaluate(what => navigator.mediaDevices.getUserMedia(what).then(s => { s.getTracks().forEach(t => t.stop()); return 'allowed'; }, e => e.name), what);
+      assert.equal(await ask({ audio: true }), 'allowed');
+      assert.equal(await ask({ video: true }), 'NotAllowedError');
+      assert.equal(await ask({ audio: true, video: true }), 'NotAllowedError');
+      await page.locator('#ctl [data-voice]').click();
+      await page.locator('#vText').fill('what needs my review?');
+      await page.locator('#vText').press('Enter');
+      await until('Jarvis answered', async () => (await page.locator('#vSays').textContent()).length > 10);
+      await page.locator('#vClose').click();
     });
 
     await check('the page can only fetch from the addresses on its list', async () => {
@@ -153,8 +170,38 @@ async function test() {
       await until('it is saved', state(s => s.board.mine.edits[first] && s.agents.gpt.some(t => t.t.includes('PRIVATE'))));
       await noErrors();
       await start();
+      await projectsPage();
       await until('the page shows it again', async () => (await card(first).locator('.pnext').textContent()) === 'Typed on the computer');
       assert.ok((await tasks('gpt').allTextContents()).some(t => t.includes('PRIVATE')));
+    });
+
+    await check('starting it a second time only brings the open window to the front', async () => {
+      const again = await new Promise(done => {
+        const p = spawn(executablePath, [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '-r', __filename, '--enable-unsafe-swiftshader', DESKTOP], { env: { ...process.env, CC_TEST_FOLDER: dir }, stdio: 'ignore' });
+        const late = setTimeout(() => { p.kill('SIGKILL'); done('it stays open next to the first one'); }, 15e3); p.on('exit', code => { clearTimeout(late); done(code); });
+      });
+      assert.equal(again, 0);
+      assert.equal(await inApp(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+      assert.ok(await page.evaluate(() => Hud.up), 'the first one goes on');
+    });
+
+    await check('with the assistants\u2019 panel over the whole window the 3D rests, and the front screen is there as soon as the panel is gone', async () => {
+      const frames = () => page.evaluate(() => Hud.scenes.neural.stats().frames), rests = async () => { const a = await frames(); await sleep(700); return await frames() === a; };
+      const names = () => page.evaluate(() => [...document.querySelectorAll('#dlabels [data-domain]')].filter(b => { const r = b.getBoundingClientRect(); return r.width > 20 && r.left >= 0 && r.right <= innerWidth && getComputedStyle(b).visibility === 'visible'; }).length);
+      await page.evaluate(() => Hud.goto('neural', true));
+      await page.locator('#opener').click();
+      await until('the 3D moves', async () => !await rests());
+      await page.locator('#pFull').click();
+      await until('the 3D rests', rests);
+      await until('it is saved', state(s => s.panel.open && s.panel.full));
+      await start(null, '#pFull');
+      await sleep(1500);
+      await page.locator('#pFull').click();
+      await until('the front screen shows its domains', async () => await names() >= 4);
+      await until('the 3D moves again', async () => !await rests());
+      await page.locator('#pClose').click();
+      await until('the panel is closed for the next checks', state(s => !s.panel.open && !s.panel.full));
+      await projectsPage();
     });
 
     await check('Export writes the file where I choose, and nothing when I cancel', async () => {
@@ -185,9 +232,24 @@ async function test() {
       assert.deepEqual(claude.filter(t => t.s === 'working').map(t => [t.sid, t.away]), queues.claude.filter(q => q.status === 'working').map(q => [q.id, true]));
     });
 
+    await check('the assistants\u2019 own pages can be pasted into, but cannot read the clipboard or use the microphone by themselves', async () => {
+      const tried = await inApp(async ({ clipboard, webContents }) => {
+        const site = webContents.getAllWebContents().find(w => w.getType() === 'webview' && w.getURL().includes('claude.ai')), run = code => site.executeJavaScript(code, true);
+        const how = what => run(`${what}.then(() => 'allowed', e => e.name + ': ' + e.message)`);
+        await clipboard.writeText('SECRET key'); site.focus(); await run("document.querySelector('textarea').focus()");
+        const read = await how('navigator.clipboard.readText()'), hear = await how('navigator.mediaDevices.getUserMedia({ audio: true })');
+        for (const type of ['keyDown', 'keyUp']) site.sendInputEvent({ type, keyCode: 'V', modifiers: [process.platform === 'darwin' ? 'cmd' : 'control'] });
+        await new Promise(r => setTimeout(r, 500));
+        return { read, hear, pasted: await run("document.querySelector('textarea').value") };
+      });
+      assert.match(tried.read, /^NotAllowedError: .*permission denied/i);
+      assert.match(tried.hear, /^NotAllowedError/);
+      assert.equal(tried.pasted, 'SECRET key');
+    });
+
     await check('no errors on the dashboard, and no address was asked that nobody expected', async () => {
       await noErrors();
-      const known = ['api.open-meteo.com', 'api.bigdatacloud.net', 'get.geojs.io', 'fonts.googleapis.com', 'api.github.com', 'raw.githubusercontent.com', 'grok.com', 'chatgpt.com', 'claude.ai'];
+      const known = ['api.open-meteo.com', 'api.bigdatacloud.net', 'get.geojs.io', 'api.github.com', 'raw.githubusercontent.com', 'grok.com', 'chatgpt.com', 'claude.ai'];
       assert.deepEqual([...new Set(await inApp(() => globalThis.standIn.asked))].filter(h => !known.includes(h)), []);
     });
   } finally { await quit(); if (!failed) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }

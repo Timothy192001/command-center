@@ -2,12 +2,13 @@
 // /command-center/ (GitHub Pages) and at / (any other host).
 //   node tests/smoke.cjs            everything
 //   node tests/smoke.cjs export     only the checks with "export" in their name
+//   node tests/smoke.cjs 1/3        a third of them, so that three of these can run at the same time (2/3 and 3/3 are the rest)
 // Nothing leaves this machine. A small server stands in for the site, GitHub, the weather and the AI
 // sites, and a request to any other address is a failure.
 const assert = require('node:assert/strict'), crypto = require('node:crypto'), fs = require('node:fs'), https = require('node:https');
 const os = require('node:os'), path = require('node:path');
 const { execSync, spawnSync } = require('node:child_process');
-const Board = require('../board.js');
+const Board = require('../board.js'), Crew = require('../crew.js'), Jarvis = require('../jarvis.js');
 const { chromium, expect: patient } = (() => {
   const from = where => ({ ...require(where), ...require(where + '/test') });
   try { return from('playwright'); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
@@ -15,7 +16,8 @@ const { chromium, expect: patient } = (() => {
   console.error('This needs Playwright, a program that drives a browser. It is not part of this repository. Get it once with:\n  npm install -g playwright\n  npx playwright install chromium');
   process.exit(1);
 })();
-const expect = patient.configure({ timeout: 10e3 });
+// The 3D is drawn without a graphics card here, by several browsers at once, so now and then a page needs a while to answer.
+const SLOW = 30e3, expect = patient.configure({ timeout: SLOW });
 
 const ROOT = path.join(__dirname, '..'), TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-smoke-')), KEY = 'command-center.v2';
 const file = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
@@ -50,19 +52,22 @@ const SMALL = {
   queues: { jarvis: [task('j1'), task('j2')], chatgpt: [task('g1'), task('g2', 'done')], claude: [task('c1', 'working'), task('c2'), task('c3')] },
 };
 const MIXED = { ...SMALL, projects: [...SMALL.projects, ...REAL.projects.filter(p => !SMALL.projects.some(s => s.id === p.id))] };
+// The same world the page works out from a board, before anything is changed on the device.
+const worldOf = board => { const shared = Board.read(board); return { shared, projects: Board.view(shared, Board.blank()), queues: Object.fromEntries(Board.QUEUES.map(k => [k, Board.syncTasks([], shared.queues[k])])) }; };
 const having = (id, fields, board = SMALL) => { board = copy(board); Object.assign(board.projects.find(p => p.id === id), fields); return board; };
 
 /* ---------- the outside world ----------
    Every address leads to this one server. Playwright's own way to fake answers (context.route) switches
    the browser's cache off, and the cache is exactly what the "next visit" checks are about. */
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.woff2': 'font/woff2' };
 const days = [0, 1, 2, 3, 4, 5].map(n => `2026-12-${21 + n}`);
 const FORECAST = {
   current: { temperature_2m: 71.4, apparent_temperature: 70, relative_humidity_2m: 40, weather_code: 2, wind_speed_10m: 5, wind_direction_10m: 200 },
   daily: { time: days, weather_code: days.map(() => 0), temperature_2m_max: days.map(() => 75), temperature_2m_min: days.map(() => 55) },
 };
+const WEATHER = 'api.open-meteo.com/v1/forecast', KEY_HOST = 'api.anthropic.com', AI_KEY = 'sk-ant-this-is-not-a-real-key-7Q2x';
 const OUTSIDE = {
-  'api.open-meteo.com/v1/forecast': FORECAST,
+  [WEATHER]: FORECAST,
   'geocoding-api.open-meteo.com/v1/search': { results: [{ name: 'Testville', admin1: 'Texas', latitude: 30, longitude: -97 }] },
   'api.bigdatacloud.net/data/reverse-geocode-client': { city: 'Testville', principalSubdivisionCode: 'US-TX' },
   'get.geojs.io/v1/ip/geo.json': { city: 'Testville', region: 'Texas', latitude: '30', longitude: '-97' },
@@ -75,8 +80,10 @@ class World {
   }
   // board: what GitHub has. site: files that differ from this folder, as text, or as a number for an error page.
   // github: 'on', 'off' (cannot be reached), 'silent' (never answers) or 'limited' (too many questions from this address).
-  // fonts: 'on' or 'silent'. down: no internet at all.
-  reset(board) { Object.assign(this, { board, site: {}, github: 'on', fonts: 'on', down: false, asked: [], strangers: [], missing: [] }); }
+  // font: 'on' or 'silent'. down: no internet at all. outside: answers that differ from OUTSIDE.
+  // ai: what the company your key belongs to answers (at KEY_HOST), or a number for an error. aiAsked: what it was sent. aiTakes: how long it thinks.
+  // slow: how long a file of the site takes, in milliseconds. A list is for one request each, and after that it is quick again.
+  reset(board) { Object.assign(this, { board, site: {}, github: 'on', font: 'on', down: false, outside: {}, asked: [], strangers: [], missing: [], ai: '', aiAsked: [], aiTakes: 0, slow: {} }); }
   unplug() { this.down = true; this.server.closeAllConnections(); }
 
   answer(req, res) {
@@ -86,8 +93,8 @@ class World {
     };
     const open = { 'Access-Control-Allow-Origin': '*' };
     if (url.origin === this.base.origin) return this.page(url, req, send);
-    if (OUTSIDE[at]) return send(JSON.stringify(OUTSIDE[at]), '.json', open);
-    if (at === 'fonts.googleapis.com/css2') return this.fonts === 'silent' || send('', '.css', { ...open, 'Content-Type': 'text/css' });
+    if (OUTSIDE[at]) return send(JSON.stringify(this.outside[at] || OUTSIDE[at]), '.json', open);
+    if (url.hostname === KEY_HOST && this.ai) return this.company(req, res, url.pathname, send);
     if (Object.values(SITE).includes(at) || /^(grok\.com|chatgpt\.com|claude\.ai)\/favicon\.ico$/.test(at)) return send('<title>AI</title>', '.html');
     const api = at === 'api.github.com/repos/Timothy192001/command-center/contents/projects.json';
     const mirror = at === 'raw.githubusercontent.com/Timothy192001/command-center/main/projects.json';
@@ -99,15 +106,35 @@ class World {
     const content = Buffer.from(text(this.board)).toString('base64').replace(/.{60}/g, '$&\n');
     send(JSON.stringify({ name: 'projects.json', encoding: 'base64', content }), '.json', { ...open, 'Cache-Control': 'public, max-age=60, s-maxage=60' });
   }
+  // The company an AI key belongs to. The browser first asks it whether a page may call it at all, and an answer arrives word by word.
+  company(req, res, at, send) {
+    const open = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] || '*' };
+    if (req.method === 'OPTIONS') return send(undefined, '.json', open, 204);
+    let body = '';
+    req.on('data', part => { body += part; }).on('end', async () => {
+      this.aiAsked.push({ at, key: req.headers['x-api-key'], body }); await sleep(this.aiTakes);
+      if (typeof this.ai === 'number') return send('{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}', '.json', open, this.ai);
+      if (req.method === 'GET') return send(JSON.stringify({ data: ['Large', 'Small'].map(n => ({ type: 'model', id: 'test-' + n.toLowerCase(), display_name: 'Test ' + n, created_at: '2026-01-01T00:00:00Z' })), has_more: false }), '.json', open);
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', ...open });
+      const event = (type, more) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`);
+      event('message_start', { message: { id: 'm1', type: 'message', role: 'assistant', content: [], stop_reason: null, usage: {} } });
+      event('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+      for (const text of this.ai.match(/\S+\s*/g)) event('content_block_delta', { index: 0, delta: { type: 'text_delta', text } });
+      event('content_block_stop', { index: 0 });
+      event('message_delta', { delta: { stop_reason: 'end_turn' }, usage: {} });
+      event('message_stop'); res.end();
+    });
+  }
   // The site itself, with the headers GitHub Pages sends: a browser may use its own copy for ten minutes without asking.
   page(url, req, send) {
     const name = url.pathname.startsWith(this.base.pathname) ? decodeURIComponent(url.pathname.slice(this.base.pathname.length)) || 'index.html' : '../';
     let body = this.site[name] ?? (name === 'projects.json' ? text(this.board) : undefined);
+    if (name.endsWith('.woff2') && this.font === 'silent') return;
     if (body === undefined && !name.includes('..')) try { body = fs.readFileSync(path.join(ROOT, name)); } catch (e) {}
     if (body === undefined) { this.missing.push(url.pathname); return send('Not found', '.html', {}, 404); }
     if (typeof body === 'number') return send('Try again later', '.html', {}, body);
-    const ETag = `"${crypto.createHash('md5').update(body).digest('hex')}"`, same = req.headers['if-none-match'] === ETag;
-    send(same ? undefined : body, path.extname(name), { 'Cache-Control': 'max-age=600', ETag }, same ? 304 : 200);
+    const ETag = `"${crypto.createHash('md5').update(body).digest('hex')}"`, same = req.headers['if-none-match'] === ETag, slow = this.slow[name];
+    setTimeout(() => send(same ? undefined : body, path.extname(name), { 'Cache-Control': 'max-age=600', ETag }, same ? 304 : 200), (Array.isArray(slow) ? slow.shift() : slow) || 0);
   }
 }
 // The server's certificate, made for this run only. The browser is told to accept this one and no other.
@@ -147,7 +174,7 @@ class Visitor {
       ...DEVICES[this.device], locale: 'en-US', timezoneId: 'America/Chicago', reducedMotion: motion ? 'no-preference' : 'reduce', acceptDownloads: true,
       storageState: { cookies: [], origins: local ? [{ origin, localStorage: local }] : [] }, ...more,
     });
-    this.context.setDefaultTimeout(10e3);
+    this.context.setDefaultTimeout(SLOW);
     this.context.on('console', m => m.type() === 'error' && this.trouble.push('error in the console: ' + m.text()));
     this.context.on('weberror', e => this.trouble.push('error on the page: ' + (e.error().stack || e.error().message)));
     const lost = (r, why) => r.url().startsWith(origin) && why !== 'net::ERR_ABORTED' && this.trouble.push(`could not load ${r.url()}: ${why}`);
@@ -158,11 +185,27 @@ class Visitor {
   $(selector) { return this.page.locator(selector); }
   press(what) { what = typeof what === 'string' ? this.$(what) : what; return this.phone ? what.tap() : what.click(); }
   // A visit from a bookmark, and a reload. Both wait for the board; `from` is where it has to come from this time.
-  async open(from = 'GitHub') {
+  // at: where the bookmark leads. Most checks are about the projects page; '' is the front screen.
+  async open(from = 'GitHub', at = '#projects') {
     const since = Date.now();
     await this.page.goto('about:blank');
-    await this.page.goto(this.world.base.href);
+    await this.page.goto(this.world.base.href + at);
     await this.ready(from, since);
+  }
+  // To another page, with the bar under your thumb or the tabs at the top.
+  async go(page) { await this.press(`${this.phone ? '#nav' : '#tabs'} [data-goto="${page}"]`); await this.on(page); }
+  async on(page) {
+    await expect(this.$('main')).toHaveAttribute('data-page', page);
+    await expect.poll(() => this.page.evaluate(() => [...document.querySelectorAll('.page')].filter(p => !p.inert).map(p => p.dataset.page)), { message: 'only this page can be reached' }).toEqual([page]);
+  }
+  // A finger that slides quickly over what is there. It does not wait for the page, however busy that is.
+  async swipe(selector, dx) {
+    const box = await this.$(selector).boundingBox(), y = box.y + box.height / 2, from = box.x + (box.width - dx) / 2, cdp = await this.context.newCDPSession(this.page), sent = [];
+    const touch = (type, x) => sent.push(cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }));
+    touch('touchStart', from);
+    for (let i = 1; i <= 8; i++) { await sleep(12); touch('touchMove', from + dx * i / 8); }
+    await sleep(12); touch('touchEnd');
+    await Promise.all(sent); await cdp.detach();
   }
   async reload(from = 'GitHub') { const since = Date.now(); await this.page.reload(); await this.ready(from, since); }
   async ready(from, since) {
@@ -178,12 +221,12 @@ class Visitor {
   state() { return this.page.evaluate(key => JSON.parse(localStorage.getItem(key)), KEY); }
   // Waits until what is saved on the device is as it should be.
   async saved(test) {
-    for (const end = Date.now() + 10e3; ; await sleep(50)) {
+    for (const end = Date.now() + SLOW; ; await sleep(50)) {
       const s = await this.state(); if (s && test(s)) return s;
       if (Date.now() > end) throw new Error('This was not saved on the device: ' + test);
     }
   }
-  async installed(timeout = 10e3) {
+  async installed(timeout = SLOW) {
     const takenOver = () => this.page.evaluate(() => !!navigator.serviceWorker.controller);
     await expect.poll(takenOver, { message: 'the service worker takes over', timeout }).toBe(true);
   }
@@ -259,7 +302,7 @@ check('a first and a second visit load everything without an error', { board: RE
     return { start: at(m.start_url), scope: at(m.scope), display: m.display, icons: icons.length > 1 && icons.every(Boolean) };
   });
   assert.deepEqual(manifest, { start: t.world.base.href, scope: t.world.base.href, display: 'standalone', icons: true });
-  await expect(t.$('#fonts')).toHaveAttribute('media', 'all');      // the web fonts are switched on once they are there
+  assert.ok(await t.page.evaluate(() => document.fonts.load('16px "JetBrains Mono"').then(f => f.length)), 'the letters come with the page');
   await t.installed();
   await t.open();
   await expect(t.$('#wxTemp')).toHaveText('71\u00b0');
@@ -268,8 +311,26 @@ check('a first and a second visit load everything without an error', { board: RE
   await expect(t.$('#wxNote')).toContainText('Set city');
 });
 
-check('a font server that never answers does not keep the page blank, or without a copy for offline use', async t => {
-  t.world.fonts = 'silent';
+check('the next 24 hours of weather are there as a graph, in words and as a table', async t => {
+  // Getting warmer for ten hours and then colder, with a shower in the seventh hour. The times are those of London.
+  const start = Math.floor(Date.now() / 36e5) * 36e5, hours = Array.from({ length: 48 }, (_, i) => i), name = i => new Date(start + i * 36e5).toLocaleTimeString('en-US', { hour: 'numeric', timeZone: 'America/Chicago' });
+  t.world.outside[WEATHER] = { ...FORECAST, utc_offset_seconds: 0, hourly: { time: hours.map(i => new Date(start + i * 36e5).toISOString().slice(0, 16)), temperature_2m: hours.map(i => 70 - Math.abs(i - 10)), weather_code: hours.map(i => i === 6 ? 61 : 2), precipitation_probability: hours.map(i => i === 6 ? 90 : 10) } };
+  await t.open();
+  const words = t.$('#wxAt'), graph = t.$('#wxGraph'), all = `Next 24 hours: high 70\u00b0 at ${name(10)}, low 57\u00b0 at ${name(23)}. Rain most likely at ${name(6)}, 90%.`;
+  await expect(words).toHaveText(all);
+  await expect(graph).toHaveAttribute('aria-label', all);
+  await expect(graph.locator('rect')).toHaveCount(24);
+  await graph.scrollIntoViewIfNeeded();
+  const box = await graph.boundingBox(), at = { x: box.width / 2, y: box.height / 2 };
+  if (t.phone) await graph.tap({ position: at }); else await graph.hover({ position: at });
+  await expect(words).toHaveText(new RegExp(`^(${name(11)}|${name(12)}): (69|68)\u00b0, .+, 10% chance of rain$`));
+  await t.press('#weather summary');
+  await expect(t.$('#wxHours tr')).toHaveCount(24);
+  await expect(t.$('#wxHours tr').nth(6)).toHaveText(new RegExp(`^${name(6)}\\s*66\u00b0.*90%$`));
+});
+
+check('letters that never arrive do not keep the page blank, or without a copy for offline use', async t => {
+  t.world.font = 'silent';
   await t.page.goto(t.world.base.href, { waitUntil: 'commit' });      // the page never counts as loaded now
   await expect(t.$('#projGrid .proj').first()).toBeVisible({ timeout: 5e3 });
   const painted = () => t.page.evaluate(() => performance.getEntriesByName('first-contentful-paint').length);
@@ -318,6 +379,444 @@ check('the links at the top lead to their sections', async t => {
     await t.press(link);
     await expect(t.$(to)).toBeInViewport();
   }
+});
+
+/* ---------- the three screens ---------- */
+const CLOSED = async t => { await t.press('#shClose'); await expect(t.$('#sheet')).toBeHidden(); };
+
+check('the front screen has the six domains, and each one opens its own live projects', { board: REAL }, async t => {
+  await t.open('GitHub', '');
+  await t.on('neural');
+  await expect(t.$('#neural')).not.toHaveClass(/flat/);      // it is really drawn
+  const domains = Crew.domains(worldOf(REAL));
+  await expect(t.$('#dlabels [data-domain]')).toHaveCount(6);
+  for (const d of domains) {
+    const label = t.$(`#dlabels [data-domain="${d.id}"]`);
+    await expect(label.locator('b')).toHaveText(d.label);
+    await expect(label.locator('small')).toHaveText(d.sub);
+    await t.press(label);
+    await expect(t.$('#shTitle')).toHaveText(d.label);
+    for (const p of REAL.projects) await expect(t.$(`#shBody [data-go="project:${p.id}"]`).first()).toBeVisible({ visible: d.projects.some(x => x.id === p.id) });
+    for (const task of d.tasks.filter(x => x.status === 'working')) await expect(t.$('#shBody')).toContainText(task.title);
+    await CLOSED(t);
+  }
+  const { id } = domains[0].projects[0];
+  await t.press('#dlabels [data-domain="game-forge"]');
+  await t.press(t.$(`#shBody [data-go="project:${id}"]`).last());
+  await t.on('projects');
+  await expect(t.card(id)).toBeInViewport();
+});
+
+check('PAN, PAUSE and REVERSE steer the 3D, and the header says what is going on', { motion: true }, async t => {
+  await t.open('GitHub', '');
+  const [word, pan, pause, reverse] = ['#hudWord', '#btnPan', '#btnPause', '#btnReverse'].map(id => t.$(id)), state = () => t.page.evaluate(() => Hud.scenes.neural.state());
+  await expect(word).toHaveText('STANDING BY');
+  await expect(pan).toHaveAttribute('aria-pressed', 'true');
+  await t.press(pause);
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  await expect(word).toHaveText('IDLE');
+  assert.equal((await state()).paused, true);
+  await t.press(pause);
+  await expect(word).toHaveText('STANDING BY');
+  await t.press(reverse);
+  await expect(reverse).toHaveAttribute('aria-pressed', 'true');
+  assert.deepEqual([(await state()).dir, (await state()).paused], [-1, false]);
+  await t.press(reverse);
+  await expect(reverse).toHaveAttribute('aria-pressed', 'false');
+  await t.press(pan);
+  await expect(pan).toHaveAttribute('aria-pressed', 'false');
+  assert.equal((await state()).pan, false);
+  // The clock runs, and the date reads like MON 21 DEC.
+  const [time, date] = await t.page.evaluate(() => [document.getElementById('clock').textContent, new Date().toString().split(' ')]);
+  assert.match(time, /^\d\d:\d\d:\d\d$/);
+  await expect(t.$('#date')).toHaveText(`${date[0]} ${+date[2]} ${date[1]}`.toUpperCase());
+  await expect(t.$('#clock')).not.toHaveText(time);
+});
+
+const NAMES = ['wake word', 'speech in', 'jarvis voice', 'claude max', 'game forge', 'projects board', 'real estate', 'trading desk', 'ai office', 'offline cache'];
+check('SYSTEMS lists the ten systems: always there on a computer, a drawer on a phone', { board: REAL }, async t => {
+  await t.open('GitHub', '');
+  const panel = t.$('#systems'), open = t.$(t.phone ? '#navSystems' : '#btnSystems'), rows = t.$('#sysList li'), shown = on => expect(panel).toBeVisible({ visible: on });
+  await shown(!t.phone);
+  if (t.phone) await t.press(open);
+  await shown(true);
+  assert.deepEqual(await rows.locator('span').allTextContents(), NAMES);
+  for (const badge of await rows.locator('.badge').allTextContents()) assert.match(badge, /^(LIVE|ON CALL|STANDBY)$/);
+  await expect(rows.nth(5).locator('.badge')).toHaveText('LIVE');      // the board was just read from GitHub
+  await expect(rows.nth(3).locator('.badge')).toHaveText({ working: 'LIVE', review: 'ON CALL', standby: 'STANDBY' }[Crew.robots(worldOf(REAL)).find(r => r.id === 'claude').state]);
+  await t.press('#sysClose');
+  await shown(false);
+  await t.reload();
+  await shown(false);      // a computer remembers that you closed it, and on a phone it starts closed
+  await t.press(open);
+  if (t.phone) { await t.page.touchscreen.tap(20, 300); await shown(false); await t.press(open); }      // next to the drawer
+  await t.press(rows.nth(4).locator('button'));      // game forge
+  await expect(t.$('#shTitle')).toHaveText('GAME FORGE');
+  if (t.phone) await shown(false);
+});
+
+check('a swipe, the dots, the tabs and the arrow keys all lead from page to page', { motion: true }, async t => {
+  await t.open('GitHub', '');
+  await t.on('neural');
+  if (t.phone) {
+    for (const [from, dx, to] of [['#neuralCv', -240, 'office'], ['#officeCv', -300, 'projects'], ['#board', 300, 'office'], ['#officeCv', 300, 'neural']]) { await t.swipe(from, dx); await t.on(to); }
+    for (const [from, dx, to] of [['#tele', -240, 'office'], ['#nav', -240, 'projects'], ['#nav', 240, 'office']]) { await t.swipe(from, dx); await t.on(to); }
+  } else {
+    for (const [key, to] of [['ArrowRight', 'office'], ['ArrowRight', 'projects'], ['ArrowRight', 'projects'], ['ArrowLeft', 'office'], ['ArrowLeft', 'neural']]) { await t.page.keyboard.press(key); await t.on(to); }
+  }
+  for (const page of ['projects', 'neural', 'office']) await t.go(page);
+  await expect(t.$('#dots .on')).toHaveCount(1);
+  await t.press(t.$('#dots i').nth(2));
+  await t.on('projects');
+  assert.match(t.page.url(), /#projects$/);
+  if (!t.phone) { await t.page.keyboard.press('PageDown'); await expect.poll(() => t.page.evaluate(() => document.getElementById('board').scrollTop), { message: 'the keys scroll it, without a click on the page first' }).toBeGreaterThan(200); }
+  await t.reload();
+  await t.on('projects');      // it opens where you were
+});
+
+check('the priorities are the same everywhere: under your thumb, on the projects page and in their list', { board: MIXED }, async t => {
+  await t.open('GitHub', '');
+  const lanes = Crew.triage(worldOf(MIXED));
+  for (const id of ['review', 'running', 'ready']) {
+    const chip = t.$(`#tri [data-tri="${id}"]`);
+    await expect(chip.locator('b')).toHaveText(String(lanes[id].length));
+    await t.press(chip);
+    assert.deepEqual(await t.$('#shBody .info .item b').allTextContents(), lanes[id].map(x => x.title));
+    await CLOSED(t);
+  }
+  await t.go('projects');
+  for (const id of ['review', 'running', 'ready']) {
+    await expect(t.$(`#first [data-lane="${id}"] h2 b`)).toHaveText(String(lanes[id].length));
+    assert.deepEqual(await t.$(`#first [data-lane="${id}"] .item b`).allTextContents(), [...lanes[id].slice(0, 3).map(x => x.title), ...(lanes[id].length > 3 ? ['Show all ' + lanes[id].length] : [])]);
+  }
+});
+
+/* ---------- the office ---------- */
+const POSTED = { ...REAL, agents: [...(REAL.agents || []).filter(a => !['quant', 'sermon-builder'].includes(a.id)),
+  { id: 'quant', name: 'Quant', status: 'working', now: 'Backtesting the spread model', review: '', updated: '2026-12-20' }, { id: 'sermon-builder', status: 'review', review: 'Pick one of three outlines', updated: '2026-12-20' }] };
+const office = async (t, board) => {
+  for (const r of Crew.robots(worldOf(board))) {
+    const label = t.$(`#rlabels [data-robot="${r.id}"]`);
+    await expect(label).toHaveAttribute('data-state', r.state);
+    await expect(label).toContainText(r.short);
+  }
+};
+check('every AI has a robot in the office that does what the board says, also when that changes', { board: REAL }, async t => {
+  await t.open('GitHub', '#office');
+  await t.on('office');
+  await expect(t.$('#office')).not.toHaveClass(/flat/);
+  await expect(t.$('#rlabels [data-robot]')).toHaveCount(10);
+  await office(t, REAL);
+  const count = board => { const r = Crew.robots(worldOf(board)), n = s => r.filter(x => x.state === s).length; return [n('working'), n('standby')]; };
+  await expect(t.$('#teamLine')).toContainText(count(REAL)[0] + ' working');
+  await t.refresh(POSTED);
+  await office(t, POSTED);
+  assert.equal(count(POSTED)[0], count(REAL)[0] + 1);
+  await expect(t.$('#teamLine')).toContainText(count(POSTED)[0] + ' working');
+});
+
+check('tapping a robot shows what it is doing, and it answers questions about itself', { board: POSTED }, async t => {
+  await t.open('GitHub', '#office');
+  const robots = Crew.robots(worldOf(POSTED)), log = t.$('#shBody .log p');
+  await t.press('#rlabels [data-robot="quant"]');
+  await expect(t.$('#shTitle')).toHaveText('Quant');
+  await expect(t.$('#shBody')).toContainText('Backtesting the spread model');
+  await expect(t.$('#shText')).toHaveAttribute('placeholder', 'Ask Quant');
+  await t.$('#shText').fill('what are you working on?');
+  await t.press('#shAsk [type=submit]');
+  await expect(log.first()).toHaveText('what are you working on?');
+  await expect(log.nth(1)).toContainText(/backtesting the spread model/i);
+  await t.refresh(having(REAL.projects[0].id, { next: 'Something new' }, POSTED));
+  await expect(log).toHaveCount(2);      // a refresh in the background leaves the conversation alone
+  await CLOSED(t);
+  const claude = robots.find(r => r.id === 'claude');
+  await t.press('#rlabels [data-robot="claude"]');
+  for (const task of [...claude.live, ...claude.next].slice(0, 5)) await expect(t.$('#shBody')).toContainText(task.title);
+  await CLOSED(t);
+  // One that never posted anything says so, and hands you what to paste into it.
+  const silent = robots.find(r => r.silent);
+  await t.press(`#rlabels [data-robot="${silent.id}"]`);
+  await t.press('#shBody [data-howto]');
+  await expect(t.$('#toast')).toContainText('Copied');
+  const howTo = await t.clipboard();
+  assert.ok(howTo.includes(silent.id) && howTo.includes('projects.json'), howTo);
+});
+
+/* ---------- Jarvis ----------
+   Stand-ins for what a browser offers for speech: voices that say nothing but write down what they were given,
+   and ears that hear the lines in `hears`, one each time. slow: how long you wait before you say something.
+   blocked: like an app on an iPhone's home screen. */
+const SPEECH = ({ hears = [], blocked = false, slow = 0 } = {}) => {
+  const fire = (on, type, more) => { const e = Object.assign(new Event(type), more); on.dispatchEvent(e); on['on' + type]?.(e); };
+  const voice = (name, lang) => ({ name, lang, voiceURI: name, localService: true, default: false });
+  const voices = [voice('Samantha', 'en-US'), voice('Martha', 'en-GB'), voice('Daniel', 'en-GB'), voice('Thomas', 'fr-FR')];
+  window.spoken = []; let now = null, listened = 0;
+  const synth = Object.assign(new EventTarget(), {
+    speaking: false, pending: false, paused: false, getVoices: () => voices, pause() {}, resume() {},
+    cancel() { const u = now; now = null; synth.speaking = false; if (u) setTimeout(() => fire(u, 'error', { error: 'canceled' })); },
+    speak(u) {
+      if (u.text.trim() && u.volume !== 0) spoken.push({ text: u.text, voice: u.voice?.name, rate: u.rate });
+      now = u; synth.speaking = true; setTimeout(() => { if (now === u) fire(u, 'start'); });
+      setTimeout(() => { if (now !== u) return; now = null; synth.speaking = false; fire(u, 'end'); }, 120);
+    },
+  });
+  Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
+  window.SpeechSynthesisUtterance = class extends EventTarget { constructor(text = '') { super(); Object.assign(this, { text, rate: 1, pitch: 1, volume: 1, lang: '', voice: null }); } };
+  window.SpeechRecognition = window.webkitSpeechRecognition = class extends EventTarget {
+    start() {
+      const line = hears[listened++] ?? '', result = (text, isFinal) => Object.assign([Object.assign([{ transcript: text, confidence: .9 }], { isFinal })], {});
+      const steps = blocked ? [() => fire(this, 'error', { error: 'service-not-allowed' }), () => fire(this, 'end')] : [
+        () => fire(this, 'start'), () => fire(this, 'audiostart'), () => fire(this, 'speechstart'),
+        ...(line ? [() => fire(this, 'result', { resultIndex: 0, results: result(line.split(' ')[0], false) }), () => fire(this, 'result', { resultIndex: 0, results: result(line, true) })] : []),
+        () => fire(this, 'speechend'), () => fire(this, 'end')];
+      this.timers = steps.map((step, i) => setTimeout(step, 60 + i * 90 + (i > 1 ? slow : 0)));
+    }
+    stop() { this.timers?.forEach(clearTimeout); setTimeout(() => fire(this, 'end')); }
+    abort() { this.stop(); }
+  };
+};
+const talksWith = (t, options) => t.context.addInitScript(SPEECH, options);
+const spoken = t => t.page.evaluate(() => window.spoken.map(s => s.text).join(' '));
+
+check('Jarvis hears a question, answers it from the board, and says it with a British voice', { board: MIXED }, async t => {
+  await talksWith(t, { hears: ['what needs my review', 'brief me'] });
+  await t.open('GitHub', '');
+  // Every word that is shown gets written down: some are gone again before a test has looked.
+  await t.page.evaluate(() => { window.words = []; const w = document.getElementById('vWord'); new MutationObserver(() => words.push(w.textContent)).observe(w, { childList: true, characterData: true, subtree: true }); });
+  const words = () => t.page.evaluate(() => words.filter(w => w !== 'STANDING BY').join(' ')), calm = () => expect(t.$('#vWord')).toHaveText('STANDING BY');
+  await t.press(t.phone ? '#nav [data-voice]' : '#ctl [data-voice]');
+  await expect(t.$('#voice')).toBeVisible();
+  await expect(t.$('#vYou')).toHaveText('what needs my review');
+  const { review } = Crew.triage(worldOf(MIXED));
+  await expect(t.$('#vSays')).toContainText(review[0].title);
+  await expect.poll(words).toBe('LISTENING SPEAKING');
+  await calm();
+  const said = await t.page.evaluate(() => window.spoken);
+  assert.ok(said.length && said.every(s => s.voice === 'Daniel'), JSON.stringify(said));
+  await t.press('#vMic');
+  await expect(t.$('#vYou')).toHaveText('brief me');
+  await expect(t.$('#vSays')).toContainText(/\d+\u00b0|degrees/);
+  // Hands-free he listens again after an answer. Until you say something, the answer and its buttons stay.
+  await calm();
+  await t.page.evaluate(() => { App.state.voice.handsfree = true; words.length = 0; });
+  await t.$('#vText').fill('write me a poem about the moon');
+  await t.$('#vText').press('Enter');
+  await expect.poll(words).toBe('SPEAKING LISTENING');
+  await calm();
+  await expect(t.$('#vYou')).toHaveText('write me a poem about the moon');
+  await expect(t.$('#vActs button').first()).toContainText('Send');
+  await t.page.evaluate(() => { App.state.voice.handsfree = false; });
+  // Muted, he only writes.
+  await t.press('#vMute');
+  const before = (await t.page.evaluate(() => window.spoken)).length;
+  await t.$('#vText').fill('what is running right now?');
+  await t.$('#vText').press('Enter');
+  await expect(t.$('#vYou')).toHaveText('what is running right now?');
+  await expect(t.$('#vSays')).not.toBeEmpty();
+  await sleep(400);
+  assert.equal((await t.page.evaluate(() => window.spoken)).length, before);
+  await t.press('#vClose');
+  await expect(t.$('#voice')).toBeHidden();
+  assert.equal((await t.saved(s => s.voice.mute)).voice.mute, true);
+});
+
+check('a robot you turn away from stops listening, and does not answer in the next one\u2019s place', { board: POSTED }, async t => {
+  await talksWith(t, { hears: ['what are you working on', 'what are you working on', 'brief me'], slow: 2500 });
+  await t.open('GitHub', '#office');
+  const word = () => t.page.evaluate(() => Hud.voice.state), log = t.$('#shBody .log p');
+  await t.press('#rlabels [data-robot="quant"]');
+  await t.press('#shMic');
+  await expect.poll(word).toBe('listening');
+  await t.page.evaluate(() => Hud.act({ type: 'robot', id: 'claude' }));      // what a tap on another desk does
+  await expect(t.$('#shTitle')).toHaveText('Claude Max');
+  assert.notEqual(await word(), 'listening', 'the microphone is still on');
+  await sleep(3200);
+  await expect(log).toHaveCount(0);
+  assert.equal(await spoken(t), '');
+  // The one that is open now can be talked to as always.
+  await t.press('#shMic');
+  await expect(log.first()).toHaveText('what are you working on');
+  await expect.poll(() => spoken(t)).not.toBe('');
+  if (t.phone) return;
+  // Next to the sheet the button for Jarvis is still there. He listens at the first tap, and hears it out.
+  await t.press('#ctl [data-voice]');
+  await expect(t.$('#sheet')).toBeHidden();
+  await sleep(1000);
+  assert.equal(await word(), 'listening');
+  await expect(t.$('#vYou')).toHaveText('brief me');
+  await expect(t.$('#vSays')).not.toBeEmpty();
+});
+
+check('where speech recognition is blocked, as in an iPhone home-screen app, you type or dictate and he still talks', async t => {
+  await talksWith(t, { blocked: true });
+  await t.open('GitHub', '');
+  await t.press(t.phone ? '#nav [data-voice]' : '#ctl [data-voice]');
+  await expect(t.$('#vSays')).toContainText('microphone key on your keyboard');
+  await expect(t.$('#vText')).toBeFocused();
+  await expect(t.$('#vMicText')).toHaveText('TYPE OR DICTATE');
+  await t.$('#vText').fill('what is rocket up to?');
+  await t.$('#vText').press('Enter');
+  await expect(t.$('#vSays')).toContainText(/paint the fins/i);
+  await expect.poll(() => spoken(t)).toMatch(/paint the fins/i);
+  await expect.poll(() => t.page.evaluate(() => document.querySelectorAll('#sysList .badge')[1].textContent)).toBe('ON CALL');      // speech in
+  // The keyboard's microphone never presses Enter. A pause sends what was said, unless you have left by then.
+  const before = await spoken(t), dictate = text => t.$('#vText').evaluate((el, text) => { el.value = text; el.dispatchEvent(Object.defineProperty(new InputEvent('input', { bubbles: true }), 'inputType', { value: 'insertDictationResult' })); }, text);      // Apple's own word for it
+  await dictate('what needs my review');
+  await expect(t.$('#vYou')).toHaveText('what needs my review');
+  await expect.poll(() => spoken(t)).not.toBe(before);
+  await dictate('add milk to my list');
+  await t.press('#vClose');
+  await sleep(2200);
+  assert.ok(!(await t.state()).lists.daily.some(i => /milk/i.test(i.t)) && !(await spoken(t)).includes('milk'), 'it was still carried out after closing');
+});
+
+check('a phone\u2019s keyboard never covers the box you type in', { only: 'phone' }, async t => {
+  // A phone lays its keyboard over the page and only mentions it in visualViewport, so that is what is played here.
+  await t.context.addInitScript(() => {
+    const eye = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, offsetLeft: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { value: eye });
+    window.keyboard = (height, pushed = 0) => { eye.height = innerHeight - height; eye.offsetTop = pushed; eye.dispatchEvent(new Event('resize')); };
+  });
+  await talksWith(t, { blocked: true });
+  await t.open('GitHub', '');
+  const inSight = async (what, top, bottom) => {
+    const box = await t.$(what).boundingBox(); assert.ok(box && box.y >= top && box.y + box.height <= bottom, `${what} is at ${JSON.stringify(box)}, and only ${top} to ${bottom} can be seen`);
+  };
+  const types = async (...boxes) => {
+    for (const [height, pushed] of [[336, 0], [336, 120], [336, 336]]) {      // an iPhone may also push the page up, a little or all the way
+      await t.page.evaluate(([h, p]) => window.keyboard(h, p), [height, pushed]);
+      await expect(t.$('body')).toHaveClass(/typing/);
+      for (const box of boxes) await inSight(box, pushed, 844 - height + pushed);
+    }
+    await t.page.evaluate(() => window.keyboard(0));
+    await expect(t.$('body')).not.toHaveClass(/typing/);
+  };
+  await t.press('#prompt');
+  await types('#prompt', '#cmdForm [type=submit]');
+  await inSight('#nav', 0, 844);      // and afterwards everything is back in its place
+  await t.press('#nav [data-voice]');
+  await t.press('#vText');
+  await types('#vText', '#vForm [type=submit]', '#vClose');
+  await t.press('#vClose');
+  await t.go('office');
+  await t.press('#rlabels [data-robot="claude"]');
+  await t.press('#shText');
+  await types('#shText', '#shAsk [type=submit]', '#shClose');
+});
+
+check('the command bar answers right there, takes orders, and hands the rest to an assistant', async t => {
+  await t.open('GitHub', '');
+  const ask = async text => { await t.$('#prompt').fill(text); await t.$('#prompt').press('Enter'); await expect(t.$('#reply')).not.toHaveText('\u2026'); };
+  await ask('what is blocked?');
+  await expect(t.$('#reply')).toContainText('Band & "friends"');
+  await ask('add buy milk to my list');
+  await t.saved(s => s.lists.daily.some(i => /buy milk/i.test(i.t)));
+  // What is only talked about changes nothing. A yes to his offer does.
+  await ask('should I add stamps to my list');
+  assert.ok(!(await t.state()).lists.daily.some(i => /stamps/i.test(i.t)));
+  await ask('yes please');
+  await t.saved(s => s.lists.daily.some(i => /stamps/i.test(i.t)));
+  await ask('I have to buy milk');
+  assert.ok((await t.state()).lists.daily.some(i => /milk/i.test(i.t) && !i.done), 'still to be done');
+  await ask('I bought the milk');
+  await t.saved(s => s.lists.daily.some(i => /milk/i.test(i.t) && i.done));
+  await ask('show me the office');
+  await t.on('office');
+  await ask('open the garden project');
+  await t.on('projects');
+  await expect(t.card('garden')).toBeInViewport();
+  // Something he cannot know becomes a button, because a phone opens another app only from a tap.
+  await ask('write a poem about the moon');
+  const [tab] = await Promise.all([t.context.waitForEvent('page'), t.press(t.$('#replyActs button').first())]);
+  await tab.close();
+  assert.match(await t.clipboard(), /poem about the moon/);
+  await t.page.bringToFront();
+  await t.press('#answerClose');
+  await expect(t.$('#answer')).toBeHidden();
+  assert.equal(await t.page.evaluate(() => document.activeElement.id === 'prompt'), !t.phone, 'on a phone the keyboard would come up');
+  // Straight to one of the assistants, with what is going on in front of the question.
+  await t.$('#target').selectOption('claude');
+  await t.press(t.$('#ctxBox'));
+  await t.$('#prompt').fill('What first?');
+  const [site] = await Promise.all([t.context.waitForEvent('page'), t.$('#prompt').press('Enter')]);
+  await site.close();
+  const sent = await t.clipboard();
+  assert.ok(sent.includes('Paint the fins') && sent.trim().endsWith('What first?'), sent);
+  await expect(t.$('#reply')).toContainText('Claude opened');
+});
+
+check('with your own AI key he answers anything, and the key goes nowhere but to its company', { trouble: /status of 401/ }, async t => {
+  await talksWith(t);
+  t.world.ai = 'Two and two is four. Quite elementary.';
+  await t.open('GitHub', '');
+  const ask = async text => { await t.$('#prompt').fill(text); await t.$('#prompt').press('Enter'); };
+  const settings = async () => { if (t.phone) await t.press('#navSystems'); await t.press('#openSettings'); await expect(t.$('#shTitle')).toHaveText('SETTINGS'); };
+  await ask('Tell me a joke about penguins');
+  await expect(t.$('#replyActs button').first()).toBeVisible();      // without a key: hand it to an assistant
+  assert.equal(t.world.aiAsked.length, 0);
+  // A key that is refused is not kept.
+  await settings();
+  await t.$('#aiWho').selectOption('claude');
+  t.world.ai = 401;
+  await t.$('#aiKey').fill(AI_KEY);
+  await t.press('#aiSave');
+  await expect(t.$('#aiNoteSet')).toHaveClass(/warn/);
+  assert.equal(await t.page.evaluate(() => localStorage.getItem('command-center.ai')), null);
+  // A good one is, on this device only, and it is never shown again.
+  t.world.ai = 'Two and two is four. Quite elementary.';
+  await t.press('#aiSave');
+  await expect(t.$('#shBody')).toContainText('Key ending in 7Q2x');
+  assert.ok((await t.page.evaluate(() => localStorage.getItem('command-center.ai'))).includes(AI_KEY));
+  await CLOSED(t);
+  const before = t.world.aiAsked.length;
+  await ask('what is blocked?');      // what he knows himself is not sent anywhere
+  await expect(t.$('#reply')).toContainText(/no drummer yet/i);
+  assert.equal(t.world.aiAsked.length, before);
+  await ask('Tell me a joke about penguins');
+  await expect(t.$('#reply')).toHaveText('Two and two is four. Quite elementary.');
+  const { at, key, body } = t.world.aiAsked.at(-1);
+  assert.deepEqual([at, key], ['/v1/messages', AI_KEY]);
+  assert.ok(body.includes('joke about penguins') && body.includes('Paint the fins') && !body.includes(AI_KEY), 'the question goes there with a summary of the dashboard: ' + body);
+  // Out loud too.
+  await t.press(t.phone ? '#nav [data-voice]' : '#ctl [data-voice]');
+  await t.$('#vText').fill('And another one');
+  await t.$('#vText').press('Enter');
+  await expect(t.$('#vSays')).toHaveText('Two and two is four. Quite elementary.');
+  await expect.poll(() => spoken(t)).toContain('Quite elementary.');
+  assert.deepEqual(JSON.parse(t.world.aiAsked.at(-1).body).messages.map(m => m.role), ['user', 'assistant', 'user'], 'he remembers what was said, in the command bar too');
+  await t.press('#vClose');
+  // The key is in none of the things that leave this device or are looked at.
+  await t.go('projects');
+  for (const [where, what] of [['the page', await t.page.content()], ['what is saved', JSON.stringify(await t.state())], ['the export', (await t.exported()).text], ['the addresses', t.world.asked.join()]]) assert.ok(!what.includes(AI_KEY), 'the key is in ' + where);
+  // Removed is removed, also when the company only answers after that.
+  t.world.aiTakes = 1200;
+  const answered = t.page.waitForResponse(r => r.url().includes(KEY_HOST + '/v1/models') && r.request().method() === 'GET');
+  await settings();
+  await t.press('#aiForget');
+  await expect(t.$('#aiKey')).toBeVisible();
+  await (await answered).finished(); await sleep(300);
+  assert.equal(await t.page.evaluate(() => localStorage.getItem('command-center.ai')), null);
+  await t.reload();
+  assert.ok(!JSON.stringify(await t.page.evaluate(() => ({ ...localStorage }))).includes(AI_KEY));
+});
+
+check('without 3D graphics everything is still there, as plain buttons', { board: REAL }, async t => {
+  await t.context.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/.test(type) ? null : get.call(this, type, ...rest); }; });
+  await t.open('GitHub', '');
+  await t.press('#dlabels [data-domain="real-estate"]');
+  await expect(t.$('#shTitle')).toHaveText('REAL ESTATE');
+  await CLOSED(t);
+  await t.go('office');
+  await expect(t.$('#rlabels [data-robot]')).toHaveCount(10);
+  const wrong = await t.page.evaluate(() => [...document.querySelectorAll('.page.flat .over > button')].filter(b => { const [name, ...rest] = [...b.children].filter(x => x.offsetHeight).map(x => x.getBoundingClientRect().top); return b.scrollHeight > b.clientHeight + 1 || rest.some(top => top <= name); }).map(b => b.innerText));
+  assert.deepEqual(wrong, [], 'the name comes first, and there is room for all of the text');
+  for (const [id, name] of [['jarvis', 'Jarvis'], ['claude', 'Claude Max'], ['ai-study-coach', 'AI Study Coach']]) {
+    await t.press(`#rlabels [data-robot="${id}"]`);
+    await expect(t.$('#shTitle')).toHaveText(name);
+    await CLOSED(t);
+  }
+  await t.press(t.phone ? '#nav [data-voice]' : '#ctl [data-voice]');
+  await expect(t.$('#vOrb')).toHaveClass(/flat/);
 });
 
 /* ---------- changing projects ---------- */
@@ -594,6 +1093,20 @@ check('Start takes the first task that waits, with its whole prompt, and none th
   }
 });
 
+check('you can hand out one task after the other, and it says so when there is none left', async t => {
+  t.world.board = { ...copy(SMALL), queues: { claude: [task('c1'), task('c2'), task('c3')] } };
+  await t.open();
+  const start = t.$('.pod[data-a="claude"] [data-startq]');
+  for (const id of ['c1', 'c2', 'c3']) {
+    const [tab] = await Promise.all([t.context.waitForEvent('page'), t.press(start)]);
+    await tab.close(); await t.page.bringToFront();
+    assert.equal(await t.clipboard(), task(id).prompt);
+  }
+  await expect(start).toBeDisabled();
+  await t.page.evaluate(() => Hud.act({ type: 'start', to: 'claude' }));      // a button in an answer from before
+  await expect(t.$('#toast')).toHaveText('Claude has no task waiting.');
+});
+
 const BUSY = { ...SMALL, queues: { jarvis: [task('j1', 'working')], chatgpt: [task('g1', 'done')], claude: [task('c1', 'working'), task('c2', 'done')] } };
 check('with everything running somewhere else or done there is nothing to start', { board: BUSY }, async t => {
   await t.open();
@@ -655,6 +1168,29 @@ check('a deleted task stays away, and a task of my own stays, through refreshes 
   const now = (await rows.allTextContents()).join();
   assert.doesNotMatch(now, /Title of j1/);
   for (const s of ['Title of j2', 'Title of j3', 'My own']) assert.ok(now.includes(s), s);
+});
+
+check('open in two tabs, what is changed in one is not undone by the other', async t => {
+  await t.open();
+  const other = Object.assign(new Visitor(t.world, t.browser, t.device), { context: t.context, page: await t.context.newPage(), trouble: t.trouble });
+  await other.open();
+  await t.page.evaluate(() => { App.add('daily', 'Call Ann'); App.state.voice.name = 'Tim'; });
+  await other.saved(s => s.lists.daily.some(i => i.t === 'Call Ann'));
+  await expect(other.$('#items')).toContainText('Call Ann');
+  await other.refresh(having('garden', { next: 'Water' }));      // it saves something by itself
+  const s = await t.state(); assert.ok(s.lists.daily.some(i => i.t === 'Call Ann') && s.voice.name === 'Tim', JSON.stringify(s.lists.daily));
+  await t.shows('garden', { next: 'Water' });
+  // A tab that slept and never heard of the change catches up when you come back to it.
+  await other.page.evaluate(() => { window.asleep = true; addEventListener('storage', e => { if (window.asleep) e.stopImmediatePropagation(); }, true); });
+  await t.page.evaluate(() => { localStorage.setItem('command-center.v2', JSON.stringify({ ...App.state, emails: [{ id: 'm1', from: 'Ann', sub: 'Dinner?', p: 'h' }] })); });
+  await comeBack(other);
+  await expect(other.$('#mailList')).toContainText('Dinner?');
+});
+
+check('when the device has no room left to save something, it says so', { trouble: /quota/i }, async t => {
+  await t.open('GitHub', '');
+  await t.page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); }; App.add('daily', 'One too many'); });
+  await expect(t.$('#toast')).toContainText('couldn\u2019t save that');
 });
 
 check('a half-typed task survives a refresh in the background', async t => {
@@ -733,17 +1269,84 @@ check('an error page from the site is neither shown nor saved in place of a good
   t.world.missing = [];
 });
 
+// What the workflow on GitHub does: a new version of the page, with its name in the two files that need it.
+const publish = (t, n, site = changed(n)) => {
+  for (const f of ['sw.js', 'index.html']) site[f] = (site[f] || file(f)).replaceAll('cc-dev', 'cc-' + n);
+  t.world.site = site;
+};
+const comeBack = t => t.page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
+check('an app that was left open loads a new version when you come back to it, but never while you are in the middle of something', { only: 'phone' }, async t => {
+  publish(t, 1);
+  await t.open('GitHub', '');
+  await t.installed();
+  // Things that were typed in a sheet that is closed again don't hold it up.
+  const open = what => t.page.evaluate(what => Hud.act(what), what);
+  await open({ type: 'settings' });
+  await t.$('#setName').fill('Tim');
+  await CLOSED(t);
+  await open({ type: 'robot', id: 'claude' });
+  await t.$('#shText').fill('what are you');
+  await CLOSED(t);
+  publish(t, 2);
+  await comeBack(t);
+  await expect(t.$('#mark')).toHaveText('2');
+  await expect.poll(() => t.page.evaluate(() => window.Hud?.up)).toBe(true);
+  await open({ type: 'settings' });
+  publish(t, 3);
+  await comeBack(t);
+  await expect(t.$('#toast')).toContainText('New version ready');
+  assert.deepEqual(await version(t), ['2', '2']);
+  await CLOSED(t);
+  await comeBack(t);
+  await expect(t.$('#mark')).toHaveText('3');
+});
+
+check('on a slow connection the files of two versions never mix', { trouble: OFFLINE, only: 'phone' }, async t => {
+  publish(t, 1);
+  await t.open();
+  await t.installed();
+  // The new page is there at once, but its app.js takes longer than a saved copy gets to step in. And an icon holds up the new version's own worker.
+  publish(t, 2);
+  t.world.slow = { 'app.js': 5500, 'icon-512.png': 60e3 };
+  await t.open();
+  assert.deepEqual(await version(t), ['2', '2']);
+  // Without internet there is still only the old version, and all of it.
+  await t.goOffline();
+  await t.open(null);
+  assert.deepEqual(await version(t), ['1', '1']);
+});
+
+check('a page that got an old file from the worker of an earlier version repairs itself', { only: 'phone' }, async t => {
+  // Up to version cc-3dd17f2b51 that worker knew these files, and did mix versions.
+  const FILES = "const FILES = ['./', 'index.html', 'app.js', 'board.js', 'web.js', 'projects.json', 'manifest.json', 'three.min.js', 'icon-192.png', 'icon-512.png'];", worker = file('sw.js').replace(/const FILES = \[[^\]]*\];/, FILES).replace('foreign.add(res)', 'res');
+  assert.ok(worker.includes(FILES) && !worker.includes('foreign.add'));
+  const before = { 'sw.js': worker, 'index.html': '<!DOCTYPE html><meta name="version" content="cc-dev"><title>Before</title><script src="board.js" defer></script><script src="web.js" defer></script><script src="app.js" defer></script>', 'board.js': 'window.Board = {};', 'app.js': 'document.title = "The app before this one";' };
+  for (const [how, slow] of [['the new worker takes over', { 'app.js': 5500 }], ['the new worker is held up', { 'app.js': [5500], 'icon-512.png': 60e3 }]]) {
+    publish(t, 1, { ...before });
+    const v = await new Visitor(t.world, t.browser, t.device).arrive(), up = () => v.page.evaluate(() => !!window.Hud?.up).catch(() => false);      // it may just be loading again
+    await v.page.goto(t.world.base.href);
+    await expect(v.page).toHaveTitle('The app before this one');
+    await v.installed();
+    publish(t, 2, {});
+    t.world.slow = slow;
+    await v.page.goto(t.world.base.href);
+    assert.equal(await up(), false, 'the old file is in use in this test');
+    if (how.endsWith('held up')) await expect(v.$('#toast')).toHaveText('Loading the new version\u2026');
+    await expect.poll(up, { message: how }).toBe(true);
+    v.trouble.length = 0; t.world.slow = {};
+    await v.open('GitHub', '');
+    assert.deepEqual(v.trouble, []);
+    await v.context.close();
+  }
+});
+
 check('a published update replaces the whole copy for offline use', { trouble: OFFLINE }, async t => {
-  const publish = n => {
-    t.world.site = changed(n);
-    for (const f of ['sw.js', 'index.html']) t.world.site[f] = (t.world.site[f] || file(f)).replaceAll('cc-dev', 'cc-' + n);
-  };
   const caches = () => t.page.evaluate(() => caches.keys());
-  publish(1);
+  publish(t, 1);
   await t.open();
   await t.installed();
   await expect.poll(caches).toEqual(['cc-1']);
-  publish(2);
+  publish(t, 2);
   await t.open();
   await expect.poll(caches, { message: 'only the new copy is kept' }).toEqual(['cc-2']);
   await t.goOffline();
@@ -790,6 +1393,10 @@ check('a mistake in the file on GitHub: the last good board stays, and it says s
 
 /* ---------- safety and layout ---------- */
 const EVIL = '<img src=x onerror="window.hacked=1"><script>window.hacked=1</script><b>bold</b>"\'`${1}';
+const EVIL_STATE = {
+  sample: false, place: null, useGPS: true, weather: null, emails: [{ id: 'e1', from: EVIL, sub: EVIL, p: 'h' }],
+  lists: { daily: [{ id: 'd1', t: EVIL, done: false }], weekly: [], monthly: [] }, agents: { grok: [], gpt: [{ id: 'g1', t: EVIL, s: 'done', reply: EVIL }], claude: [] },
+};
 const EVIL_BOARD = {
   ...SMALL, updatedBy: EVIL,
   projects: [
@@ -800,14 +1407,48 @@ const EVIL_BOARD = {
     project('__proto__', { name: 'Proto', next: EVIL, repo: 'https://example.com/"onmouseover="window.hacked=1' }),
     project('constructor', { name: 'Con', repo: 'data:text/html,<script>window.hacked=1</script>' }),
   ],
-  queues: { jarvis: [{ id: 'q"<b>', project: EVIL, title: EVIL, prompt: EVIL, status: EVIL }], chatgpt: [], claude: [] },
+  agents: [{ id: 'quant', name: EVIL, runsOn: EVIL, role: EVIL, status: 'working', now: EVIL, review: EVIL, updated: EVIL }, { id: 'x"><img src=x onerror=window.hacked=1>', name: EVIL, now: EVIL }],
+  queues: { jarvis: [{ id: 'q"<b>', project: EVIL, title: EVIL, prompt: EVIL, status: EVIL }], chatgpt: [], claude: [], quant: [{ id: 'z', title: EVIL, prompt: EVIL, status: 'review' }] },
 };
+const evilFree = async t => {
+  const found = await t.page.evaluate(() => [window.hacked, ...[...document.querySelectorAll('main, #sheet, #voice, #toast')]
+    .map(s => s.querySelectorAll('img, script, [onerror], [onmouseover], a[href]:not([href^="https://"]):not([href^="#"])').length)]);
+  assert.deepEqual(found, [undefined, 0, 0, 0, 0]);
+};
+check('text from the board is only ever shown as text on the front screen, in the office and in every answer', { board: EVIL_BOARD, saved: { ...copy(EVIL_STATE), panel: { open: false, tab: 'grok', full: false } } }, async t => {
+  await t.open('GitHub', '');
+  const labels = t.$('#dlabels [data-domain]');
+  await expect(labels).toHaveCount(6);
+  for (const id of await labels.evaluateAll(list => list.map(b => b.dataset.domain))) {
+    await t.page.evaluate(id => Hud.act({ type: 'domain', id }), id);
+    await evilFree(t);
+  }
+  await expect(t.$('#shBody')).toContainText('<img src=x');      // the email, in the last one
+  for (const id of ['review', 'running', 'ready']) { await t.page.evaluate(id => Hud.act({ type: 'triage', id }), id); await evilFree(t); }
+  await t.press('#shClose');
+  await t.go('office');
+  await expect(t.$('#rlabels [data-robot]')).toHaveCount(11);
+  await evilFree(t);
+  await t.page.evaluate(() => Hud.act({ type: 'robot', id: 'quant' }));
+  await expect(t.$('#shTitle')).toContainText('<img src=x');
+  for (const question of [EVIL, 'what are you working on?', 'what do you need from me?']) {
+    await t.$('#shText').fill(question);
+    await t.$('#shText').press('Enter');
+    await expect(t.$('#shBody .log .it').last()).not.toHaveText('\u2026');
+    await evilFree(t);
+  }
+  await t.press('#shClose');
+  for (const question of [EVIL, 'brief me', 'what needs my review?', 'what is quant doing?', 'read my emails', 'what is on my list?', 'what is running?', 'tell me about ' + EVIL]) {
+    await t.$('#prompt').fill(question);
+    await t.$('#prompt').press('Enter');
+    await expect(t.$('#reply')).not.toHaveText('\u2026');
+    await expect(t.$('#reply')).not.toBeEmpty();
+    await evilFree(t);
+  }
+});
+
 check('text from the board is only ever shown as text', { board: EVIL_BOARD }, async t => {
-  const safe = async () => {
-    const found = await t.page.evaluate(() => [window.hacked, ...[...document.querySelectorAll('#projects, #office, #ai')]
-      .map(s => s.querySelectorAll('img, script, [onerror], [onmouseover], a[href]:not([href^="https://"]):not([href^="#"])').length)]);
-    assert.deepEqual(found, [undefined, 0, 0, 0]);
-  };
+  const safe = () => evilFree(t);
   await t.open();
   await safe();
   const ids = await t.ids();
@@ -844,18 +1485,18 @@ check('text from the board is only ever shown as text', { board: EVIL_BOARD }, a
 check('nothing sticks out sideways on a narrow phone', { board: REAL, only: 'phone' }, async t => {
   await t.page.setViewportSize({ width: 360, height: 740 });
   await t.open();
-  // The page and its panels hide what sticks out, so nothing would scroll. This looks at where every element and every
-  // line of text ends. Only parts that can be scrolled sideways, or that end in "...", may be wider than the screen.
+  // The screen and its panels hide what sticks out, so nothing would scroll. This looks at where every element and every
+  // line of text on it ends. Only parts that can be scrolled sideways, or that end in "...", may be wider than the screen.
   const fits = async when => {
     await sleep(300);
     const out = await t.page.evaluate(() => {
-      const out = [], walk = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT), range = document.createRange();
+      const out = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT), range = document.createRange();
       const allowed = el => {
-        for (; el !== document.body; el = el.parentElement) { const css = getComputedStyle(el); if (/auto|scroll/.test(css.overflowX) || css.textOverflow === 'ellipsis') return true; }
+        for (; el !== document.body && !el.matches('.page, #pager'); el = el.parentElement) { const css = getComputedStyle(el); if (/auto|scroll/.test(css.overflowX) && !el.matches('.shbody, #systems, .vtalk, #answer') || css.textOverflow === 'ellipsis') return true; }
         return false;
       };
       for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-        const el = n.nodeType === 3 ? n.parentElement : n; if (el.closest('svg, canvas')) continue;
+        const el = n.nodeType === 3 ? n.parentElement : n; if (el.closest('svg, canvas, script, .page[inert]') || !el.checkVisibility({ visibilityProperty: true })) continue;
         range.selectNodeContents(n);
         const r = [...(n === el ? el : range).getClientRects()].find(r => r.width && (r.right > innerWidth + 1 || r.left < -1));
         if (r && !allowed(n === el ? el.parentElement : el)) out.push(`${Math.round(r.left)} to ${Math.round(r.right)}: <${el.tagName.toLowerCase()} class="${el.className}"> ${n.textContent.trim().slice(0, 40)}`);
@@ -865,6 +1506,26 @@ check('nothing sticks out sideways on a narrow phone', { board: REAL, only: 'pho
     assert.deepEqual(out.slice(0, 5), [], when);
   };
   await fits('at first');
+  for (const page of ['neural', 'office']) {
+    await t.go(page);
+    await fits('on the page ' + page);
+  }
+  for (const [what, open] of [['a domain', { type: 'domain', id: 'game-forge' }], ['a robot', { type: 'robot', id: 'claude' }], ['the priorities', { type: 'triage', id: 'running' }], ['the settings', { type: 'settings' }]]) {
+    await t.page.evaluate(what => Hud.act(what), open);
+    await fits('with ' + what + ' open');
+  }
+  await t.press('#shClose');
+  await t.press('#navSystems');
+  await fits('with the systems open');
+  await t.press('#sysClose');
+  await t.$('#prompt').fill('brief me');
+  await t.$('#prompt').press('Enter');
+  await fits('with an answer');
+  await t.press('#answerClose');
+  await t.press('#nav [data-voice]');
+  await fits('in voice mode');
+  await t.press('#vClose');
+  await t.go('projects');
   const ids = await t.ids();
   for (const id of ids) await t.details(id);
   await fits('with all details open');
@@ -903,7 +1564,8 @@ async function visit(c, { world, browser, device, place }) {
 }
 
 (async () => {
-  const wanted = process.argv.slice(2).join(' ').toLowerCase(), list = checks.filter(c => c.name.toLowerCase().includes(wanted));
+  const wanted = process.argv.slice(2).join(' ').toLowerCase(), share = /^(\d+)\/(\d+)$/.exec(wanted);
+  const list = checks.filter((c, i) => share ? i % share[2] === share[1] - 1 : c.name.toLowerCase().includes(wanted));
   const me = identity(), visitors = []; let failed = 0;
   // A proxy setting would send the requests past the stand-in server, so this browser does not get to see one.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k)));

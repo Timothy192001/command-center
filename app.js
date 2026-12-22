@@ -1,20 +1,18 @@
-// Command Center dashboard (desktop app).
+// The dashboard itself: what is saved on this device, the shared project board, the assistants' queues,
+// the weather and the lists. hud.js puts it on the three screens and lets Jarvis talk about it.
+'use strict';      // also keeps the functions in here to themselves
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Math.random().toString(36).slice(2, 10);
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cc = window.cc;
 const WEB = !!cc?.web;   // phone / browser version (no side panel; prompts open the assistant's own app)
 
-// The page never waits for its web fonts: on a connection that doesn't answer it would stay blank.
-{ const f = $('fonts'), use = () => { f.media = 'all'; }; if (f.sheet) use(); else f.addEventListener('load', use); }
-
 // name: the app itself, used on buttons that open it. title: what Timothy calls it.
 const AGENTS = {
-  grok:   { name: 'Grok',    title: 'Grok / Jarvis',   url: 'https://grok.com/',     color: '#ff7a5c' },
-  gpt:    { name: 'ChatGPT', title: 'ChatGPT / Astro', url: 'https://chatgpt.com/',  color: '#5dffb0' },
-  claude: { name: 'Claude',  title: 'Claude Max',      url: 'https://claude.ai/new', color: '#ffc46b' },
+  grok:   { name: 'Grok',    title: 'Grok / Jarvis',   url: 'https://grok.com/',     color: '#2ee6ff' },
+  gpt:    { name: 'ChatGPT', title: 'ChatGPT / Astro', url: 'https://chatgpt.com/',  color: '#4dffa6' },
+  claude: { name: 'Claude',  title: 'Claude Max',      url: 'https://claude.ai/new', color: '#ff9a3d' },
 };
 const SAMPLE = () => ({
   sample: true,
@@ -26,7 +24,9 @@ const SAMPLE = () => ({
   emails: [{id:uid(),from:'Sample sender',sub:'Delete this and add your own priority emails',p:'m'}],
   agents: { grok: [], gpt: [], claude: [] },   // filled from projects.json
   place: null, useGPS: true, weather: null,
-  panel: { open: true, tab: 'grok', full: false },
+  panel: { open: false, tab: 'grok', full: false },
+  hud: { systems: null, seen: 0 },                 // systems: null until you open or close that panel yourself. seen: how often the hint was shown
+  voice: { name: 'Timothy', uri: '', rate: 1.02, pitch: .95, mute: false, handsfree: false, wake: false },
   board: { shared: null, from: '', at: 0, mine: Board.blank(), seen: {} },
 });
 let S = SAMPLE(), tab = 'daily', ready = false;
@@ -35,17 +35,37 @@ const EXAMPLES = ['What are people saying about the latest tech news?', 'Brainst
 const unusedExample = t => EXAMPLES.includes(t.t) && t.s === 'queued' && !t.reply && !t.sid;
 
 /* ---------- storage (saved in the app's folder on this computer) ---------- */
-let saveT;
+let saveT, lost = false;
 function save() { S.sample = false; clearTimeout(saveT); saveT = setTimeout(saveNow, 400); }
 async function saveNow() {
   clearTimeout(saveT); saveT = null;
   if (!ready) return;
-  try { await cc.save(S); $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer'; }
-  catch (e) { $('sync').textContent = 'Couldn\u2019t save just now'; }
+  try { await cc.save(S); lost = false; $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer'; }
+  catch (e) {
+    $('sync').textContent = 'Couldn\u2019t save just now';
+    if (!lost) toast('This device couldn\u2019t save that. Its storage may be full, and then your changes are gone when you close the app.'); lost = true;
+  }
 }
 // A phone can close an app that isn't in front at any moment, and a new version reloads the page.
 addEventListener('pagehide', () => { if (saveT) saveNow(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && saveT) saveNow(); });
+// What was saved on this device, on top of what a new one starts with.
+async function restore() {
+  try {
+    const v = await cc.load(), fresh = SAMPLE();
+    // The assistants' panel starts closed the first time this version opens: it would cover the front screen.
+    if (v && v.lists) S = { ...fresh, ...v, sample: false, panel: v.hud && v.panel || { ...v.panel, ...fresh.panel }, hud: { ...fresh.hud, ...v.hud }, voice: { ...fresh.voice, ...v.voice }, board: { ...fresh.board, ...v.board } };
+  } catch (e) {}
+  S.agents = Object.fromEntries(Object.keys(AGENTS).map(k => [k, (S.agents?.[k] || []).filter(t => !unusedExample(t))]));
+}
+// The app can be open in two tabs. What was changed in the other one is taken over here, or this one would undo it with the next thing it saves.
+async function catchUp() { if (ready && !saveT && cc.behind?.()) { await restore(); render(); } }
+addEventListener('storage', catchUp);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUp(); });
+
+// hud.js draws what is worked out from all this (robots, domains, priorities). `facts` is worked out once per change.
+const told = []; let facts = null;
+const tell = () => { facts = null; for (const f of told) f(); };
 
 /* ---------- shared project board (projects.json) ----------
    GitHub has the one copy everybody reads. Changes made here are kept on top of it until it has
@@ -79,7 +99,7 @@ function takeBoard(shared, from) {
     syncQueues();
   }
   save();
-  if (changed) render(); else renderProjects();
+  if (changed) render(); else { renderProjects(); tell(); }
 }
 let syncing, checkedAt = 0, boardProblem = '';
 // Resolves to true when GitHub's own copy was read.
@@ -93,7 +113,7 @@ function syncBoard() {
     try { const b = await githubBoard(); boardProblem = ''; takeBoard(b, 'GitHub'); return true; }
     catch (e) { boardProblem = /SyntaxError|projects\.json/.test(String(e)) ? 'broken' : 'offline'; }
     await ownCopy();
-    renderProjects();
+    renderProjects(); tell();
     return false;
   })().finally(() => { syncing = null; });
 }
@@ -145,7 +165,7 @@ function projMeta(n) {
 function projCard(p) {
   const { pct, done, of } = Board.progress(p), link = Board.repoLink(p.repo), site = link && new URL(link).hostname.replace(/^www\./, '');
   const name = esc(p.name), day = Board.day(p.updated);
-  const color = p.status === 'Blocked' ? '--hot' : p.status === 'Automated' ? '--ok' : Board.matches(p, 'In Progress', 'All') ? '--cy' : '--dim';
+  const color = { Blocked: '--hot', Automated: '--ok', 'Needs Review': '--am', 'Ready to Ship': '--pu', 'In Progress': '--cy', Active: '--cy' }[p.status] || '--faint';
   const how = pct === null ? 'Progress not set' : of ? `${pct}% \u00b7 ${done} of ${of} step${of === 1 ? '' : 's'}` : pct ? pct + '%' : 'Not started';
   return `<li class="proj" data-pid="${esc(p.id)}" style="--c:var(${color})">
     <div class="ptop"><h3>${name}</h3><button type="button" class="quiet" data-pedit aria-label="Edit ${name}">Edit</button></div>
@@ -201,7 +221,9 @@ function renderProjects() {
   $('projExport').classList.toggle('due', n > 0);
   for (const b of $('projFilt').querySelectorAll('button')) {
     const s = b.dataset.st || st, o = b.dataset.ow || ow;
-    b.setAttribute('aria-pressed', s === st && o === ow); b.querySelector('b').textContent = all.filter(p => Board.matches(p, s, o)).length;
+    const n = all.filter(p => Board.matches(p, s, o)).length;
+    b.setAttribute('aria-pressed', s === st && o === ow); b.querySelector('b').textContent = n;
+    if ('some' in b.dataset) b.hidden = !n && s !== st;      // the two rarer statuses only take up room when there is something in them
   }
 
   for (const d of grid.querySelectorAll('.pmore')) projOpen[d.open ? 'add' : 'delete'](d.closest('.proj').dataset.pid);
@@ -385,13 +407,11 @@ function render() {
   $('mailList').innerHTML = [...S.emails].sort((a, b) => order[a.p] - order[b.p]).map(m => `<li><i class="flag ${m.p}"></i><div><b>${esc(m.sub)}</b><small>${esc(m.from)}</small></div><button class="x" type="button" data-mdel="${m.id}" aria-label="Done with this email">\u2713</button></li>`).join('') || '<li class="note">Inbox zero on priorities.</li>';
   renderProjects();
   renderAgents();
-  const all = [...S.lists.daily, ...S.lists.weekly, ...S.lists.monthly].filter(i => !i.done).length;
   const urgent = S.emails.filter(m => m.p === 'h').length;
-  const ai = Object.values(S.agents).flat(), going = ai.filter(t => t.s === 'working').length, waiting = ai.filter(t => t.s === 'queued').length;
+  const going = Object.values(S.agents).flat().filter(t => t.s === 'working').length;
   $('sDay').textContent = pct(S.lists.daily) + '%'; $('sMail').textContent = urgent; $('sAi').textContent = going;
-  $('hudTasks').textContent = all + ' tasks open';
-  $('brief').textContent = `${open.length} left on today\u2019s list, ${urgent} urgent email${urgent===1?'':'s'}, ${going ? `${going} AI task${going===1?'':'s'} in progress and ${waiting} waiting` : `${waiting} AI task${waiting===1?'':'s'} waiting`}.` + (S.sample ? ' Starter tasks shown. Edit or delete them.' : '');
   renderWx();
+  tell();
 }
 
 /* ---------- assistants' queues ----------
@@ -399,49 +419,49 @@ function render() {
    (t.away, see board.js) is never started from here by itself, and it doesn't keep that assistant
    busy on this device. */
 const nextUp = k => S.agents[k].find(t => t.s === 'queued');
-const busyHere = k => S.agents[k].some(Board.runningHere);
 const elsewhere = t => t.s === 'working' && !!t.away;
 // The project a task belongs to, as the Projects panel shows it.
 const projectOf = t => t.pid && [...Board.view(S.board.shared, S.board.mine), ...(S.board.shared?.projects || [])].find(p => p.id === t.pid);
 
 // The cards are built once and only their contents change after that, so a refresh never touches a box you are typing in.
-$('agents').innerHTML = Object.entries(AGENTS).map(([k, a]) => `<div class="agent" data-a="${k}">
-  <header><h3>${a.title} <span class="st live">${WEB ? 'App' : 'Panel'}</span></h3><span class="now" data-count></span></header>
-  <div class="bar"><i style="width:0"></i></div>
-  <div class="now" data-now></div>
+// At the top the ring shows the task it is on; the line under it shows how far the whole queue is.
+$('agents').innerHTML = Object.entries(AGENTS).map(([k, a]) => `<div class="agent pod idle" data-a="${k}" style="--c:${a.color}">
+  <header><h3>${a.title}</h3><button type="button" class="x" data-open aria-label="Open ${a.name}" title="Open ${a.name}">\u2197</button></header>
+  <div class="podtop">
+    <div class="ringwrap"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="rbg" cx="60" cy="60" r="50"/><circle class="rfg" cx="60" cy="60" r="50" pathLength="100"/></svg>
+      <div class="rtxt"><b>0%</b><span>Idle</span></div></div>
+    <div><p class="pfrom"></p><p class="ptask"></p><p class="peta"></p></div>
+  </div>
+  <div class="pbar"><i></i></div>
+  <div class="pbtns"><button type="button" data-autorun aria-pressed="false">Auto: off</button><button type="button" data-startq data-next>${WEB ? 'Copy & open next task' : 'Start next task'}</button></div>
   <ol class="q"></ol>
-  <div class="add"><button type="button" data-next style="flex:1">${WEB ? 'Copy & open next' : 'Send next in queue'}</button></div>
-  <form class="add" data-addq><input placeholder="Add a priority for ${a.name}" aria-label="New priority for ${a.name}" autocomplete="off"><button type="submit">Add</button></form>
+  <form class="add" data-addq><input placeholder="Add a task" aria-label="New task for ${a.name}" autocomplete="off"><button type="submit">Add</button></form>
 </div>`).join('');
 const drawn = {};
 function renderAgents() {
   for (const k of Object.keys(AGENTS)) {
     const card = document.querySelector(`.agent[data-a="${k}"]`), list = card.querySelector('.q');
-    const q = S.agents[k], done = q.filter(t => t.s === 'done').length, cur = q.find(Board.runningHere), next = nextUp(k);
-    card.querySelector('[data-count]').textContent = `${done}/${q.length} done`;
-    card.querySelector('.bar i').style.width = (q.length ? Math.round(done / q.length * 100) : 0) + '%';
-    card.querySelector('[data-now]').innerHTML = `${cur ? 'Working on' : 'Up next'}: <b>${cur || next ? esc((cur || next).t) : 'Nothing queued'}</b>`;
-    card.querySelector('[data-next]').disabled = !next;
-    const html = q.map((t, n) => taskHTML(k, t, n)).join('');
+    const html = S.agents[k].map((t, n) => taskHTML(k, t, n)).join('');
     if (html === drawn[k]) continue;
     const open = [...list.querySelectorAll('details[open]')].map(d => d.closest('li').dataset.t);
     list.innerHTML = drawn[k] = html;
     for (const li of list.children) if (open.includes(li.dataset.t)) li.querySelector('details')?.setAttribute('open', '');      // a prompt you are reading stays open
   }
-  office();
+  pods();
 }
+const TASK_TAG = { queued: 'Queued', working: 'In progress', review: 'Needs you', done: 'Done' };
 function taskHTML(k, t, n) {
   const send = (WEB ? 'Copy & open ' : 'Send to ') + AGENTS[k].name, paste = `<button type="button" data-save>${WEB ? 'Paste answer' : 'Save copied answer'}</button>`;
   const done = '<button type="button" data-done>Mark done</button>', project = projectOf(t);
-  return `<li class="${t.s}" data-t="${esc(t.id)}">
-    <div class="top"><span class="num">${n + 1}</span><span>${esc(t.t)}</span><em class="tag ${t.s}">${t.s === 'working' ? 'In progress' : t.s === 'done' ? 'Done' : 'Queued'}</em></div>
+  return `<li class="${esc(t.s)}" data-t="${esc(t.id)}">
+    <div class="top"><span class="num">${n + 1}</span><span>${esc(t.t)}</span><em class="tag ${esc(t.s)}">${TASK_TAG[t.s] || 'Queued'}</em></div>
     ${project ? `<p class="from">${esc(project.name)}</p>` : ''}${elsewhere(t) ? '<p class="from away">Running in another session</p>' : ''}
     ${t.p && t.p !== t.t ? `<details><summary>Read the full prompt</summary><p>${esc(t.p)}</p></details>` : ''}
     <div class="acts">
-      ${t.s === 'queued' ? `<button type="button" data-run>${send}</button>` : elsewhere(t) ? done : t.s === 'working' ? paste + done : '<button type="button" data-redo>Ask again</button>' + paste}
+      ${t.s === 'queued' ? `<button type="button" data-run>${send}</button>` : t.s === 'review' ? done + `<button type="button" data-run>${send} again</button>` : elsewhere(t) ? done : t.s === 'working' ? paste + done : '<button type="button" data-redo>Ask again</button>' + paste}
       <span><button type="button" data-up aria-label="Move up">\u2191</button><button type="button" data-dn aria-label="Move down">\u2193</button><button type="button" data-tdel aria-label="Delete">\u00d7</button></span>
       ${elsewhere(t) ? `<button type="button" data-run>${send} anyway</button>` : ''}
-    </div>${t.reply ? `<pre>${esc(t.reply)}</pre>` : ''}${t.reply && t.auto && !WEB ? '<p class="note" style="margin:4px 0 0">Saved automatically. If it looks off, copy the answer and press Save copied answer.</p>' : ''}</li>`;
+    </div>${t.reply ? `<pre>${esc(t.reply)}</pre>` : ''}${t.reply && t.auto && !WEB ? '<p class="note">Saved automatically. If it looks off, copy the answer and press Save copied answer.</p>' : ''}</li>`;
 }
 
 /* ---------- AI side panel ---------- */
@@ -465,11 +485,14 @@ const ready_ = k => new Promise(res => {
   w.addEventListener('dom-ready', () => res(w), { once: true });
 });
 let toastT;
-const msg = t => {
-  if (!WEB) { $('pmsg').textContent = t; return; }
-  const el = $('toast'); el.textContent = t; el.classList.add('show');
+// An open sheet covers everything else, so the message moves into it.
+function toast(t) {
+  const el = $('toast'), home = [...document.querySelectorAll('dialog[open]')].at(-1) || document.body;
+  if (el.parentNode !== home) home.append(el);
+  el.textContent = t; el.classList.add('show');
   clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 6000);
-};
+}
+const msg = t => { if (WEB) toast(t); else $('pmsg').textContent = t; };
 function panel() {
   if (WEB) return;
   document.body.classList.toggle('po', S.panel.open);
@@ -544,7 +567,7 @@ function sendTo(k, text, onAnswer) {
 async function sendNow(k, text, onAnswer) {
   showPanel(k);
   msg('Typing into ' + AGENTS[k].name + '\u2026');
-  core.think(true);
+  thinking(true);
   try {
     const w = await ready_(k);
     let before = { lines: [], n: 0 };
@@ -554,8 +577,9 @@ async function sendNow(k, text, onAnswer) {
     if (r.ok && onAnswer) watchAnswer(k, w, text, before, onAnswer);
     return r.ok;
   } catch (e) { msg('Couldn\u2019t reach ' + AGENTS[k].name + '. Try again.'); return false; }
-  finally { setTimeout(() => core.think(false), 2500); }
+  finally { setTimeout(() => thinking(false), 2500); }
 }
+let thinking = () => {};      // hud.js shows it on the front screen
 // A task is finished: record how long it took (for time estimates) and,
 // if Auto is on, hand the agent its next task.
 function finishTask(k, t) {
@@ -586,6 +610,7 @@ const COMPASS = d => ['N','NE','E','SE','S','SW','W','NW'][Math.round(d / 45) % 
 const STATES = {AL:'Alabama',AK:'Alaska',AZ:'Arizona',AR:'Arkansas',CA:'California',CO:'Colorado',CT:'Connecticut',DE:'Delaware',DC:'District of Columbia',FL:'Florida',GA:'Georgia',HI:'Hawaii',ID:'Idaho',IL:'Illinois',IN:'Indiana',IA:'Iowa',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',ME:'Maine',MD:'Maryland',MA:'Massachusetts',MI:'Michigan',MN:'Minnesota',MS:'Mississippi',MO:'Missouri',MT:'Montana',NE:'Nebraska',NV:'Nevada',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NY:'New York',NC:'North Carolina',ND:'North Dakota',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VT:'Vermont',VA:'Virginia',WA:'Washington',WV:'West Virginia',WI:'Wisconsin',WY:'Wyoming'};
 const abbr = st => Object.keys(STATES).find(k => STATES[k] === st) || st || '';
 
+const hourName = at => new Date(at).toLocaleTimeString([], { hour: 'numeric' }), wet = n => n === null || n === undefined ? '' : n + '%';
 function renderWx() {
   const w = S.weather;
   if (!w) { $('wxIcon').innerHTML = ICONS.partly; return; }
@@ -593,17 +618,55 @@ function renderWx() {
   $('wxIcon').innerHTML = ICONS[ic];
   $('wxTemp').textContent = Math.round(w.temp) + '\u00b0';
   $('wxCond').textContent = cond + ' \u00b7 ' + w.place;
-  $('wxMeta').textContent = `Feels ${Math.round(w.feels)}\u00b0 \u00b7 H ${Math.round(w.days[0].hi)}\u00b0 L ${Math.round(w.days[0].lo)}\u00b0 \u00b7 Wind ${COMPASS(w.windDir)} ${Math.round(w.wind)} mph \u00b7 Humidity ${w.hum}%`;
-  $('wxDays').innerHTML = w.days.slice(0, 5).map((d, i) => `<div>${i ? new Date(d.date + 'T12:00').toLocaleDateString([], {weekday:'short'}) : 'Today'}<svg viewBox="0 0 64 64" width="32" height="32">${ICONS[WMO(d.code)[1]]}</svg><b>${Math.round(d.hi)}\u00b0</b><span style="color:var(--dim)">${Math.round(d.lo)}\u00b0</span></div>`).join('');
-  $('wxNote').textContent = (w.how || 'Set city') + ' \u00b7 updated ' + new Date(w.at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' \u00b7 Open-Meteo';
-  $('hudLoc').textContent = w.place.toUpperCase();
+  $('wxMeta').textContent = `Feels ${Math.round(w.feels)}\u00b0 \u00b7 H ${Math.round(w.days[0].hi)}\u00b0 L ${Math.round(w.days[0].lo)}\u00b0 \u00b7 Wind ${COMPASS(w.windDir)} ${Math.round(w.wind)} mph \u00b7 Humidity ${w.hum}%${w.rise && w.set ? ' \u00b7 Sun ' + clockTime(w.rise) + ' to ' + clockTime(w.set) : ''}`;
+  $('wxDays').innerHTML = w.days.slice(0, 5).map((d, i) => `<div>${i ? new Date(d.date + 'T12:00').toLocaleDateString([], {weekday:'short'}) : 'Today'}<svg viewBox="0 0 64 64" aria-hidden="true">${ICONS[WMO(d.code)[1]]}</svg><b>${Math.round(d.hi)}\u00b0</b><span>${Math.round(d.lo)}\u00b0</span>${d.rain >= 20 ? `<span class="wet" title="Chance of rain">${wet(d.rain)}</span>` : ''}</div>`).join('');
+  $('wxNote').textContent = (w.how || 'Set city') + ' \u00b7 updated ' + clockTime(w.at) + ' \u00b7 Open-Meteo';
+  wxGraph(w.hours || []);
+}
+const clockTime = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/* The next 24 hours: temperature as a line, and under it the chance of rain in columns of its own, so that
+   neither has to share its scale. Point at an hour, or tap it, to read it; the table has all of them. */
+const GRAPH = { w: 320, left: 6, right: 314, top: 16, floor: 58, rain: 74, base: 88 };
+let graphed = '';
+function wxGraph(all) {
+  const from = Date.now() - 3600e3, hours = all.filter(h => h.at > from).slice(0, 24), G = GRAPH, key = JSON.stringify(hours);
+  $('wxGraph').parentNode.hidden = hours.length < 6; if (hours.length < 6 || key === graphed) return;
+  graphed = key;
+  const t = hours.map(h => Math.round(h.temp)), hi = Math.max(...t), lo = Math.min(...t), x = i => G.left + i / (hours.length - 1) * (G.right - G.left), y = v => G.floor - (hi === lo ? .5 : (v - lo) / (hi - lo)) * (G.floor - G.top - 6);
+  const at = i => `${x(i).toFixed(1)},${y(t[i]).toFixed(1)}`, line = hours.map((_, i) => at(i)).join(' '), top = t.indexOf(hi), low = t.lastIndexOf(lo), rains = hours.some(h => h.rain >= 5), wettest = hours.reduce((a, b) => (b.rain || 0) > (a.rain || 0) ? b : a);
+  const mark = (i, dy) => `<circle cx="${x(i).toFixed(1)}" cy="${y(t[i]).toFixed(1)}" r="4" class="gdot"/><text x="${Math.min(G.right - 12, Math.max(G.left + 12, x(i))).toFixed(1)}" y="${(y(t[i]) + dy).toFixed(1)}" text-anchor="middle" class="gval">${t[i]}\u00b0</text>`;
+  const column = (h, i) => h.rain >= 5 ? `<rect x="${(x(i) - 4.5).toFixed(1)}" width="9" y="${(G.base - h.rain / 100 * (G.base - G.rain)).toFixed(1)}" height="${(h.rain / 100 * (G.base - G.rain)).toFixed(1)}" rx="1.5" class="grain"/>` : '';
+  $('wxGraph').innerHTML = `<path d="M${G.left} ${G.floor}H${G.right}" class="gaxis"/>${rains ? `<path d="M${G.left} ${G.base}H${G.right}" class="gaxis"/>` : ''}
+    <polygon points="${G.left},${G.floor} ${line} ${G.right},${G.floor}" class="garea"/><polyline points="${line}" class="gline"/>${rains ? hours.map(column).join('') : ''}
+    ${hi === lo ? mark(0, -8) : mark(top, -8) + mark(low, y(lo) + 14 > G.floor ? -8 : 14)}
+    ${hours.map((h, i) => i % 6 ? '' : `<text x="${x(i).toFixed(1)}" y="${rains ? 100 : 71}" text-anchor="${i ? 'middle' : 'start'}" class="gtick">${i ? hourName(h.at) : 'now'}</text>`).join('')}
+    <path d="M0 0" class="gcross"/>`;
+  $('wxGraph').setAttribute('viewBox', `0 0 ${G.w} ${rains ? 104 : 75}`);
+  const sum = `Next ${hours.length} hours: high ${hi}\u00b0 at ${hourName(hours[top].at)}, low ${lo}\u00b0 at ${hourName(hours[low].at)}. ` + (rains ? `Rain most likely at ${hourName(wettest.at)}, ${wet(wettest.rain)}.` : wettest.rain === null ? '' : 'No rain expected.');
+  $('wxGraph').setAttribute('aria-label', sum); $('wxAt').textContent = sum;
+  $('wxHours').innerHTML = hours.map(h => `<tr><th scope="row">${hourName(h.at)}</th><td>${Math.round(h.temp)}\u00b0</td><td>${WMO(h.code)[0]}</td><td>${wet(h.rain) || '\u2013'}</td></tr>`).join('');
+  let back;
+  const point = e => {
+    clearTimeout(back);
+    const box = $('wxGraph').getBoundingClientRect(), i = Math.max(0, Math.min(hours.length - 1, Math.round(((e.clientX - box.left) / box.width * G.w - G.left) / (G.right - G.left) * (hours.length - 1)))), h = hours[i];
+    $('wxGraph').querySelector('.gcross').setAttribute('d', `M${x(i).toFixed(1)} ${G.top - 4}V${rains ? G.base : G.floor}`);
+    $('wxAt').textContent = `${hourName(h.at)}: ${Math.round(h.temp)}\u00b0, ${WMO(h.code)[0].toLowerCase()}${wet(h.rain) && ', ' + wet(h.rain) + ' chance of rain'}`;
+  };
+  // A finger "leaves" as soon as it is lifted. What it pointed at stays a little longer, or you could not read it.
+  const leave = e => { clearTimeout(back); back = setTimeout(() => { if (key !== graphed) return; $('wxGraph').querySelector('.gcross').setAttribute('d', 'M0 0'); $('wxAt').textContent = sum; }, e.pointerType === 'touch' ? 5000 : 0); };
+  Object.assign($('wxGraph'), { onpointermove: point, onpointerdown: point, onpointerleave: leave });
 }
 async function fetchWx(place, how) {
-  const j = await cc.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=6`);
-  const c = j.current, d = j.daily;
+  const j = await cc.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=6`);
+  const c = j.current, d = j.daily, h = j.hourly, num = v => Number.isFinite(v) ? v : null;
+  // Times come as "2026-12-21T14:00" on the clock of that place, which may not be the clock of this device.
+  const ms = t => t ? Date.parse(t + 'Z') - (j.utc_offset_seconds ?? new Date().getTimezoneOffset() * -60) * 1000 : null;
   S.weather = { place: place.name, how, at: Date.now(), temp: c.temperature_2m, feels: c.apparent_temperature, hum: c.relative_humidity_2m, code: c.weather_code, wind: c.wind_speed_10m, windDir: c.wind_direction_10m,
-    days: d.time.map((t, i) => ({ date: t, hi: d.temperature_2m_max[i], lo: d.temperature_2m_min[i], code: d.weather_code[i] })) };
-  save(); renderWx();
+    days: d.time.map((t, i) => ({ date: t, hi: d.temperature_2m_max[i], lo: d.temperature_2m_min[i], code: d.weather_code[i], rain: num(d.precipitation_probability_max?.[i]) })),
+    hours: (h?.time || []).map((t, i) => ({ at: ms(t), temp: h.temperature_2m[i], code: h.weather_code[i], rain: num(h.precipitation_probability?.[i]) })).filter(x => x.at > Date.now() - 3600e3).slice(0, 48),
+    rise: ms(d.sunrise?.[0]), set: ms(d.sunset?.[0]) };
+  save(); renderWx(); tell();
 }
 async function placeName(lat, lon) {
   try {
@@ -629,7 +692,7 @@ async function locate() {
   if (c) { const lat = +c.latitude.toFixed(3), lon = +c.longitude.toFixed(3); place = { name: await placeName(lat, lon), lat, lon }; how = 'Your current location'; }
   else if ((place = await ipLocate())) how = 'Approximate location';
   else if (S.place) { place = S.place; how = 'Location unavailable \u2014 showing ' + place.name; }
-  else { $('wxNote').textContent = 'Couldn\u2019t find your location. Type your city below.'; $('wxCond').textContent = 'Location needed'; $('hudLoc').textContent = 'NO LOCATION'; return; }
+  else { $('wxNote').textContent = 'Couldn\u2019t find your location. Type your city below.'; $('wxCond').textContent = 'Location needed'; return; }
   S.place = place; S.useGPS = true;
   try { await fetchWx(place, how); } catch (e) { $('wxNote').textContent = 'Weather service didn\u2019t answer. Try Refresh.'; }
 }
@@ -647,36 +710,53 @@ async function setCity(q) {
 }
 const refreshWx = () => S.useGPS || !S.place ? locate() : fetchWx(S.place, 'Set city').catch(() => {});
 
-/* ---------- context for prompts ---------- */
-const context = () => `(My dashboard \u2014 open daily tasks: ${S.lists.daily.filter(i=>!i.done).map(i=>i.t).join('; ')||'none'}. Weekly: ${S.lists.weekly.filter(i=>!i.done).map(i=>i.t).join('; ')||'none'}. Monthly: ${S.lists.monthly.filter(i=>!i.done).map(i=>i.t).join('; ')||'none'}. Priority emails: ${S.emails.map(m=>`[${m.p==='h'?'urgent':m.p==='m'?'soon':'later'}] ${m.sub} from ${m.from}`).join('; ')||'none'}. Weather: ${S.weather?WMO(S.weather.code)[0]+' '+Math.round(S.weather.temp)+'F in '+S.weather.place:'unknown'}. Today is ${new Date().toDateString()}.) `;
+/* ---------- everything Jarvis can talk about ----------
+   The shape is described in jarvis.js. hud.js adds what only it knows, such as whether the page can speak. */
+function world() {
+  if (facts) return facts;
+  const { shared, mine } = S.board, projects = Board.view(shared, mine);
+  const w = { shared, projects, queues: queuesHere(), waiting: { comm: S.emails.length } }, robots = Crew.robots(w), triage = Crew.triage(w, robots);
+  return facts = { projects, robots, triage, domains: Crew.domains(w, robots, triage) };
+}
+function forJarvis() {
+  const w = S.weather, { updated = '', updatedBy = '' } = S.board.shared || {}, cond = x => WMO(x.code)[0];
+  return {
+    ...world(), now: new Date(), web: WEB, lists: S.lists, emails: S.emails,
+    board: { updated, updatedBy, from: S.board.from, at: S.board.at, problem: boardProblem },
+    weather: w && { place: w.place, at: w.at, temp: w.temp, feels: w.feels, hum: w.hum, cond: cond(w), wind: w.wind, windDir: COMPASS(w.windDir), rain: w.days[0]?.rain ?? null,
+      days: w.days.map(d => ({ date: d.date, hi: d.hi, lo: d.lo, cond: cond(d), rain: d.rain ?? null })), hours: (w.hours || []).map(h => ({ at: h.at, temp: h.temp, cond: cond(h), rain: h.rain })), sunrise: w.rise || null, sunset: w.set || null },
+  };
+}
 
 /* ---------- events ---------- */
-$('cmdForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  const raw = $('prompt').value.trim(); if (!raw) return;
-  const text = $('withCtx').checked ? context() + raw : raw;
-  const tgt = $('target').value;
-  const list = tgt === 'all' ? Object.keys(AGENTS) : [tgt];
+// What came of the command bar. Buttons can follow it (see hud.js).
+function reply(text) { $('reply').textContent = text; $('replyActs').replaceChildren(); $('answer').hidden = !text; }
+// Sends one question to one assistant or to all three. It is remembered as a task on this device, so its answer has a card to land on.
+async function sendAll(list, raw, text) {
   if (WEB) {
-    $('prompt').value = '';
     list.forEach(k => S.agents[k].push({ id: uid(), t: raw, s: 'working', reply: '', started: Date.now() }));
     save(); render();
     sendTo(list[0], text);
-    $('reply').textContent = list.length > 1 ? 'Prompt copied and ' + AGENTS[list[0]].name + ' opened. To ask the others, paste the same prompt into ChatGPT and Claude, then save each answer on its card.' : 'Prompt copied and ' + AGENTS[list[0]].name + ' opened. Paste it there, then copy the answer and press Paste answer on its card below.';
+    reply(list.length > 1 ? 'Prompt copied and ' + AGENTS[list[0]].name + ' opened. To ask the others, paste the same prompt into ChatGPT and Claude, then save each answer on its card under Agents.' : 'Prompt copied and ' + AGENTS[list[0]].name + ' opened. Paste it there, then copy the answer and press Paste answer on its card under Agents.');
     return;
   }
-  $('prompt').value = '';
-  $('reply').textContent = 'Sending to ' + list.map(k => AGENTS[k].name).join(', ') + '\u2026';
+  reply('Sending to ' + list.map(k => AGENTS[k].name).join(', ') + '\u2026');
   const results = [];
   for (const k of list) {
     const t = { id: uid(), t: raw, s: 'working', reply: '', started: Date.now() };
     S.agents[k].push(t); save(); render();
-    results.push([k, await sendTo(k, text, ans => { saveAnswer(t, k)(ans); if (list.length === 1) $('reply').textContent = ans; })]);
+    results.push([k, await sendTo(k, text, ans => { saveAnswer(t, k)(ans); if (list.length === 1) reply(ans); })]);
     if (!results.at(-1)[1]) t.s = 'queued';
   }
   save(); render();
   const ok = results.filter(r => r[1]).map(r => AGENTS[r[0]].name), bad = results.filter(r => !r[1]).map(r => AGENTS[r[0]].name);
-  $('reply').textContent = (ok.length ? 'Sent to ' + ok.join(', ') + ' \u2014 the answer is in the panel on the right.' : '') + (bad.length ? ' Couldn\u2019t send to ' + bad.join(', ') + ' (sign in on its tab first).' : '') + (list.length > 1 ? ' Switch tabs to see each answer.' : '');
+  reply((ok.length ? 'Sent to ' + ok.join(', ') + '. The answer is in the panel on the right.' : '') + (bad.length ? ' Couldn\u2019t send to ' + bad.join(', ') + ' (sign in on its tab first).' : '') + (list.length > 1 ? ' Switch tabs to see each answer.' : ''));
+}
+$('cmdForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const raw = $('prompt').value.trim(), to = $('target').value; if (!raw || to === 'jarvis') return;      // Jarvis answers in hud.js
+  $('prompt').value = '';
+  sendAll(to === 'all' ? Object.keys(AGENTS) : [to], raw, $('withCtx').checked ? Jarvis.prompt(raw, App.about(), '', true) : raw);
 });
 
 document.querySelector('#lists .tabs').addEventListener('click', e => {
@@ -694,7 +774,7 @@ $('triage').addEventListener('click', async () => {
   if (!S.emails.length) { $('triageOut').textContent = 'Add a few emails first.'; return; }
   const list = S.emails.map(m => `[${m.p === 'h' ? 'urgent' : m.p === 'm' ? 'soon' : 'later'}] "${m.sub}" from ${m.from}`).join('; ');
   const ok = await sendTo('claude', `Here are my priority emails: ${list}. In 3\u20135 short bullets, tell me which to answer first and give a one-line suggested reply for each.`, ans => { $('triageOut').textContent = ans; });
-  $('triageOut').textContent = ok ? 'Sent to Claude \u2014 its advice will appear here when it finishes.' : '';
+  $('triageOut').textContent = !ok ? '' : WEB ? 'Copied for Claude. Paste it there to get its advice.' : 'Sent to Claude. Its advice appears here when it finishes.';
 });
 $('locForm').addEventListener('submit', e => { e.preventDefault(); const v = $('loc').value.trim(); if (v) setCity(v); });
 $('wxHere').addEventListener('click', locate);
@@ -717,11 +797,20 @@ async function runTask(k, t) {
   }
   save(); render();
 }
-function startNext(k) { const t = nextUp(k); if (t && !busyHere(k)) runTask(k, t); }
+const openSite = k => WEB ? window.open(AGENTS[k].url, '_blank', 'noopener') : showPanel(k);
+// Gives back why not, if it can't. On a phone you can hand out several tasks in a row; in the desktop app one has to be answered first.
+function startNext(k) {
+  const t = nextUp(k), busy = !WEB && S.agents[k].find(Board.runningHere), who = AGENTS[k].name;
+  if (busy) return `${who} is still working on \u201c${busy.t.slice(0, 80)}\u201d. The next task can start when that is done.`;
+  if (!t) return `${who} has no task waiting.`;
+  runTask(k, t); return '';
+}
 $('agents').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const k = b.closest('.agent')?.dataset.a; if (!k) return;
-  if (b.hasAttribute('data-next')) { const t = nextUp(k); if (t) runTask(k, t); return; }
+  if (b.hasAttribute('data-startq')) return void startNext(k);
+  if (b.hasAttribute('data-autorun')) { S.autoRun = S.autoRun || {}; S.autoRun[k] = !S.autoRun[k]; save(); pods(); return; }
+  if (b.hasAttribute('data-open')) return openSite(k);
   const li = e.target.closest('li[data-t]'); if (!li) return;
   const q = S.agents[k]; const n = [...li.parentNode.children].indexOf(li); const t = q[n];
   if (b.hasAttribute('data-run') || b.hasAttribute('data-redo')) return runTask(k, t);
@@ -750,58 +839,15 @@ addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'g'
 
 
 
-/* ---------- agent office ---------- */
-// One robot per assistant at its desk. The ring shows the current task; the bar shows the whole queue.
-const SCENE = `<svg class="scene" viewBox="0 0 240 150" aria-hidden="true">
-  <ellipse cx="120" cy="140" rx="105" ry="9" fill="var(--c)" opacity=".12"/>
-  <rect x="34" y="72" width="26" height="52" rx="6" fill="#0b1f2a" stroke="var(--c)" stroke-opacity=".35"/>
-  <g class="bot">
-    <rect x="52" y="82" width="38" height="34" rx="10" fill="#10303e" stroke="var(--c)" stroke-width="1.5"/>
-    <rect x="62" y="92" width="18" height="6" rx="3" fill="var(--c)" opacity=".5"/>
-    <g class="head">
-      <line class="ant" x1="71" y1="40" x2="71" y2="30" stroke="var(--c)" stroke-width="2"/><circle class="ant" cx="71" cy="28" r="3.5" fill="var(--c)"/>
-      <rect x="50" y="40" width="44" height="36" rx="12" fill="#123848" stroke="var(--c)" stroke-width="1.5"/>
-      <rect x="58" y="50" width="30" height="16" rx="7" fill="#04121a"/>
-      <circle class="eye" cx="70" cy="58" r="3.2" fill="var(--c)"/><circle class="eye" cx="82" cy="58" r="3.2" fill="var(--c)"/>
-    </g>
-    <path class="armL" d="M86 92 q14 6 22 16" stroke="var(--c)" stroke-width="4" stroke-linecap="round" fill="none" opacity=".7"/>
-    <path class="armR" d="M88 96 q16 6 28 14" stroke="var(--c)" stroke-width="4" stroke-linecap="round" fill="none"/>
-  </g>
-  <rect x="30" y="116" width="184" height="7" rx="3" fill="#0f2c3a" stroke="var(--c)" stroke-opacity=".6"/>
-  <rect x="40" y="123" width="5" height="18" fill="#0f2c3a"/><rect x="200" y="123" width="5" height="18" fill="#0f2c3a"/>
-  <rect x="104" y="110" width="36" height="5" rx="2" fill="var(--c)" opacity=".45"/>
-  <rect x="166" y="98" width="6" height="18" fill="#0f2c3a"/>
-  <g class="screen"><rect x="132" y="50" width="74" height="50" rx="5" fill="#04121a" stroke="var(--c)" stroke-width="1.5"/>
-    <clipPath id="clipS"><rect x="136" y="54" width="66" height="42"/></clipPath>
-    <g clip-path="url(#clipS)"><g class="code">
-      <rect x="140" y="58" width="40" height="3"/><rect x="146" y="66" width="48" height="3"/><rect x="146" y="74" width="30" height="3"/><rect x="140" y="82" width="44" height="3"/><rect x="146" y="90" width="36" height="3"/><rect x="140" y="98" width="46" height="3"/><rect x="146" y="106" width="28" height="3"/>
-    </g></g></g>
-  <text class="zz" x="96" y="38" fill="var(--c)" font-size="14" font-family="Chakra Petch,sans-serif">z z</text>
-  <g class="yay" fill="var(--c)"><circle cx="112" cy="40" r="3"/><circle cx="40" cy="36" r="2.5"/><circle cx="104" cy="22" r="2"/><circle cx="30" cy="58" r="2"/></g>
-</svg>`;
-
+/* ---------- how far each assistant is ----------
+   The ring shows the current task and the line under it the whole queue. It counts the seconds, so it is redrawn every second. */
 // How long earlier answers took. 0 means there are none yet, and then no time is shown at all.
 const avgMs = k => { const a = (S.stats?.[k] || []).filter(x => x > 2000 && x < 15 * 60e3); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0; };
 const fmt = ms => ms < 57e3 ? Math.max(5, Math.round(ms / 5e3) * 5) + ' sec' : ms < 90 * 60e3 ? Math.round(ms / 60e3) + ' min' : ms < 36 * 3600e3 ? Math.round(ms / 3600e3) + ' hr' : Math.round(ms / 86400e3) + ' days';
 
-function buildOffice() {
-  $('pods').innerHTML = Object.entries(AGENTS).map(([k, a]) => `
-    <div class="pod idle" data-a="${k}" style="--c:${a.color}" role="button" tabindex="0" aria-label="Open ${a.name}">
-      <div class="ringwrap"><svg viewBox="0 0 120 120"><circle class="rbg" cx="60" cy="60" r="50"/><circle class="rfg" cx="60" cy="60" r="50" pathLength="100"/></svg>
-        <div class="rtxt"><b>0%</b><span>Idle</span></div></div>
-      ${SCENE.replace('clipS', 'clip' + k).replace('url(#clipS)', 'url(#clip' + k + ')')}
-      <h3>${a.title}</h3>
-      <p class="pfrom"></p>
-      <p class="ptask"></p>
-      <div class="pbar"><i style="width:0"></i></div>
-      <p class="peta"></p>
-      <div class="pbtns"><button type="button" data-autorun aria-pressed="false">Auto: off</button><button type="button" data-startq>Start</button></div>
-    </div>`).join('');
-}
-function office() {
-  let working = 0, sumP = 0, n = 0;
+function pods() {
   for (const k of Object.keys(AGENTS)) {
-    const pod = document.querySelector(`.pod[data-a="${k}"]`); if (!pod) continue;
+    const pod = document.querySelector(`.pod[data-a="${k}"]`);
     const q = S.agents[k], cur = q.find(Board.runningHere), away = q.filter(elsewhere), waiting = q.filter(t => t.s === 'queued').length, done = q.filter(t => t.s === 'done').length;
     const avg = avgMs(k), auto = !!S.autoRun?.[k];
     // pct null: working, but there is nothing honest to put a number on. Then the ring turns and shows `big`.
@@ -823,10 +869,9 @@ function office() {
       label = 'Waiting'; t = nextUp(k); eta = [`${waiting} task${waiting === 1 ? '' : 's'} waiting`, avg && `about ${fmt(waiting * avg)} of work`];
     } else if (q.length) { pct = 100; label = 'All done'; task = 'Queue finished.'; }
     else if (!S.board.shared && !boardProblem) task = 'Loading the shared tasks\u2026';
-    if (cur || away.length) working++;
     const proj = q.length ? Math.round((done + (cur && pct ? pct / 100 : 0)) / q.length * 100) : 0;
-    if (q.length) { sumP += proj; n++; eta.unshift(`Queue ${done}/${q.length} done (${proj}%)`); }
-    pod.className = 'pod ' + state + (pct === null ? ' unsure' : '');
+    if (q.length) eta.unshift(`Queue ${done}/${q.length} done`);
+    pod.className = 'agent pod ' + state + (pct === null ? ' unsure' : '');
     pod.querySelector('.rfg').style.strokeDashoffset = pct === null ? 75 : 100 - pct;
     pod.querySelector('.rtxt b').textContent = pct === null ? big : pct + '%';
     pod.querySelector('.rtxt span').textContent = label;
@@ -835,23 +880,14 @@ function office() {
     pod.querySelector('.pbar i').style.width = proj + '%';
     eta = eta.filter(Boolean); pod.querySelector('.peta').innerHTML = eta.map((x, i) => `<span>${x}${i < eta.length - 1 ? ' \u00b7' : ''}</span>`).join(' ');      // numbers and our own words only; lines break between parts, not inside them
     const ab = pod.querySelector('[data-autorun]'); ab.setAttribute('aria-pressed', auto); ab.textContent = 'Auto: ' + (auto ? 'on' : 'off');
-    pod.querySelector('[data-startq]').disabled = !!cur || !waiting;
+    pod.querySelector('[data-startq]').disabled = !WEB && !!cur || !waiting;
   }
-  $('teamLine').textContent = `${working} working \u00b7 team ${n ? Math.round(sumP / n) : 0}% through their queues`;
 }
-buildOffice();
-setInterval(office, 1000);
-$('pods').addEventListener('click', e => {
-  const pod = e.target.closest('.pod'); if (!pod) return; const k = pod.dataset.a;
-  if (e.target.closest('[data-autorun]')) { S.autoRun = S.autoRun || {}; S.autoRun[k] = !S.autoRun[k]; save(); office(); return; }
-  if (e.target.closest('[data-startq]')) return startNext(k);
-  showPanel(k);
-});
-$('pods').addEventListener('keydown', e => { const pod = e.target.closest('.pod'); if (pod && e.target === pod && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showPanel(pod.dataset.a); } });
+setInterval(() => { if (!document.hidden) pods(); }, 1000);
 $('startAll').addEventListener('click', () => {
   S.autoRun = { grok: true, gpt: true, claude: true }; save();
   Object.keys(AGENTS).forEach(startNext);
-  office();
+  pods();
 });
 
 /* ---------- repeating checklists ----------
@@ -871,122 +907,44 @@ function autoReset() {
   if (changed) { save(); render(); }
 }
 
-/* ---------- spoken briefing ---------- */
-function pickVoice() {
-  const v = speechSynthesis.getVoices().filter(x => /^en/i.test(x.lang));
-  return v.find(x => /Daniel|George|Ryan|Arthur|Oliver/.test(x.name)) || v.find(x => /en-GB/i.test(x.lang)) || v.find(x => x.default) || v[0];
-}
-function briefing() {
-  const h = new Date().getHours();
-  const parts = [(h < 5 ? 'Working late, I see.' : h < 12 ? 'Good morning.' : h < 17 ? 'Good afternoon.' : 'Good evening.') + ' It is ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.'];
-  const w = S.weather;
-  if (w) parts.push(`It's ${Math.round(w.temp)} degrees and ${WMO(w.code)[0].toLowerCase()} in ${w.place.split(',')[0]}, with a high of ${Math.round(w.days[0].hi)} and a low of ${Math.round(w.days[0].lo)}.`);
-  const open = S.lists.daily.filter(i => !i.done);
-  parts.push(open.length ? `You have ${open.length} item${open.length === 1 ? '' : 's'} left today. First up: ${open[0].t}.` : 'Your daily checklist is complete. Nicely done.');
-  const urgent = S.emails.filter(m => m.p === 'h');
-  if (urgent.length) parts.push(`${urgent.length} urgent email${urgent.length === 1 ? '' : 's'}, including ${urgent[0].sub} from ${urgent[0].from}.`);
-  const busy = Object.entries(AGENTS).map(([k, a]) => {
-    const going = S.agents[k].filter(t => t.s === 'working').length, waiting = S.agents[k].filter(t => t.s === 'queued').length;
-    return (going || waiting) && a.title.split(' / ').pop() + ' has ' + [going && going + ' in progress', waiting && waiting + ' waiting'].filter(Boolean).join(' and ');
-  }).filter(Boolean);
-  if (busy.length) parts.push('In the AI queues: ' + busy.join(', ') + '.');
-  return parts.join(' ');
-}
-function speak() {
-  if (!('speechSynthesis' in window)) { $('brief').textContent = briefing(); return; }
-  if (speechSynthesis.speaking) { speechSynthesis.cancel(); return; }
-  const u = new SpeechSynthesisUtterance(briefing());
-  const v = pickVoice(); if (v) u.voice = v;
-  u.rate = 1.02; u.pitch = .9;
-  u.onstart = () => { core.think(true); $('briefBtn').textContent = 'Stop'; };
-  u.onend = u.onerror = () => { core.think(false); $('briefBtn').textContent = 'Brief me'; };
-  speechSynthesis.speak(u);
-}
-$('briefBtn').addEventListener('click', speak);
-
-/* ---------- clock ---------- */
-function tick() {
-  const d = new Date();
-  $('clock').textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  $('date').textContent = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
-  const h = d.getHours(); $('greet').textContent = h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
-}
-tick(); setInterval(tick, 15000);
-
-/* ---------- floating pixel dust ---------- */
-const dc = $('dust'), dx = dc.getContext('2d'); let P = [];
-function sizeDust() { dc.width = innerWidth * devicePixelRatio; dc.height = innerHeight * devicePixelRatio; P = Array.from({ length: Math.min(160, innerWidth / 7) }, () => ({ x: Math.random() * dc.width, y: Math.random() * dc.height, s: (Math.random() * 2 + 1) * devicePixelRatio, v: (Math.random() * .25 + .05) * devicePixelRatio, a: Math.random() * .6 + .15, ph: Math.random() * 6 })); }
-addEventListener('resize', sizeDust); sizeDust();
-function dust(t) {
-  dx.clearRect(0, 0, dc.width, dc.height);
-  for (const p of P) { p.y -= p.v; p.x += Math.sin(t / 2000 + p.ph) * .2; if (p.y < 0) { p.y = dc.height; p.x = Math.random() * dc.width; }
-    dx.fillStyle = `rgba(79,227,255,${p.a * (.6 + .4 * Math.sin(t / 700 + p.ph))})`; dx.fillRect(p.x, p.y, p.s, p.s); }
-  if (!reduce) requestAnimationFrame(dust);
-}
-requestAnimationFrame(dust);
-
-/* ---------- 3D core ---------- */
-const core = { think() {} };
-if (window.THREE) try {
-  const cv = $('core'), R = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
-  R.setPixelRatio(Math.min(devicePixelRatio, 2));
-  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(45, 1, .1, 100); cam.position.z = 7.2;
-  const grp = new THREE.Group(); scene.add(grp);
-  const dotTex = () => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.25, 'rgba(140,240,255,.9)'); r.addColorStop(1, 'rgba(0,120,200,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); };
-  const tex = dotTex();
-  const pts = (geo, size, color, opacity = 1) => new THREE.Points(geo, new THREE.PointsMaterial({ size, map: tex, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }));
-  const N = 2600, pos = new Float32Array(N * 3), base = new Float32Array(N * 3);
-  for (let i = 0; i < N; i++) { const y = 1 - i / (N - 1) * 2, r = Math.sqrt(1 - y * y), th = i * 2.39996; base[i*3] = Math.cos(th) * r * 2; base[i*3+1] = y * 2; base[i*3+2] = Math.sin(th) * r * 2; }
-  pos.set(base);
-  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const sphere = pts(sg, .07, 0x7ff0ff); grp.add(sphere);
-  const ico = new THREE.Mesh(new THREE.IcosahedronGeometry(.9, 1), new THREE.MeshBasicMaterial({ color: 0x4fe3ff, wireframe: true, transparent: true, opacity: .35 })); grp.add(ico);
-  const glow = pts(new THREE.IcosahedronGeometry(.9, 1), .16, 0xffffff); grp.add(glow);
-  const rings = [];
-  [[2.7, 0x4fe3ff, 1.2, .3], [3.1, 0xff6b5a, .5, -.6], [3.5, 0x1aa6d6, 1.9, .9]].forEach(([r, c, rx, ry]) => {
-    const n = 420, p = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; p[i*3] = Math.cos(a) * r; p[i*3+1] = Math.sin(a) * r; p[i*3+2] = (Math.random() - .5) * .06; }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-    const m = pts(g, .05, c, .8); m.rotation.x = rx; m.rotation.y = ry; grp.add(m); rings.push(m);
-  });
-  const M = 900, op = new Float32Array(M * 3); for (let i = 0; i < M; i++) { const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = 3.8 + Math.random() * 2.5, s = Math.sqrt(1 - u * u); op[i*3] = Math.cos(a) * s * r; op[i*3+1] = u * r; op[i*3+2] = Math.sin(a) * s * r; }
-  const og = new THREE.BufferGeometry(); og.setAttribute('position', new THREE.BufferAttribute(op, 3));
-  const outer = pts(og, .035, 0x9feaff, .6); scene.add(outer);
-  let thinking = 0, target = 0, mx = 0, my = 0, running = false;
-  addEventListener('pointermove', e => { mx = e.clientX / innerWidth - .5; my = e.clientY / innerHeight - .5; });
-  const size = () => { const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return; R.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
-  const coreObs = new ResizeObserver(size); coreObs.observe(cv); size();
-  function loop(ms) {
-    const t = ms / 1000; thinking += (target - thinking) * .05;
-    const amp = .08 + thinking * .25, spd = 1 + thinking * 3;
-    for (let i = 0; i < N; i++) { const bx = base[i*3], by = base[i*3+1], bz = base[i*3+2];
-      const w = 1 + amp * Math.sin(bx * 2.1 + t * 1.7 * spd) * Math.cos(by * 2.3 + t * 1.3 * spd) * Math.sin(bz * 1.9 + t * spd);
-      pos[i*3] = bx * w; pos[i*3+1] = by * w; pos[i*3+2] = bz * w; }
-    sg.attributes.position.needsUpdate = true;
-    sphere.rotation.y = t * .15 * spd; ico.rotation.x = t * .4 * spd; ico.rotation.y = -t * .3 * spd; glow.rotation.copy(ico.rotation);
-    const pulse = 1 + Math.sin(t * 3 * spd) * .06 * (1 + thinking * 2); ico.scale.setScalar(pulse); glow.scale.setScalar(pulse);
-    rings.forEach((r, i) => r.rotation.z = t * (.2 + i * .12) * (i % 2 ? -1 : 1) * spd);
-    outer.rotation.y = t * .03; outer.rotation.x = t * .01;
-    grp.rotation.x += (my * .5 - grp.rotation.x) * .05; grp.rotation.y += (mx * .8 - grp.rotation.y) * .05;
-    R.render(scene, cam);
-    if (!reduce || thinking > .01 || target) requestAnimationFrame(loop); else running = false;
-  }
-  running = true; requestAnimationFrame(loop);
-  core.think = on => { target = on ? 1 : 0; $('hudSys').textContent = on ? 'Processing\u2026' : 'Systems nominal'; if (!running) { running = true; requestAnimationFrame(loop); } };
-} catch (e) { $('hudSys').textContent = '3D view unavailable on this device'; }
+/* ---------- for hud.js ----------
+   The three screens, Jarvis and the robots all work with what is in here. */
+const App = window.App = {
+  WEB, AGENTS, esc, toast, save, render, reply, sendAll, startNext, openSite,
+  get state() { return S; },
+  world, about: forJarvis,                          // what is going on; hud.js adds to "about"
+  on: f => told.push(f),                            // f runs after every change
+  onThinking: f => { thinking = f; },
+  refresh: () => { refreshWx(); return syncBoard(); },
+  project: projGet,
+  // Shows a project's card, also when a filter hides it. Returns the card, or nothing if the project is gone.
+  card(id) {
+    const p = projGet(id); if (!p) return;
+    const { st, ow } = projView(); if (!Board.matches(p, st, ow)) { S.projView = { st: 'All', ow: 'All' }; save(); }
+    renderProjects();
+    const card = (projForms.get(id)?.card) || projCards.get(id);
+    card?.classList.remove('flash'); requestAnimationFrame(() => card?.classList.add('flash'));
+    return card;
+  },
+  send: (to, text) => sendAll(to === 'all' ? Object.keys(AGENTS) : [to], text, text),
+  queue(to, t) { S.agents[to].push({ id: uid(), t, s: 'queued', reply: '' }); save(); render(); },
+  add(list, t) { S.lists[list].push({ id: uid(), t, done: false }); tab = list; save(); render(); },
+  tick(list, id) { const i = S.lists[list].find(x => x.id === id); if (i) { i.done = true; save(); render(); } },
+};
+App.ready = new Promise(r => { App.begin = r; });      // resolves once what was saved on this device is loaded
 
 /* ---------- boot ---------- */
 (async () => {
   if (!cc) { $('sync').textContent = 'Open this with the Start file, not directly in a browser.'; render(); return; }
-  try { const v = await cc.load(); if (v && v.lists) S = { ...SAMPLE(), ...v, sample: false, panel: v.panel || SAMPLE().panel, board: { ...SAMPLE().board, ...v.board } }; } catch (e) {}
-  S.agents = Object.fromEntries(Object.keys(AGENTS).map(k => [k, (S.agents?.[k] || []).filter(t => !unusedExample(t))]));
+  await restore();
   ready = true; $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer';
   if (WEB) {
     document.body.classList.add('web');
-    $('cmdNote').textContent = 'Your prompt is copied and the assistant\u2019s app opens. Paste it there.';
     $('aiNote').textContent = 'Copy & open a task, then paste the answer back here';
   }
   autoReset(); setInterval(autoReset, 60e3);
   render(); panel();
+  App.begin();
   syncBoard();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - checkedAt > 2 * 60e3) syncBoard(); });
   addEventListener('online', () => syncBoard());

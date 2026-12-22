@@ -88,6 +88,7 @@ function readJSON(file, name = file) {
 
 /* ---------- the board ---------- */
 const Board = part('board.js', () => createRequire(import.meta.url)('../board.js'));   // the lists of statuses, owners and queues come from the app itself
+const Crew = part('crew.js', () => createRequire(import.meta.url)('../crew.js'));      // and so do the robots and the domains
 
 // How the app reads a project or a task. It understands small slips, and the messages should say what it makes of them.
 const asProject = fields => Board.read({ projects: [{ name: 'x', ...fields }] }).projects[0];
@@ -147,8 +148,11 @@ function checkBoard(file, name = file) {
   const { text, data, lineOf } = json;
   checkSecrets(json, name);
   if (!Array.isArray(data?.projects)) return error(name, 1, 'there is no "projects" list, so the app has nothing to show. The file should look like { "projects": [ ... ], "queues": { ... } }.');
-  if (!Board) return;   // board.js itself is broken, which is reported already
-  const owners = Object.values(Board.OWNERS), blankQueues = `{ ${Board.QUEUES.map(q => `"${q}": []`).join(', ')} }`;
+  if (!Board || !Crew) return;   // the app's own rules are broken, which is reported already
+  const owners = Object.values(Board.OWNERS), domains = Crew.DOMAINS.map(d => d.id), named = Array.isArray(data.agents) ? data.agents.filter(isBlock) : [];
+  const robots = new Set([...Crew.ROBOTS.map(r => r.id), ...named.map(a => a.id)]);      // every AI with a desk in the office
+  const isOwner = o => owners.includes(o) || named.some(a => a.name === o) || Crew.ROBOTS.some(r => r.name === o), knows = o => isOwner(o) || robots.has(Board.slug(o));
+  const blankQueues = `{ ${Board.QUEUES.map(q => `"${q}": []`).join(', ')} }`;
   checkDate(data.updated, name, lineOf('updated'), 'at the top');
   if (!data.projects.length) warn(name, lineOf('projects'), 'the "projects" list is empty, so the board will be too.');
 
@@ -169,7 +173,7 @@ function checkBoard(file, name = file) {
     else if (!empty(v) && typeof v !== 'string') error(name, line, `${who}: "${field}" should be text in quotes. The app cannot show what is there now.`);
   }
 
-  const ids = new Map(), tasks = new Map();
+  const ids = new Map(), tasks = new Map(), agents = new Map();
   data.projects.forEach((p, n) => {
     const at = 'projects.' + n, line = lineOf(at), lineIn = f => lineOf(at + '.' + f) || line;
     if (!isBlock(p)) return error(name, line, `project ${n + 1} should be a block like { "id": "...", "name": "..." }, but it is ${quote(p)}.`);
@@ -190,7 +194,7 @@ function checkBoard(file, name = file) {
       const l = lineOf(`${at}.owners.${i}`) || ownerLine;
       if (typeof o !== 'string') return error(name, l, `${who}: every owner should be a name in quotes. The app cannot show ${quote(o)}.`);
       const meant = asOwners([o]);
-      if (!owners.includes(o)) warn(name, l, `${who}: the owner ${quote(o)} should be ${meant.length && meant.every(x => owners.includes(x)) ? `written "${meant.join('", "')}"` : `one of ${owners.join(', ')}. No owner filter finds it now`}.`);
+      if (!isOwner(o)) warn(name, l, `${who}: the owner ${quote(o)} should be ${meant.length && meant.every(knows) ? `written "${meant.join('", "')}"` : `one of ${owners.join(', ')}. No owner filter finds it now`}.`);
     });
     else if (!empty(who2)) error(name, ownerLine, `${who}: "owners" should be a list, like "owners": ["ChatGPT"].`);
 
@@ -211,14 +215,30 @@ function checkBoard(file, name = file) {
       const m = /github\.com[/:]([\w.-]+\/[\w.-]+?)(\.git)?\/?$/.exec(p.repo.trim());
       error(name, lineIn('repo'), `${who}: the app cannot open the repo ${quote(p.repo)}. Write ${m ? `"${m[1]}" or "https://github.com/${m[1]}"` : 'it as "owner/name" or as a full https:// link'}.`);
     }
+    if (!empty(p.domain) && !domains.includes(p.domain)) warn(name, lineIn('domain'), `${who}: the domain ${quote(p.domain)} should be one of ${domains.join(', ')}. The front screen guesses where it belongs now.`);
     if (typeof p.updated === 'string') checkDate(p.updated, name, lineIn('updated'), who);
     if (p.status === 'Blocked' && (empty(p.blocker) || !String(p.blocker).trim())) warn(name, lineIn('blocker'), `${who} is Blocked, but "blocker" does not say what is in the way.`);
+  });
+
+  // The robots in the office. Each AI keeps its own entry, so the messages say who made the slip.
+  if (!empty(data.agents) && !Array.isArray(data.agents)) error(name, lineOf('agents'), '"agents" should be a list of blocks in [ ]. The office works out what every robot does from the queues and projects now.');
+  else (data.agents || []).forEach((a, n) => {
+    const at = 'agents.' + n, line = lineOf(at), lineIn = f => lineOf(at + '.' + f) || line;
+    if (!isBlock(a)) return error(name, line, `agent ${n + 1} should be a block like { "id": "...", "status": "working", "now": "..." }, but it is ${quote(a)}.`);
+    const who = `agent ${n + 1} (${a.name || a.id || 'no name'})`;
+    checkId(a, at, who, agents, 'agent');
+    for (const f of ['name', 'runsOn', 'role', 'status', 'now', 'review', 'updated']) checkText(a, at, who, f);
+    if (typeof a.status === 'string' && a.status && !Board.AGENT_STATUSES.includes(a.status)) {
+      const meant = Board.read({ projects: [], agents: [{ id: 'x', status: a.status }] }).agents[0].status;
+      warn(name, lineIn('status'), `${who}: the status ${quote(a.status)} should be ${meant ? `written "${meant}"` : `one of ${Board.AGENT_STATUSES.join(', ')}, or empty to let its queue and projects say it`}.`);
+    }
+    if (typeof a.updated === 'string') checkDate(a.updated, name, lineIn('updated'), who);
   });
 
   if (empty(data.queues)) warn(name, 1, `there are no "queues", so every assistant's task list is empty. It should be "queues": ${blankQueues}.`);
   else if (!isBlock(data.queues)) error(name, lineOf('queues'), `"queues" should look like ${blankQueues}. The app shows no tasks now.`);
   else for (const [k, q] of Object.entries(data.queues)) {
-    if (!Board.QUEUES.includes(k)) warn(name, lineOf('queues.' + k), `the app does not show the queue "${k}". It knows ${Board.QUEUES.join(', ')}.`);
+    if (!Board.QUEUES.includes(k) && !robots.has(k)) warn(name, lineOf('queues.' + k), `nobody has the queue "${k}", so the app does not show it. It knows ${[...robots].join(', ')}.`);
     if (!Array.isArray(q)) { error(name, lineOf('queues.' + k), `the queue "${k}" should be a list of tasks in [ ]. The app shows none of it now.`); continue; }
     q.forEach((t, n) => {
       const at = `queues.${k}.${n}`, line = lineOf(at);
@@ -236,7 +256,7 @@ function checkBoard(file, name = file) {
     });
   }
   if (text !== JSON.stringify(data, null, 2) + '\n') warn(name, 0, 'the layout is not what the app writes (2 spaces, one item per line). It works, but the next export will change many lines at once.');
-  return `${data.projects.length} projects, ${tasks.size} tasks`;
+  return `${data.projects.length} projects, ${tasks.size} tasks, ${robots.size} robots`;
 }
 
 /* ---------- code ---------- */
@@ -270,7 +290,7 @@ function checkHTML(html) {
   const ids = new Map();
   for (const m of all(html, /\sid=(["'])(.*?)\1/g)) ids.has(m[2]) ? error('index.html', m.line, `the id "${m[2]}" is used twice (also on line ${ids.get(m[2])}). Only the first one works.`) : ids.set(m[2], m.line);
   // The page's own security rule blocks code that is written straight into it, so that would silently do nothing.
-  for (const m of all(html, /<script(?![^>]*\ssrc=)[^>]*>|<[a-z][^>]*\son[a-z]+=["']/gi)) error('index.html', m.line, 'code written inside the page is blocked by its security rule. Put it in app.js.');
+  for (const m of all(html, /<script(?![^>]*\ssrc=)[^>]*>|<[a-z][^>]*\son[a-z]+=["']/gi)) error('index.html', m.line, 'code written inside the page is blocked by its security rule. Put it in one of the scripts.');
   // One } too few, or a tag that is never closed, spoils everything after it.
   for (const m of all(html, /<style[^>]*>([^]*?)<\/style>/g)) { const n = c => m[1].split(c).length - 1; if (n('{') !== n('}')) error('index.html', m.line, `the styles that start here have ${n('{')} { but ${n('}')} }. Every { needs its }.`); }
   const open = [];
@@ -285,13 +305,17 @@ function checkHTML(html) {
 }
 
 function checkPage() {
-  const app = read('app.js'), web = read('web.js'), sw = read('sw.js'), html = read('index.html').replace(/<!--[^]*?-->/g, blank);
-  const ids = checkHTML(html);
+  const app = read('app.js'), sw = read('sw.js'), html = read('index.html').replace(/<!--[^]*?-->/g, blank);
+  const ids = checkHTML(html), local = tag => all(html, new RegExp(`<${tag}[^>]*?\\s(?:src|href)=(["'])(.*?)\\1`, 'g')).map(m => fileOf(m[2])).filter(f => isLocal(f) && exists(f));
+  const scripts = local('script').filter(f => !f.endsWith('.min.js')).map(f => [f, read(f)]);
   // Every id that the code asks for. The code also makes a few elements of its own.
-  const made = new Set(all(app, /\sid="([\w-]+)"/g).map(m => m[1])), missing = new Map();
-  const asked = [...all(app, /\$\(\s*(['"`])([\w-]+)\1\s*\)/g).map(m => [m[2], m.line]), ...all(app, /querySelector(?:All)?\(\s*(['"`])(.*?)\1/g).flatMap(m => [...m[2].matchAll(/#([A-Za-z][\w-]*)/g)].map(i => [i[1], m.line]))];
-  for (const [id, line] of asked) if (!ids.has(id) && !made.has(id) && !missing.has(id)) missing.set(id, line);
-  for (const [id, line] of missing) error('app.js', line, `uses "${id}", but nothing in index.html has id="${id}".`);
+  const made = new Set(scripts.flatMap(([, code]) => all(code, /\sid="([\w-]+)"/g).map(m => m[1])));
+  for (const [f, code] of scripts) {
+    const missing = new Map();
+    const asked = [...all(code, /\$\(\s*(['"`])([\w-]+)\1\s*\)/g).map(m => [m[2], m.line]), ...all(code, /querySelector(?:All)?\(\s*(['"`])(.*?)\1/g).flatMap(m => [...m[2].matchAll(/#([A-Za-z][\w-]*)/g)].map(i => [i[1], m.line]))];
+    for (const [id, line] of asked) if (!ids.has(id) && !made.has(id) && !missing.has(id)) missing.set(id, line);
+    for (const [id, line] of missing) error(f, line, `uses "${id}", but nothing in index.html has id="${id}".`);
+  }
 
   const needed = new Set();   // what the page loads, so what the offline copy needs as well
   const need = (url, file, line) => { if (!isLocal(url) || slash(url, file, line)) return; if (exists(fileOf(url))) needed.add(fileOf(url)); else error(file, line, `the file "${url}" is missing.`); };
@@ -299,7 +323,14 @@ function checkPage() {
     if (m[2].startsWith('#') && m[2].length > 1 && !ids.has(m[2].slice(1))) error('index.html', m.line, `the link "${m[2]}" goes to a part of the page that is not there.`);
     need(m[2], 'index.html', m.line);
   }
-  for (const [f, code] of [['app.js', app], ['web.js', web]]) {
+  // Styles are read the same way: one { too many spoils the rest of the file, and a font or picture has to be there.
+  for (const f of local('link').filter(f => f.endsWith('.css'))) {
+    const css = read(f).replace(/\/\*[^]*?\*\//g, blank); let deep = 0, line = 1;
+    for (const c of css) { if (c === '\n') line++; else if (c === '{') deep++; else if (c === '}' && --deep < 0) break; }
+    if (deep) error(f, deep < 0 ? line : 0, deep < 0 ? 'this } closes nothing, so the styles after it are read wrongly.' : `${deep} { never closed. Every { needs its }.`);
+    for (const m of all(css, /url\(\s*(["']?)([^"')]+)\1\s*\)/g)) need(m[2], f, m.line);
+  }
+  for (const [f, code] of scripts) {
     for (const m of all(code, /\bfetch\(\s*(['"`])([^'"`$]+)\1/g)) need(m[2], f, m.line);
     for (const m of all(code, /\b(?:register|getJSON|importScripts)\(\s*['"`]([^'"`]+)|\s(?:src|href)=["']([^"']+)/g)) slash(m[1] || m[2], f, m.line);
   }
@@ -327,6 +358,8 @@ function checkPage() {
   else {
     const allowed = (/(?:connect|default)-src([^;]*)/.exec(csp.replace(/default-src[^;]*;(?=.*connect-src)/, ''))?.[1] || '').split(/\s+/);
     for (const { host, line } of outside) if (!allowed.includes('https://' + host)) error('index.html', 0, `app.js (line ${line}) asks https://${host}, but the page's security rule does not allow it. Add https://${host} to connect-src.`);
+    // The companies whose AI can answer when you saved a key for it (see ai.js).
+    for (const [f, code] of scripts) for (const m of all(code, /\bhost:\s*(['"])([\w.-]+)\1/g)) if (!allowed.includes('https://' + m[2])) error('index.html', 0, `${f} (line ${m.line}) asks https://${m[2]}, but the page's security rule does not allow it. Add https://${m[2]} to connect-src.`);
   }
   return outside;
 }
