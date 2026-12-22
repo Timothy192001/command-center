@@ -1,0 +1,102 @@
+# Checks every change, and publishes the phone page on GitHub Pages when something lands on main.
+name: Check and publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:   # the "Run workflow" button
+
+permissions:
+  contents: read
+
+# On main one run at a time, in order, so an older version can never be published over a newer one.
+# A run that is publishing is never cut off.
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'pages' || github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash   # named here because it then also stops when something fails halfway through a pipe
+
+jobs:
+  check:
+    name: Check the files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check the board, the page and the desktop app
+        run: node tests/validate.mjs
+      - name: Test the rules of the board
+        if: ${{ !cancelled() }}   # so both lists of problems show up at once
+        run: node --test tests/board.test.mjs
+
+  # Only the owner can turn Pages on. Until then this says how, instead of failing.
+  pages:
+    name: See if GitHub Pages is on
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: read
+    outputs:
+      ready: ${{ steps.ask.outputs.ready }}
+    steps:
+      - name: Ask GitHub
+        id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          # build_type is "workflow" when Pages publishes what this file sends it, and "legacy" when it takes a branch as it is.
+          if source=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2> "$RUNNER_TEMP/problem"); then
+            if [ "$source" = workflow ]; then echo 'ready=true' >> "$GITHUB_OUTPUT"; exit 0; fi
+            why='GitHub Pages is on, but it publishes straight from a branch, without the checks and the version number from here.'
+          elif grep -q 'HTTP 404' "$RUNNER_TEMP/problem"; then
+            why='GitHub Pages is not turned on for this repository yet.'
+          else
+            echo "::error title=GitHub did not say whether Pages is on::$(tr '\n' ' ' < "$RUNNER_TEMP/problem")"
+            exit 1
+          fi
+          how="Open $REPO_URL/settings/pages (Settings > Pages) and choose \"GitHub Actions\" under Build and deployment > Source. Then open $REPO_URL/actions/workflows/pages.yml and press Run workflow."
+          echo "::notice title=The page was not published::$why $how"
+          printf '### The page was not published\n\n%s\n\n%s\n' "$why" "$how" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Publish the page
+    needs: pages
+    if: needs.pages.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fill in the version
+        run: |
+          # The version is a fingerprint of the app's own files. projects.json is not one of them: a change
+          # to the board must not make every phone download the whole app again.
+          version=cc-$(git ls-files -s -- . ':!projects.json' ':!desktop' ':!tests' ':!.github' ':!*.md' | sha256sum | cut -c1-10)
+          for file in sw.js index.html; do
+            sed -i "s/cc-dev/$version/g" "$file"
+            grep -q "$version" "$file" || { echo "::error file=$file::cc-dev is missing here, so phones would not notice the new version"; exit 1; }
+          done
+          echo "Publishing version $version"
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v5
