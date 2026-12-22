@@ -7,6 +7,9 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cc = window.cc;
 const WEB = !!cc?.web;   // phone / browser version (no side panel; prompts open the assistant's own app)
 
+// The page never waits for its web fonts: on a connection that doesn't answer it would stay blank.
+{ const f = $('fonts'), use = () => { f.media = 'all'; }; if (f.sheet) use(); else f.addEventListener('load', use); }
+
 // name: the app itself, used on buttons that open it. title: what Timothy calls it.
 const AGENTS = {
   grok:   { name: 'Grok',    title: 'Grok / Jarvis',   url: 'https://grok.com/',     color: '#ff7a5c' },
@@ -978,7 +981,6 @@ if (window.THREE) try {
   }
   autoReset(); setInterval(autoReset, 60e3);
   render(); panel();
-  if (!S.board.shared) cc.loadBoard().then(b => { if (!S.board.shared) takeBoard(Board.read(b), 'here'); }).catch(() => {});      // first launch: show the copy that came with the app while GitHub answers
   syncBoard();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - checkedAt > 2 * 60e3) syncBoard(); });
   addEventListener('online', () => syncBoard());
