@@ -64,8 +64,9 @@ and commit.
 
 **Changing it as an assistant.** Jarvis, ChatGPT and Claude (or anyone with access to this
 repository) edit `projects.json` on `main` and commit. The rules are at the top of the file under
-`howToUpdate`. Every push is checked: if a mistake slips in, the check on GitHub says what is wrong
-and on which line, and the dashboard keeps showing the last good copy until it is fixed.
+`howToUpdate`. Every change to `main` is checked: if a mistake slips in, the check on GitHub says
+what is wrong and on which line, and the dashboard keeps showing the last good copy until it is
+fixed.
 
 **When both sides change.** Your changes on a device stay on top until the shared file has them
 too. If someone else changed the same thing, the card shows both and you pick. Steps ticked in
