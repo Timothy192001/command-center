@@ -38,10 +38,10 @@ function goto(id, now = STILL) {
   clearTimeout(restT); if (now) settle(); else restT = setTimeout(settle, 800);
 }
 const step = dir => goto(PAGES[PAGES.indexOf(page) + dir]);
-// A swipe leads to the next page. A very quick one would carry some browsers past it, in spite of scroll-snap-stop,
-// so until the strip rests again, a page further away than the next one is no place to stop at.
+// A swipe leads to the next page. In Chromium a very quick one goes past it, in spite of scroll-snap-stop, so there a page further away
+// than the next one is no place to stop at until the strip rests again. Safari, on an iPhone too, stops at every page by itself.
 const near = at => PAGES.forEach((id, i) => { pageOf(id).style.scrollSnapAlign = at === undefined || Math.abs(i - at) < 2 ? '' : 'none'; });
-for (const type of ['touchstart', 'wheel']) pager.addEventListener(type, () => { if (!gliding) near(PAGES.indexOf(page)); }, { passive: true });
+if ('onscrollsnapchange' in pager) for (const type of ['touchstart', 'wheel']) pager.addEventListener(type, () => { if (!gliding) near(PAGES.indexOf(page)); }, { passive: true });
 pager.addEventListener('scroll', () => {
   const at = PAGES[Math.round(pager.scrollLeft / pager.clientWidth)];
   if (!gliding && at && at !== page) mark(at);

@@ -119,7 +119,7 @@ This repository is public, so everything in `projects.json` can be read by anyon
 
 - `index.html`, `app.css`: the page and its looks, shared by both versions
 - `hud.js`: the three screens, the panels and sheets around them, and the conversation with Jarvis and the robots
-- `neural.js`, `office.js`, `orb.js`: the 3D (the constellation, the office and Jarvis himself), drawn with [Three.js](https://threejs.org) (`three.min.js`)
+- `neural.js`, `office.js`: the constellation and the office, drawn with [Three.js](https://threejs.org) (`three.min.js`). `orb.js`: Jarvis himself, drawn with plain WebGL
 - `jarvis.js`: what Jarvis and the robots answer, worked out from the dashboard
 - `voice.js`: hearing and speaking. `ai.js`: the optional key for open questions
 - `app.js`: the projects page and everything it keeps up to date
