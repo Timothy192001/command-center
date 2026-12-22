@@ -711,6 +711,15 @@ check('the command bar answers right there, takes orders, and hands the rest to 
   await expect(t.$('#reply')).toContainText('Band & "friends"');
   await ask('add buy milk to my list');
   await t.saved(s => s.lists.daily.some(i => /buy milk/i.test(i.t)));
+  // What is only talked about changes nothing. A yes to his offer does.
+  await ask('should I add stamps to my list');
+  assert.ok(!(await t.state()).lists.daily.some(i => /stamps/i.test(i.t)));
+  await ask('yes please');
+  await t.saved(s => s.lists.daily.some(i => /stamps/i.test(i.t)));
+  await ask('I have to buy milk');
+  assert.ok((await t.state()).lists.daily.some(i => /milk/i.test(i.t) && !i.done), 'still to be done');
+  await ask('I bought the milk');
+  await t.saved(s => s.lists.daily.some(i => /milk/i.test(i.t) && i.done));
   await ask('show me the office');
   await t.on('office');
   await ask('open the garden project');

@@ -61,8 +61,8 @@ function check(a, said, asked = '', own = '') {
   doesNotMatch(a.text, LOST, about);
   ok(!a.run || !['send', 'start', 'brief'].includes(a.run.type) || (a.run.type === 'brief' && a.intent === 'yes'), 'done without a tap: ' + about);      // a phone only opens another app from a tap, and "brief me" would ask itself again
   if (!['hush', 'voice'].includes(a.intent)) { ok(a.say, about); if (!own) equal(Jarvis.speakable(a.say), a.say, about); }
-  for (const { label, do: d } of a.actions) ok(label && label.length < 46 && d.type, about);
-  deepEqual(Object.keys(a.about).sort(), ['asked', 'domain', 'intent', 'project', 'robot', 'text']);
+  for (const { label, do: d } of a.actions) ok(label && label.length < 46 && !label.includes('\'') && d.type, about);
+  deepEqual(Object.keys(a.about).sort(), ['asked', 'domain', 'intent', 'offer', 'project', 'robot', 'text']);
   return a;
 }
 const say = (text, ctx = CTX) => { const a = check(Jarvis.answer(text, ctx), text); heard.push([text, a, ctx]); return a; };
@@ -232,6 +232,89 @@ describe('orders, and what they carry out', () => {
     const a = say('What is the capital of France?'); equal(a.known, false); deepEqual(a.actions.map(x => x.do), ['grok', 'gpt', 'claude'].map(to => ({ type: 'send', to, text: 'What is the capital of France?' })));
     const b = say('What is the capital of France?', { ...CTX, llm: true }); equal(b.known, false); ok(b.text.length < 60); doesNotMatch(b.text, /afraid|sorry/);
     equal(say('what is blocked', { ...CTX, llm: true }).known, true);
+  });
+});
+
+/* ---------- talk is no order ---------- */
+describe('only a real order changes something', () => {
+  const todo = (id, t, done = false) => ({ id, t, done }), CHORES = world({ lists: {
+    daily: [todo('gym', 'Morning workout'), todo('mom', 'Call mom'), todo('bills', 'Pay the bills'), todo('plan', 'Plan tomorrow', true)], weekly: [todo('shop', 'Grocery run'), todo('plants', 'Water the plants')], monthly: [todo('laptop', 'Back up the laptop')],
+  } });
+  const after = a => ({ ...CHORES, last: a.about }), curly = s => s.replace(/"([^"]*)"/g, '\u201c$1\u201d').replace(/'/g, '\u2019');
+  // What an answer carries out by itself, in a few words. Moving around on the dashboard, or being quiet, changes nothing.
+  const does = ({ run: r }) => !r ? '' : [r.type, ...(r.type === 'tick' ? [r.id] : r.type === 'add' ? [r.list, r.text] : r.type === 'queue' ? [r.to, r.text] : Object.entries(r.set || {}).flat())].join(' ');
+  const still = (a, said) => doesNotMatch(does(a), /^(?:tick|add|queue|voice|motion|refresh|close|send|start)/, `"${said}": ${a.text}`);
+  // As it stands here, as a phone types it, and as a microphone writes it down.
+  const WAYS = [s => s, s => curly(s[0].toUpperCase() + s.slice(1)) + (/[.?!]$/.test(s) ? '' : '.'), s => 'um hey jarvis ' + s.replace(/[.,?!:"]/g, '').toLowerCase()];
+
+  const TALK = {
+    'what he has to do': 'I have to call mom|I\'ll call mom tonight|I need to pay the bills|I\'ve got to call mom|I gotta do the grocery run|I should call mom|I\'d better pay the bills|I still need to water the plants|I\'m going to do the workout after lunch|I was going to call mom but I fell asleep|I\'m doing the workout|we must pay the bills|it\'s time to pay the bills|the bills have to be paid|the grocery run will be done by noon|the grocery run can wait|I\'ll have the workout done by six',
+    'what he did not do': 'I didn\'t pay the bills|I forgot to pay the bills|I haven\'t called mom yet|I never pay the bills on time|the bills aren\'t paid yet|the grocery run is not done|I\'m not done with the workout|I skipped the workout|I couldn\'t call mom|I almost finished the workout|I\'m nearly done with the grocery run|half the bills are paid|I paid some of the bills|I\'ve barely started the workout|I tried to call mom|nobody paid the bills|didn\'t get to the grocery run|I keep forgetting to water the plants',
+    'what he thinks of it': 'I hate the grocery run|I love the morning workout|the workout killed me|the laptop is broken|mom called|mom just called me|I told mom about the bills|the plants look sad|the bills are too high|I got the laptop back|I moved the workout to friday|I\'m tired of the workout|can you believe I forgot to call mom',
+    'what he wishes, or is not sure of': 'I wish I had paid the bills|I\'d rather not do the workout|I hope to finish the workout by six|I want to finish the workout|I should have called mom|I think I paid the bills|maybe I paid the bills|I\'m not sure if I paid the bills|I might have called mom|I can\'t remember if I watered the plants|I thought I paid the bills',
+    'what he asks': 'did I pay the bills|did I finish the workout?|have I called mom|have the bills been paid|has mom called|did mom call|did mom ever call|did the bank call|did Ann answer the emails|did my wife do the grocery run|did the workout help|is the grocery run done|are the bills paid?|who paid the bills|should I call mom now|do I have to pay the bills|when did I last call mom|am I done with the workout|what about the bills|can I skip the workout|how do I mark something done',
+    'what depends on something': 'if I finish the workout|if I paid the bills|when I finish the workout|when the grocery run is done tell me|once the bills are paid|after I\'ve called mom|as soon as the workout is done|unless I paid the bills|even if I paid the bills|let\'s say I paid the bills|tick off the workout when I finish it|tick off call mom tomorrow',
+    'what others said or did': 'Claude said I should finish the workout|Claude said the workout is done|mom told me to pay the bills|my wife did the grocery run|he paid the bills|they said the bills are paid|the app says I paid the bills|my wife asked me to water the plants',
+    'talk about his lists': 'should I add milk to my list|should I add milk to my list?|shall we add milk to the shopping list|did I add milk to my list|have you added milk to my list|is milk on my list|can I add milk to my list|why should I add milk to my list|what if I add milk to my list|how do I add milk to my list|if I add milk to my list will you remind me|add milk to my list if we run out|I have to add milk to my list|I\'ll add milk to my list later|I\'d like to add milk to my list|I forgot to add milk to my list|I didn\'t add milk to my list|I added milk to my list|don\'t add milk to my list|never add milk to my list|stop adding milk to my list|you don\'t have to add milk to my list|Claude said I should add milk to my list|mom said add milk to my list|who added milk to my list|can you add things to my list|can you add something to my list?|are you able to add things to my list|add something to my list|add it to my list|I need to buy milk',
+    'talk about remembering': 'remind me later|don\'t remind me to call Ann|did you remind me to call Ann|you never remind me|that reminds me of my childhood|remember when we launched|remember I told you|don\'t forget me|don\'t forget what I said|I can\'t remember the name|did I forget to call mom|mom said don\'t forget to buy eggs|make sure I paid the bills',
+    'talk about the robots\' work': 'should I add fix the login to Claude\'s queue|did you add fix the login to Claude\'s queue|don\'t add fix the login to Claude\'s queue|I added fix the login to Claude\'s queue|can you add things to Claude\'s queue|the queue at the store was long|I gave Claude a task|should I start Claude\'s next task|did Claude start the next task|don\'t start Claude\'s next task|I\'ll start Claude\'s next task|should I ask Claude to write a poem|I asked Claude to write a poem|don\'t send this to Grok|I sent this to Grok|Claude asked me to write a poem',
+    'talk about voices': 'should I mute you|are you muted|is the voice off|don\'t mute|never mute yourself|I need to mute my phone|they muted me in the meeting|I was on mute the whole call|I muted you|I\'ll mute you later|how do I mute you|can you talk|why do you talk so fast|is this your normal voice|is that too fast|don\'t slow down|I need to slow down|life moves too fast|the internet is slow|he talks too fast|Claude said I should speak slower|turn off the lights',
+    'talk about moving and refreshing': 'should I pause the motion|is the motion paused|don\'t pause|don\'t stop|I need to pause|I paused the game|let\'s play|I want to play a game|I have to move|let\'s move on|my screen froze|reverse psychology|I need to reverse the car|I need to resume my work|should I refresh the board|did the board refresh|don\'t refresh|I refreshed the board|I\'m going to refresh my memory|let\'s refresh the kitchen',
+    'talk about leaving': 'I have to go|I gotta go now|I need to sleep|I can\'t sleep|I\'m going to bed|don\'t go|don\'t close|never stop listening|should I close this|mom said goodbye|he is leaving|I\'m not done|we\'re not done yet|that\'s not all|the store is closing|I have to quit my job',
+  };
+  for (const [what, list] of Object.entries(TALK)) test(`${what} is not carried out`, () => { for (const s of list.split('|')) for (const way of WAYS) { const t = way(s); still(say(t, CHORES), t); still(ask('claude', t, CHORES), 'Claude, ' + t); } });
+
+  const ORDERS = {
+    'tick mom': 'I called mom|I\'ve called mom|I already called mom|I just called mom|I called mom a minute ago|tick off call mom|call mom is done|mark call mom as done|wait, I called mom',
+    'tick gym': 'I finished the workout|I\'ve done my workout|did the workout|did my workout|I\'m done with the workout|I finished doing the workout|the workout is done|workout done|check off the workout|mark workout done|I got the workout done',
+    'tick bills': 'I paid the bills|paid the bills|we paid the bills|the bills are paid|the bills have been paid|I finally paid the bills|I did the bills|I got the bills paid|can you tick off pay the bills|I want you to tick off the bills',
+    'tick shop': 'the grocery run is done|I did the grocery run|I\'m finished with the grocery run|tick off the grocery run', 'tick plants': 'I watered the plants|the plants are watered', 'tick laptop': 'I backed up the laptop|I backed the laptop up|the laptop is backed up',
+    'add daily Buy eggs': 'add buy eggs to my list|could you add buy eggs to my list|will you add buy eggs to my list?|I want you to add buy eggs to my list|go ahead and add buy eggs to my list|if you can, add buy eggs to my list|put buy eggs on the list|add "buy eggs" to my list|add to my list: buy eggs|remind me to buy eggs|don\'t forget to buy eggs|don\'t let me forget to buy eggs|make sure I buy eggs|make sure I don\'t forget to buy eggs|remember to buy eggs|note to self: buy eggs|new task: buy eggs',
+    'add weekly Car wash': 'put car wash on my weekly list|add car wash to my weekly list', 'add monthly Oil change': 'add oil change to my monthly list|add to my monthly list: oil change', 'queue claude Fix the login': 'add fix the login to Claude\'s queue|put fix the login in Claude\'s queue|give Claude a task: fix the login', 'queue gpt A playtest': 'queue up a playtest for ChatGPT',
+    'voice mute true': 'mute|mute yourself|can you mute|go silent|voice off', 'voice mute false': 'unmute|turn your voice back on|speak again', 'voice rate 0.85': 'speak slower|slow down|can you slow down|you\'re too fast', 'voice rate 1.15': 'faster|speak a little faster', 'voice rate 1': 'normal speed|speak normally',
+    'motion pause true': 'pause|pause the motion|stop moving', 'motion pause false': 'resume|start moving', 'motion reverse true': 'reverse|go the other way', 'motion pan true': 'start panning', 'motion pan false': 'stop panning', refresh: 'refresh the board|reload|get the latest board', close: 'goodbye|good night|that will be all|I\'m done|go to sleep|you can go',
+  };
+  for (const [what, list] of Object.entries(ORDERS)) test(`a real order still works: ${what}`, () => { for (const s of list.split('|')) for (const way of WAYS) { const t = way(s), a = say(t, CHORES); equal(does(a), what, `"${t}": ${a.text}`); } });
+
+  test('a word of politeness before or after it leaves an order an order', () => {
+    const list = [['add buy eggs to my list', 'add daily Buy eggs'], ['add oil change to my monthly list', 'add monthly Oil change'], ['remind me to buy eggs', 'add daily Buy eggs'], ['tick off call mom', 'tick mom'], ['mark the workout as done', 'tick gym'], ['add fix the login to Claude\'s queue', 'queue claude Fix the login'], ['queue up a playtest for ChatGPT', 'queue gpt A playtest'], ['mute', 'voice mute true'], ['speak slower', 'voice rate 0.85'], ['pause the motion', 'motion pause true'], ['refresh the board', 'refresh']];
+    for (const [order, what] of list) for (const first of ['', 'Jarvis, ', 'please ', 'can you ', 'um could you please ']) for (const last of ['', ' please', ' thanks', ', thank you!', ' for me', ' now', ' right now', ' too', ' as well', ' sir', ' Jarvis', ' real quick', ' when you can', ' when you get a chance', ' if you don\'t mind', ' for me please']) for (const t of [first + order + last, curly(first + order + last)]) { const a = say(t, CHORES); equal(does(a), what, `"${t}": ${a.text}`); }
+  });
+
+  test('a chore that he only mentions: where it stands, and a button', () => {
+    const rows = [
+      ['I have to call mom', /^\u201cCall mom\u201d is on today\u2019s list, and still open\.$/, 'mom'], ['I\'ll call mom tonight', /^\u201cCall mom\u201d is on today\u2019s list, and still open\.$/, 'mom'], ['I need to pay the bills', /^\u201cPay the bills\u201d is on today\u2019s list, and still open\.$/, 'bills'],
+      ['I didn\'t pay the bills', /^Then \u201cPay the bills\u201d stays open on today\u2019s list\.$/, 'bills'], ['I forgot to pay the bills', /^Then \u201cPay the bills\u201d stays open on today\u2019s list\.$/, 'bills'], ['I hate the grocery run', /^\u201cGrocery run\u201d is still open on this week\u2019s list\.$/, 'shop'], ['did I pay the bills', /^Not yet\. \u201cPay the bills\u201d is still open/, 'bills'],
+      ['did mom call', /^I can only see that \u201cCall mom\u201d is still open/, 'mom'], ['has mom called', /^I can only see that \u201cCall mom\u201d is still open/, 'mom'],      // whether she did, no list can say
+    ];
+    for (const [text, answer, id] of rows) { const a = say(text, CHORES); match(a.text, answer, text); equal(a.actions[0].label, 'Tick it off'); equal(a.actions[0].do.id, id); equal(on(a), '', text); }
+    const none = world({ lists: {} }); for (const text of ['I have to call mom', 'I\'ll call mom tonight', 'my wife asked me to call mom']) { const a = say(text, none); match(a.text, /^Shall I put \u201cCall mom/, text); equal(a.actions[0].label, 'Put it on today\u2019s list'); equal(a.actions[0].do.type, 'add'); }
+    equal(say('I need to pay the bills', none).intent, 'chore'); for (const text of ['the couch is dirty', 'my class starts at six', 'don\'t forget me', 'I need to pay my bills', 'the bills are killing me']) equal(on(say(text, none)), '', text);      // "bills" is no Sermon Builder, and "forget" no Forge
+  });
+  test('"can you ...?" about things in general is a question, and he says how', () => {
+    for (const text of ['Can you add things to my list?', 'can you add things to my list', 'are you able to add tasks to my list', 'can you put stuff on my lists']) { const a = say(text, CHORES); equal(a.intent, 'help', text); equal(a.run, null); match(a.text, /^Yes\. Say \u201cadd buy milk to my list\u201d/); }
+    match(say('how do I add something to my list', CHORES).text, /^Say \u201cadd buy milk/); match(say('can you tick things off my list', CHORES).text, /^Yes\. Say \u201ctick off/); match(say('can you remind me of things', CHORES).text, /won\u2019t ring like an alarm/); match(say('can you add tasks to Claude\'s queue', CHORES).text, /^Yes\. Say \u201cadd fix the login/); equal(does(say('can you add milk to my list?', CHORES)), 'add daily Milk');
+  });
+  test('"yes" does what he offered, and "no" drops it', () => {
+    const asked = say('should I add milk to my list', CHORES); equal(asked.text, 'Shall I put \u201cMilk\u201d on today\u2019s list?'); deepEqual(asked.about.offer, { type: 'add', list: 'daily', text: 'Milk' });
+    for (const yes of ['yes', 'Yes, please.', 'yeah', 'yep', 'sure', 'ok', 'do it', 'go ahead', 'please do', 'yes do it', 'add it', 'yes, add it', 'put it on the list']) equal(does(say(yes, after(asked))), 'add daily Milk', yes);
+    equal(does(say('put it on my weekly list', after(asked))), 'add weekly Milk');
+    for (const no of ['no', 'No, thanks.', 'nope', 'not now', 'later', 'never mind', 'leave it', 'don\'t']) { const a = say(no, after(asked)); still(a, no); still(say('yes', after(a)), no + ' / yes'); }
+    // It is about the very next sentence only, and nobody was asked anything before the first one.
+    still(say('yes', after(say('what is blocked', after(asked)))), 'something else / yes'); for (const yes of ['yes', 'do it', 'go ahead', 'add it', 'tick it off']) still(say(yes, CHORES), yes);
+    for (const [text, what] of [['mom is done', 'tick mom'], ['I forgot to buy eggs', 'add daily Buy eggs'], ['should I tick off the workout', 'tick gym'], ['should I add fix the login to Claude\'s queue', 'queue claude Fix the login'], ['make sure you speak slower', 'voice rate 0.85'], ['should I pause the motion', 'motion pause true'], ['should I refresh the board', 'refresh'], ['I have to go', 'close']]) { const a = say(text, CHORES); match(a.text, /\?$/, text); still(a, text); equal(does(say('yes please', after(a))), what, text); still(say('no', after(a)), text + ' / no'); }
+    equal(does(Jarvis.answer('yes', after(say('should I mute you', CHORES)))), 'voice mute true');      // and says nothing more, so check() is not for this one
+    const bot = ask('claude', 'should I add milk to my list', CHORES); equal(does(ask('claude', 'yes', after(bot))), 'add daily Milk'); still(ask('claude', 'no', after(bot)), 'no');
+    // He said where it stands and asked nothing: "yes" ticks nothing, "tick it off" and "I did it" do.
+    const told = say('I have to call mom', CHORES); still(say('yes', after(told)), 'yes'); for (const t of ['tick it off', 'I did it', 'done']) equal(does(say(t, after(told))), 'tick mom', t);
+  });
+  test('an offer that is broken, old or not his to make is not carried out', () => {
+    for (const offer of [5, 'x', [], {}, { type: 'send', to: 'claude', text: 'x' }, { type: 'start', to: 'claude' }, { type: '__proto__' }, { type: 'add' }, { type: 'add', list: 'nowhere', text: 5 }, { type: 'tick', id: 'gone', list: 'daily' }, { type: 'tick' }, { type: 'voice', set: 'x' }, { type: 'motion' }, { type: 'queue', to: 'nobody', text: 'x' }]) for (const t of ['yes', 'do it', 'add it', 'tick it off']) still(say(t, { ...CHORES, last: { ...say('should I add milk to my list', CHORES).about, offer } }), JSON.stringify(offer) + ' / ' + t);
+    equal(does(say('yes', { ...CHORES, last: { ...say('make sure you speak slower', CHORES).about, offer: { type: 'voice', set: { rate: 99 } } } })), 'voice rate 1.6');      // no faster than he can
+  });
+  test('curly marks are read like straight ones, and what he keeps stays as it was typed', () => {
+    for (const [text, what] of [['add Ann\u2019s gift to my list', 'add daily Ann\u2019s gift'], ['add Ann\'s gift to my list', 'add daily Ann\'s gift'], ['Don\u2019t forget to buy mom\u2019s cake.', 'add daily Buy mom\u2019s cake'], ['add \u201cbuy ink\u201d to my list', 'add daily Buy ink'], ['add fix Ann\u2019s login to Claude\u2019s queue', 'queue claude Fix Ann\u2019s login']]) equal(does(say(text, CHORES)), what);
+    equal(say('ask Claude to fix Ann\u2019s login', CHORES).actions[0].do.text, 'Fix Ann\u2019s login.'); equal(say('What\u2019s Ann\u2019s favourite colour?', CHORES).about.asked, 'What\u2019s Ann\u2019s favourite colour?'); equal(say('start Claude\'s next task').actions[0].label, 'Start Claude Max\u2019s next task');
   });
 });
 
