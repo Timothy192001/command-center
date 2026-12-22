@@ -25,7 +25,7 @@ const site = http.createServer((req, res) => {
 (async () => {
   await new Promise(r => site.listen(0, '127.0.0.1', r));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-webkit-')), folders = Object.fromEntries(['HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME'].map(k => [k, home]));
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k))), ...folders, LIBGL_ALWAYS_SOFTWARE: '1', WEBKIT_DISABLE_DMABUF_RENDERER: '1', NO_AT_BRIDGE: '1' };
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k))), ...folders, LIBGL_ALWAYS_SOFTWARE: '1', NO_AT_BRIDGE: '1' };
   const driver = spawn('WebKitWebDriver', ['--port=' + PORT], { env, stdio: 'ignore' });
   driver.on('error', () => { console.error('WebKitWebDriver is missing. On Ubuntu or Debian: sudo apt install webkit2gtk-driver'); process.exit(1); });
   const ask = async (method, where, body) => {
@@ -56,11 +56,22 @@ const site = http.createServer((req, res) => {
       await until('all domains are in view', () => js(`return [...document.querySelectorAll('#dlabels [data-domain]')].filter(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && +getComputedStyle(b).opacity > .2; }).length === 6`));
     });
 
+    // The strip rests on this page, and nothing else can be reached.
+    const rests = page => until(page + ' is the page you see', () => js(`const p = document.getElementById('pager'), all = [...document.querySelectorAll('.page')]; return Hud.page === '${page}' && all.every((x, i) => x.dataset.page === '${page}' ? !x.inert && Math.abs(p.scrollLeft - i * p.clientWidth) < 2 : x.inert)`), 6e3);
     await check('a page that was swiped to is the open one', async () => {
       for (const [n, page] of [[1, 'office'], [2, 'projects'], [0, 'neural']]) {
         await js(`const p = document.getElementById('pager'); p.scrollTo({ left: ${n} * p.clientWidth, behavior: 'smooth' })`);      // what is left of a swipe once the finger is gone
-        await until(page + ' is open', () => js(`return Hud.page === '${page}'`));
+        await rests(page);
       }
+    });
+
+    // WebKit forgets some of the glides that start in the middle of another one, most of them after about a quarter of a second.
+    await check('two quick taps lead to the second page', async () => {
+      for (let i = 0; i < 6; i++) for (const [first, second] of [['office', 'projects'], ['projects', 'office']]) {
+        await js(`Hud.goto('neural', true)`); await rests('neural'); await sleep(200);
+        await js(`const press = to => document.querySelector('#nav [data-goto=' + to + ']').click(); press('${first}'); setTimeout(press, 250, '${second}')`); await sleep(300); await rests(second);
+      }
+      await js(`Hud.goto('neural', true)`); await rests('neural');
     });
 
     await check('every sheet has room for what is in it', async () => {
@@ -105,6 +116,8 @@ const site = http.createServer((req, res) => {
       // The frame around it is only there for this test and is not saved, so the page itself has to do.
       await ask('POST', at + '/url', { url: `http://127.0.0.1:${site.address().port}/` });
       await until('it starts', () => js('return !!(window.Hud && Hud.up)')); assert.equal(await shows(), 'cc-1');
+      // WebKit forgets a new version if the page that asked for it is left in that very moment, so this one is left first.
+      await ask('POST', at + '/url', { url: 'about:blank' }); await sleep(300);
       reachable = true; version = 'cc-2';
       await open(); assert.equal(await shows(), 'cc-2');
       await ready('cc-2');
