@@ -5,9 +5,9 @@
   "updatedBy": "Timothy",
   "howToUpdate": [
     "This is the one shared project list. The phone page, the desktop app, Jarvis, ChatGPT and Claude all read it.",
-    "To change something, edit projects.json on the main branch of Timothy192001/command-center and commit it.",
+    "To change something, edit projects.json on the main branch of Timothy192001/command-center and commit it. If there is a mistake in it, the \"Check and publish\" run on GitHub says what it is and on which line.",
     "Set \"updated\" to today's date (YYYY-MM-DD) at the top and on each project you touch, and put your name in \"updatedBy\".",
-    "Never change an \"id\". Every device uses ids to match its own saved changes to a project or task.",
+    "Give every new project and task an \"id\" of its own (small letters, digits and dashes) and never change it. Every device uses ids to match its own saved changes.",
     "status is one of: In Progress, Active, Blocked, Automated, Queued.",
     "owners are any of: Claude Max, ChatGPT, Jarvis, Timothy.",
     "steps fill the progress bar (done steps out of all steps). With no steps, set progress to a number from 0 to 100, or null if it is not known.",
