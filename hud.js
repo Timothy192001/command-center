@@ -25,15 +25,21 @@ function draw(el, html) { if (drawn.get(el) !== html) { drawn.set(el, html); el.
 /* ---------- the three pages ----------
    The browser does the swiping. A page that is not on screen is out of reach, and its 3D stands still. */
 const PAGES = ['neural', 'office', 'projects'], pageOf = id => document.querySelector(`.page[data-page="${id}"]`);
-let page = 'neural', gliding = false, restT;
+let page = 'neural', gliding = false, restT, restX;      // gliding: a button leads to `page`, and the strip is on its way there
 function mark(id) {
   page = id; main.dataset.page = id;
   for (const b of document.querySelectorAll('[data-goto]')) if (b.dataset.goto === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   [...$('dots').children].forEach((d, i) => d.classList.toggle('on', PAGES[i] === id));
 }
+const under = () => PAGES[Math.round(pager.scrollLeft / pager.clientWidth)] || page;      // the page that is in view
 function settle() {
-  const at = PAGES[Math.round(pager.scrollLeft / pager.clientWidth)] || page;
-  gliding = false; near(); if (at !== page) mark(at);
+  // WebKit now and then forgets a glide that starts in the middle of another one (two quick taps), and stops at the wrong page.
+  // Once the strip has come to rest there, it is put right.
+  if (gliding && under() !== page) {
+    if (pager.scrollLeft !== restX) { restX = pager.scrollLeft; restT = setTimeout(settle, 140); return; }
+    pager.scrollTo({ left: pageOf(page).offsetLeft, behavior: 'instant' });
+  }
+  gliding = false; near(); const at = under(); if (at !== page) mark(at);
   for (const id of PAGES) pageOf(id).inert = id !== page;
   const hash = page === 'neural' ? '' : '#' + page;
   if (document.getElementById(location.hash.slice(1))?.closest('.page') !== pageOf(page)) history.replaceState(null, '', hash || location.pathname + location.search);
@@ -49,10 +55,11 @@ const step = dir => goto(PAGES[PAGES.indexOf(page) + dir]);
 // A swipe leads to the next page. In Chromium a very quick one goes past it, in spite of scroll-snap-stop, so there a page further away
 // than the next one is no place to stop at until the strip rests again. Safari, on an iPhone too, stops at every page by itself.
 const near = at => PAGES.forEach((id, i) => { pageOf(id).style.scrollSnapAlign = at === undefined || Math.abs(i - at) < 2 ? '' : 'none'; });
-if ('onscrollsnapchange' in pager) for (const type of ['touchstart', 'wheel']) pager.addEventListener(type, () => { if (!gliding) near(PAGES.indexOf(page)); }, { passive: true });
+for (const type of ['touchstart', 'wheel']) pager.addEventListener(type, () => {
+  if (gliding) gliding = false; else if ('onscrollsnapchange' in pager) near(PAGES.indexOf(page));      // a finger on the strip decides where it goes from here
+}, { passive: true });
 pager.addEventListener('scroll', () => {
-  const at = PAGES[Math.round(pager.scrollLeft / pager.clientWidth)];
-  if (!gliding && at && at !== page) mark(at);
+  const at = under(); if (!gliding && at !== page) mark(at);
   clearTimeout(restT); restT = setTimeout(settle, 140);
 }, { passive: true });
 $('dots').innerHTML = PAGES.map(id => `<i data-goto="${id}"></i>`).join('');

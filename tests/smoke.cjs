@@ -207,6 +207,8 @@ class Visitor {
     await sleep(12); touch('touchEnd');
     await Promise.all(sent); await cdp.detach();
   }
+  // A device that can't draw in 3D. Checks that have nothing to do with 3D are also much quicker this way.
+  no3D() { return this.context.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/.test(type) ? null : get.call(this, type, ...rest); }; }); }
   async reload(from = 'GitHub') { const since = Date.now(); await this.page.reload(); await this.ready(from, since); }
   async ready(from, since) {
     await expect(this.$('#projGrid .proj').first()).toBeVisible();
@@ -472,6 +474,20 @@ check('a swipe, the dots, the tabs and the arrow keys all lead from page to page
   if (!t.phone) { await t.page.keyboard.press('PageDown'); await expect.poll(() => t.page.evaluate(() => document.getElementById('board').scrollTop), { message: 'the keys scroll it, without a click on the page first' }).toBeGreaterThan(200); }
   await t.reload();
   await t.on('projects');      // it opens where you were
+});
+
+// WebKit now and then forgets the second of two glides that overlap. Here every glide is forgotten, so that luck plays no part in it.
+check('a button leads to its page even if the browser forgets to glide there, unless a finger decides otherwise', { motion: true }, async t => {
+  await t.no3D();
+  await t.open('GitHub', '');
+  await t.on('neural');
+  await t.page.evaluate(() => { const p = document.getElementById('pager'), real = p.scrollTo; p.scrollTo = function (to) { if (to.behavior !== 'smooth') real.call(this, to); }; });
+  const seen = () => t.page.evaluate(() => { const p = document.getElementById('pager'); return Math.round(p.scrollLeft / p.clientWidth * 100) / 100; });
+  for (const [n, page] of [[2, 'projects'], [1, 'office'], [0, 'neural']]) { await t.go(page); assert.equal(await seen(), n, page + ' is the page you see'); }
+  for (const type of ['touchstart', 'wheel']) {
+    await t.page.evaluate(type => { document.querySelector('[data-goto="projects"]').click(); document.getElementById('pager').dispatchEvent(new Event(type)); }, type);
+    await t.on('neural'); assert.equal(await seen(), 0, 'nothing pulls it out of his hand');
+  }
 });
 
 check('the priorities are the same everywhere: under your thumb, on the projects page and in their list', { board: MIXED }, async t => {
@@ -801,7 +817,7 @@ check('with your own AI key he answers anything, and the key goes nowhere but to
 });
 
 check('without 3D graphics everything is still there, as plain buttons', { board: REAL }, async t => {
-  await t.context.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/.test(type) ? null : get.call(this, type, ...rest); }; });
+  await t.no3D();
   await t.open('GitHub', '');
   await t.press('#dlabels [data-domain="real-estate"]');
   await expect(t.$('#shTitle')).toHaveText('REAL ESTATE');
