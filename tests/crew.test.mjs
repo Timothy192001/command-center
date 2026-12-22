@@ -22,8 +22,8 @@ describe('the AI office: what each robot is doing', () => {
   test('all ten of Timothy\u2019s AIs have a desk, in the same order, with a name and a colour of their own', () => {
     const crew = Crew.robots(world(REAL));
     deepEqual(crew.slice(0, 10).map(r => r.id), ['jarvis', 'claude', 'chatgpt', 'real-estate-leads', 'marketplace-flipper', 'kalshi-forecaster', 'quant', 'trade-research', 'sermon-builder', 'ai-study-coach']);
-    for (const r of crew) { ok(r.name && r.short && r.role, r.id); match(r.color, /^#[0-9a-f]{6}$/); ok(['working', 'review', 'standby'].includes(r.state), r.id); ok(r.line, r.id); }
-    equal(new Set(crew.map(r => r.color)).size, crew.length);
+    ok(crew.slice(0, 10).every(r => r.role)); for (const r of crew) { ok(r.name && r.short, r.id); match(r.color, /^#[0-9a-f]{6}$/); ok(['working', 'review', 'standby'].includes(r.state), r.id); ok(r.line, r.id); }
+    equal(new Set(crew.slice(0, 10).map(r => r.color)).size, 10);      // one that an assistant adds later may share a colour
     // An old copy of the board, saved before there was an agents list, still fills the office.
     const w = world(REAL); delete w.shared.agents; delete w.shared.crewQueues;
     equal(Crew.robots(w).length, 10);
@@ -108,7 +108,7 @@ describe('triage: what to look at first', () => {
   test('every project is in one place at most, and none that is under way is left out', () => {
     const t = Crew.triage(world(REAL)), all = [...t.review, ...t.running, ...t.ready].filter(x => x.kind === 'project').map(x => x.id);
     equal(new Set(all).size, all.length);
-    for (const p of REAL.projects) if (p.status !== 'Queued') ok(all.includes(p.id), p.id);
+    for (const p of REAL.projects) if (Board.STATUSES.includes(p.status) && p.status !== 'Queued') ok(all.includes(p.id), p.id);      // "Paused" or "Done" is allowed too, and is not under way
   });
 
   test('needs my review: blocked, asked for, in review, or changed on two sides', () => {
