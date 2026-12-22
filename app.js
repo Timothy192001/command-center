@@ -27,6 +27,7 @@ const SAMPLE = () => ({
   },
   place: null, useGPS: true, weather: null,
   panel: { open: true, tab: 'grok', full: false },
+  board: { shared: null, from: '', at: 0, mine: Board.blank(), seen: {} },
 });
 let S = SAMPLE(), tab = 'daily', ready = false;
 
@@ -42,6 +43,54 @@ function save() {
   }, 400);
 }
 
+/* ---------- shared project board (projects.json) ----------
+   GitHub has the one copy everybody reads. Changes made here are kept on top of it until it has
+   them too (see board.js), and are saved with everything else in S. */
+const REPO = 'Timothy192001/command-center';
+const QUEUE_OF = { grok: 'jarvis', gpt: 'chatgpt', claude: 'claude' };   // this app's names -> names in projects.json
+const queuesHere = () => Object.fromEntries(Object.entries(QUEUE_OF).map(([k, q]) => [q, S.agents[k] || []]));
+
+// GitHub's live copy, or its public mirror (which can lag a few minutes) if that doesn't answer.
+async function githubBoard() {
+  let text;
+  try {
+    const file = await cc.getJSON(`https://api.github.com/repos/${REPO}/contents/projects.json?ref=main&t=${Date.now()}`);
+    text = new TextDecoder().decode(Uint8Array.from(atob(file.content), c => c.charCodeAt(0)));
+  } catch (e) { return Board.read(await cc.getJSON(`https://raw.githubusercontent.com/${REPO}/main/projects.json?t=${Date.now()}`)); }
+  return Board.read(JSON.parse(text));
+}
+function takeBoard(shared, from) {
+  const B = S.board, changed = JSON.stringify(shared) !== JSON.stringify(B.shared);
+  B.from = from; B.at = Date.now();
+  if (changed) {
+    B.shared = shared; B.mine = Board.settle(shared, B.mine);
+    for (const [k, q] of Object.entries(QUEUE_OF)) {
+      S.agents[k] = Board.syncTasks(S.agents[k] || [], shared.queues[q], B.seen[k]);
+      B.seen[k] = shared.queues[q].map(t => t.id);
+    }
+  }
+  save();
+  if (changed) render(); else renderProjects();
+}
+let syncing, checkedAt = 0, boardProblem = '';
+// Resolves to true when GitHub's own copy was read.
+function syncBoard() {
+  return syncing ??= (async () => {
+    checkedAt = Date.now();
+    try { const b = await githubBoard(); boardProblem = ''; takeBoard(b, 'GitHub'); return true; }
+    catch (e) { boardProblem = /SyntaxError|projects\.json/.test(String(e)) ? 'broken' : 'offline'; }
+    // Fall back to the copy that came with this page or app, unless what is showing is as new.
+    try { const b = Board.read(await cc.loadBoard()); if (!S.board.shared || Board.newer(b, S.board.shared)) takeBoard(b, 'here'); } catch (e) {}
+    renderProjects();
+    return false;
+  })().finally(() => { syncing = null; });
+}
+// projects.json with this device's changes in it.
+const boardFile = () => Board.write(S.board.shared, S.board.mine, queuesHere(), { now: new Date().toISOString(), today: Board.today(), by: 'Timothy (' + (WEB ? 'phone' : 'desktop') + ')' });
+
+/* ---------- projects panel ---------- */
+function renderProjects() {}
+
 /* ---------- render ---------- */
 const pct = a => a.length ? Math.round(a.filter(x => x.done).length / a.length * 100) : 0;
 function render() {
@@ -54,6 +103,7 @@ function render() {
   $('weekBar').style.width = pct(S.lists.weekly) + '%'; $('monthBar').style.width = pct(S.lists.monthly) + '%';
   const order = {h:0, m:1, l:2};
   $('mailList').innerHTML = [...S.emails].sort((a, b) => order[a.p] - order[b.p]).map(m => `<li><i class="flag ${m.p}"></i><div><b>${esc(m.sub)}</b><small>${esc(m.from)}</small></div><button class="x" type="button" data-mdel="${m.id}" aria-label="Done with this email">\u2713</button></li>`).join('') || '<li class="note">Inbox zero on priorities.</li>';
+  renderProjects();
   renderAgents();
   const all = [...S.lists.daily, ...S.lists.weekly, ...S.lists.monthly].filter(i => !i.done).length;
   const urgent = S.emails.filter(m => m.p === 'h').length;
@@ -595,7 +645,7 @@ if (window.THREE) try {
 /* ---------- boot ---------- */
 (async () => {
   if (!cc) { $('sync').textContent = 'Open this with the Start file, not directly in a browser.'; render(); return; }
-  try { const v = await cc.load(); if (v && v.lists) S = { ...SAMPLE(), ...v, sample: false, panel: v.panel || SAMPLE().panel }; } catch (e) {}
+  try { const v = await cc.load(); if (v && v.lists) S = { ...SAMPLE(), ...v, sample: false, panel: v.panel || SAMPLE().panel, board: { ...SAMPLE().board, ...v.board } }; } catch (e) {}
   ready = true; $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer';
   if (WEB) {
     document.body.classList.add('web');
@@ -604,6 +654,10 @@ if (window.THREE) try {
   }
   autoReset(); setInterval(autoReset, 60e3);
   render(); panel();
+  syncBoard();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - checkedAt > 2 * 60e3) syncBoard(); });
+  addEventListener('online', () => syncBoard());
+  setInterval(() => { if (!document.hidden) syncBoard(); }, 10 * 60e3);
   if (S.useGPS !== false) locate(); else refreshWx();
   setInterval(refreshWx, 30 * 60e3);
 })();

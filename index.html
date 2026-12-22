@@ -11,7 +11,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>Command center</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.bigdatacloud.net https://get.geojs.io https://ipapi.co">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.bigdatacloud.net https://get.geojs.io https://ipapi.co https://api.github.com https://raw.githubusercontent.com">
 <meta name="description" content="A futuristic personal command center with a rotating 3D particle core, floating pixel dust and glowing glass panels. You type prompts to an AI assistant, check live weather, tick off daily, weekly and monthly checklists, track priority emails and manage a priority queue with progress for each AI assistant. Like a sci-fi heads-up display or a personal AI butler dashboard.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -255,6 +255,10 @@ main{padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(48px,env(
   </section>
 
   <div class="grid">
+    <section class="panel full" id="projects">
+      <div class="ph"><h2>Projects</h2></div>
+    </section>
+
     <section class="panel" id="weather">
       <div class="ph"><h2>Weather</h2><div style="display:flex;gap:6px"><button id="wxHere" type="button">Use my location</button><button id="wxRefresh" type="button">Refresh</button></div></div>
       <div id="wxNow">
@@ -342,6 +346,7 @@ main{padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(48px,env(
 
 <script src="web.js"></script>
 <script src="three.min.js"></script>
+<script src="board.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

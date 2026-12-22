@@ -1,0 +1,360 @@
+{
+  "schema": 1,
+  "name": "Timothy's project board",
+  "updated": "2026-12-21",
+  "updatedBy": "Timothy",
+  "howToUpdate": [
+    "This is the one shared project list. The phone page, the desktop app, Jarvis, ChatGPT and Claude all read it.",
+    "To change something, edit projects.json on the main branch of Timothy192001/command-center and commit it.",
+    "Set \"updated\" to today's date (YYYY-MM-DD) at the top and on each project you touch, and put your name in \"updatedBy\".",
+    "Never change an \"id\". Every device uses ids to match its own saved changes to a project or task.",
+    "status is one of: In Progress, Active, Blocked, Automated, Queued.",
+    "owners are any of: Claude Max, ChatGPT, Jarvis, Timothy.",
+    "steps fill the progress bar (done steps out of all steps). With no steps, set progress to a number from 0 to 100, or null if it is not known.",
+    "blocker is the one thing in the way. Leave it empty when nothing is.",
+    "queues holds the tasks for each assistant, most important first. A task is queued, working or done. \"working\" means it is already running somewhere, so the apps will not start it a second time.",
+    "This repository is public. Do not put passwords, keys or private details in this file."
+  ],
+  "projects": [
+    {
+      "id": "character-forge",
+      "name": "Character Forge / Athlete V68",
+      "status": "In Progress",
+      "owners": [
+        "Claude Max",
+        "ChatGPT"
+      ],
+      "next": "Blender QA on the Fit 1.4 robe patches",
+      "blocker": "",
+      "notes": "Fit 1.4 robe patches are ready for Blender QA. Three parallel Claude Max sessions are building the 12 bending moves, the look-dev kit and the QA/MP4 harness.",
+      "steps": [
+        {
+          "text": "Fit 1.4 robe patches ready",
+          "done": true
+        },
+        {
+          "text": "Blender QA on Fit 1.4",
+          "done": false
+        },
+        {
+          "text": "12 bending moves",
+          "done": false
+        },
+        {
+          "text": "Look-dev kit",
+          "done": false
+        },
+        {
+          "text": "QA/MP4 harness",
+          "done": false
+        }
+      ],
+      "progress": null,
+      "repo": "https://github.com/Timothy192001/character-forge",
+      "updated": "2026-12-21"
+    },
+    {
+      "id": "kjv-bible-study",
+      "name": "KJV Bible Study App",
+      "status": "In Progress",
+      "owners": [
+        "ChatGPT"
+      ],
+      "next": "Conflict-resolution UI",
+      "blocker": "",
+      "notes": "V17 passed all 49 unit, 20 mobile and 462 ref tests. ChatGPT works on this hourly.",
+      "steps": [
+        {
+          "text": "V17 passes all 49 unit, 20 mobile and 462 ref tests",
+          "done": true
+        },
+        {
+          "text": "Conflict-resolution UI",
+          "done": false
+        }
+      ],
+      "progress": null,
+      "repo": "",
+      "updated": "2026-12-21"
+    },
+    {
+      "id": "elemental-bastions",
+      "name": "Elemental Bastions",
+      "status": "In Progress",
+      "owners": [
+        "Claude Max",
+        "ChatGPT"
+      ],
+      "next": "duel-mode and Trial 2 bending combat",
+      "blocker": "Waiting on the V68 character merge",
+      "notes": "duel-mode and Trial 2 bending combat are in progress. The V68 character gets merged in once Character Forge has it ready.",
+      "steps": [
+        {
+          "text": "duel-mode",
+          "done": false
+        },
+        {
+          "text": "Trial 2 bending combat",
+          "done": false
+        },
+        {
+          "text": "V68 character merge",
+          "done": false
+        }
+      ],
+      "progress": null,
+      "repo": "https://github.com/Timothy192001/elemental-bastions",
+      "updated": "2026-12-21"
+    },
+    {
+      "id": "fogline",
+      "name": "Fogline",
+      "status": "Active",
+      "owners": [
+        "ChatGPT"
+      ],
+      "next": "",
+      "blocker": "",
+      "notes": "Phases 5 and 6 shipped to main with the spin-in-place fix.",
+      "steps": [
+        {
+          "text": "Phase 5 shipped to main",
+          "done": true
+        },
+        {
+          "text": "Phase 6 shipped to main",
+          "done": true
+        },
+        {
+          "text": "Spin-in-place fix",
+          "done": true
+        }
+      ],
+      "progress": null,
+      "repo": "https://github.com/Timothy192001/fogline",
+      "updated": "2026-12-21"
+    },
+    {
+      "id": "tiny-world-war",
+      "name": "Roblox: Tiny World War",
+      "status": "Blocked",
+      "owners": [
+        "Timothy",
+        "ChatGPT"
+      ],
+      "next": "Playtest V08.1 in Roblox Studio on the Mac",
+      "blocker": "Needs a Roblox Studio playtest on the Mac",
+      "notes": "V08.1 is waiting on a Roblox Studio playtest on the Mac.",
+      "steps": [
+        {
+          "text": "V08.1 ready to playtest",
+          "done": true
+        },
+        {
+          "text": "Roblox Studio playtest on the Mac",
+          "done": false
+        }
+      ],
+      "progress": null,
+      "repo": "",
+      "updated": "2026-12-21"
+    },
+    {
+      "id": "bible-reels",
+      "name": "Every Chapter Bible Reels",
+      "status": "Automated",
+      "owners": [
+        "Jarvis"
+      ],
+      "next": "Gen 10–12 post on Dec 22",
+      "blocker": "",
+      "notes": "Gen 10–12 are scheduled for Dec 22 across Instagram, Facebook and YouTube. Auto-scheduling is active.",
+      "steps": [
+        {
+          "text": "Gen 10–12 scheduled",
+          "done": true
+        },
+        {
+          "text": "Gen 10–12 posted on IG, FB and YT",
+          "done": false
+        }
+      ],
+      "progress": null,
+      "repo": "",
+      "updated": "2026-12-21"
+    },
+    {
+      "id": "true-dollar-math",
+      "name": "True Dollar Math",
+      "status": "Automated",
+      "owners": [
+        "Jarvis"
+      ],
+      "next": "Ep 3 and the 3 Shorts go live on Dec 22",
+      "blocker": "",
+      "notes": "Ep 3 (LTCM) and 3 Shorts are scheduled for Dec 22 with a custom thumbnail.",
+      "steps": [
+        {
+          "text": "Ep 3 (LTCM) scheduled with custom thumbnail",
+          "done": true
+        },
+        {
+          "text": "3 Shorts scheduled",
+          "done": true
+        },
+        {
+          "text": "Ep 3 and Shorts live",
+          "done": false
+        }
+      ],
+      "progress": null,
+      "repo": "",
+      "updated": "2026-12-21"
+    },
+    {
+      "id": "timmy-edits",
+      "name": "Timmy Edits",
+      "status": "Queued",
+      "owners": [
+        "Jarvis"
+      ],
+      "next": "Ep 2 in a 3D miniature claymation-noir diorama style",
+      "blocker": "",
+      "notes": "",
+      "steps": [],
+      "progress": 0,
+      "repo": "",
+      "updated": "2026-12-21"
+    },
+    {
+      "id": "real-estate-website",
+      "name": "Real Estate Website",
+      "status": "Queued",
+      "owners": [
+        "Jarvis",
+        "Claude Max"
+      ],
+      "next": "Motion graphics upgrade",
+      "blocker": "",
+      "notes": "The timothycampbell site.",
+      "steps": [],
+      "progress": 0,
+      "repo": "",
+      "updated": "2026-12-21"
+    },
+    {
+      "id": "phone-wars",
+      "name": "Phone Wars",
+      "status": "Active",
+      "owners": [
+        "Claude Max"
+      ],
+      "next": "",
+      "blocker": "",
+      "notes": "",
+      "steps": [],
+      "progress": null,
+      "repo": "https://github.com/Timothy192001/phone-wars",
+      "updated": "2026-12-21"
+    }
+  ],
+  "queues": {
+    "jarvis": [
+      {
+        "id": "reels-gen-10-12",
+        "project": "bible-reels",
+        "title": "Check Gen 10–12 post on Dec 22",
+        "prompt": "Every Chapter Bible Reels: Gen 10–12 are scheduled for Dec 22 on Instagram, Facebook and YouTube, and auto-scheduling is active. Check that all three posted on each platform, tell me about anything that failed, and confirm the next chapters are scheduled.",
+        "status": "queued"
+      },
+      {
+        "id": "tdm-ep-3",
+        "project": "true-dollar-math",
+        "title": "Check Ep 3 and the 3 Shorts go live",
+        "prompt": "True Dollar Math: Ep 3 (LTCM) and 3 Shorts are scheduled for Dec 22 with a custom thumbnail. Check that each one is live with the right thumbnail and tell me about anything that failed.",
+        "status": "queued"
+      },
+      {
+        "id": "timmy-edits-ep-2",
+        "project": "timmy-edits",
+        "title": "Make Ep 2 in claymation-noir style",
+        "prompt": "Timmy Edits: make Ep 2 in a 3D miniature claymation-noir diorama style. Start with the concept and the shot list.",
+        "status": "queued"
+      },
+      {
+        "id": "real-estate-motion",
+        "project": "real-estate-website",
+        "title": "Plan the motion graphics upgrade",
+        "prompt": "Real estate website (timothycampbell): plan the motion graphics upgrade. List which sections should move, describe each animation, and write the brief Claude needs to build it.",
+        "status": "queued"
+      }
+    ],
+    "chatgpt": [
+      {
+        "id": "v68-fit-14-qa",
+        "project": "character-forge",
+        "title": "Blender QA on the Fit 1.4 robe patches",
+        "prompt": "Character Forge, Athlete V68: the Fit 1.4 robe patches are ready for Blender QA. Check them for clipping, gaps, stretching and seam problems, both standing still and moving, then list each problem with where it is and how to fix it.",
+        "status": "queued"
+      },
+      {
+        "id": "kjv-conflict-ui",
+        "project": "kjv-bible-study",
+        "title": "Build the conflict-resolution UI",
+        "prompt": "KJV Bible Study App: V17 passed all 49 unit, 20 mobile and 462 ref tests. Next, build the conflict-resolution UI. Keep every existing test passing and add tests for the new screens.",
+        "status": "queued"
+      },
+      {
+        "id": "tww-playtest",
+        "project": "tiny-world-war",
+        "title": "Write the V08.1 playtest checklist",
+        "prompt": "Roblox Tiny World War: V08.1 is waiting on a playtest in Roblox Studio on my Mac. Write a short checklist I can run through in one sitting: what to do, what should happen, and what to write down if it does not.",
+        "status": "queued"
+      },
+      {
+        "id": "fogline-next",
+        "project": "fogline",
+        "title": "Propose what comes after Phase 6",
+        "prompt": "Fogline: Phases 5 and 6 are on main with the spin-in-place fix. Review what is there now and propose the next phase: what it adds, what could break, and how to test it. Do not change any code yet.",
+        "status": "queued"
+      }
+    ],
+    "claude": [
+      {
+        "id": "v68-bending-moves",
+        "project": "character-forge",
+        "title": "Build the 12 bending moves",
+        "prompt": "Character Forge, Athlete V68: continue the 12 bending moves. Tell me which moves are finished, which are in progress and what is left.",
+        "status": "working"
+      },
+      {
+        "id": "v68-look-dev",
+        "project": "character-forge",
+        "title": "Build the look-dev kit",
+        "prompt": "Character Forge, Athlete V68: continue the look-dev kit. Tell me what is finished and what is left.",
+        "status": "working"
+      },
+      {
+        "id": "v68-qa-harness",
+        "project": "character-forge",
+        "title": "Build the QA/MP4 harness",
+        "prompt": "Character Forge, Athlete V68: continue the QA/MP4 harness. Tell me what is finished and what is left.",
+        "status": "working"
+      },
+      {
+        "id": "eb-bending-combat",
+        "project": "elemental-bastions",
+        "title": "Finish duel-mode and Trial 2 bending combat",
+        "prompt": "Elemental Bastions: continue duel-mode and the Trial 2 bending combat. The V68 character is not merged yet, so keep this work independent of it and list what has to change once V68 is ready.",
+        "status": "queued"
+      },
+      {
+        "id": "phone-wars-next",
+        "project": "phone-wars",
+        "title": "Propose the next step for Phone Wars",
+        "prompt": "Phone Wars (Timothy192001/phone-wars): review where the project stands and propose the next step: what it adds, what could break, and how to test it. Do not change any code yet.",
+        "status": "queued"
+      }
+    ]
+  }
+}
