@@ -398,7 +398,7 @@ check('the projects page opens with what was worked on in the last 4 days, and a
   const shows = async (list, ids) => { await t.lists(list); await expect.poll(() => t.ids()).toEqual(ids); };
   await t.open();
   await shows('current', now);
-  assert.deepEqual(await t.$('#projLists button').evaluateAll(list => list.map(b => b.innerText.toLowerCase().replace(/\s+/g, ' ').trim())), ['current 7', 'all 9', 'completed 2']);
+  assert.deepEqual(await t.$('#projLists button').evaluateAll(list => list.map(b => [...b.childNodes].map(n => n.textContent.trim().toLowerCase()).join(' '))), ['current 7', 'all 9', 'completed 2']);
   await expect(t.$('.polder')).toContainText('2 more weren\u2019t worked on in the last 4 days');
   await t.list('all');
   await shows('all', all);
