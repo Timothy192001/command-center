@@ -708,11 +708,11 @@ $('agents').addEventListener('submit', e => {
 });
 // Sends a task from this device, which makes it this device's work even if it was running elsewhere.
 async function runTask(k, t) {
-  const { s, away, reply } = t;
+  const { s, away, reply, base } = t;
   t.s = 'working'; t.started = Date.now(); t.reply = ''; delete t.away; delete live[k]; save(); render();
   if (!await sendTo(k, t.p || t.t, saveAnswer(t, k)) && Board.runningHere(t)) {
     // It didn't go out: back to how it was, and then to what the shared board says if that changed meanwhile.
-    Object.assign(t, { s, away, reply }); delete t.started;
+    Object.assign(t, { s, away, reply, base }); delete t.started;
     syncQueues();
   }
   save(); render();

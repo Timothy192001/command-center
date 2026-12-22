@@ -201,7 +201,7 @@
         continue;
       }
       at = out.indexOf(t);
-      if (runningHere(t)) continue;                // what the file says about it has to wait until that is over
+      if (runningHere(t)) { t.base = s.status; continue; }      // until that is over, what happens here counts
       const doneHere = t.s === 'done' && t.base !== 'done';
       if (s.status !== t.base && !(doneHere && s.status !== 'done')) { t.s = s.status; t.away = s.status === 'working'; }
       t.base = s.status;
