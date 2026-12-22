@@ -109,7 +109,7 @@ ipcMain.handle("clipboard:read", () => clipboard.readText());
 ipcMain.handle("net:json", async (_e, url) => {
   const u = new URL(url);
   if (u.protocol !== "https:" || !(FETCH_OK.includes(u.hostname) || BOARD_OK.includes(u.origin + u.pathname))) throw new Error("Blocked address");
-  const res = await net.fetch(url);
+  const res = await net.fetch(url, { signal: AbortSignal.timeout(15000) }); // never leaves the dashboard waiting on a dead connection
   if (!res.ok) throw new Error("HTTP " + res.status);
   return res.json();
 });
