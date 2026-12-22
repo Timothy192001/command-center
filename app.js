@@ -91,8 +91,273 @@ function syncBoard() {
 // projects.json with this device's changes in it.
 const boardFile = () => Board.write(S.board.shared, S.board.mine, queuesHere(), { now: new Date().toISOString(), today: Board.today(), by: 'Timothy (' + (WEB ? 'phone' : 'desktop') + ')' });
 
-/* ---------- projects panel ---------- */
-function renderProjects() {}
+/* ---------- projects panel ----------
+   The board refreshes itself in the background, so cards are brought up to date in place instead
+   of being rebuilt, and a card with an open form is left alone. What you are typing, which cards
+   are open and where the focus is all stay as they were. */
+const projHere = WEB ? 'this phone' : 'this computer';
+const projLink = text => `<a href="https://github.com/${REPO}/edit/main/projects.json" target="_blank" rel="noopener">${text}</a>`;
+const PROJ_FIELDS = { name: 'name', status: 'status', owners: 'owners', next: 'next step', blocker: 'blocker', repo: 'link', notes: 'notes', progress: 'progress' };
+const projCards = new Map();   // project id -> its card ('' -> the text shown when there are none)
+const projForms = new Map();   // project id ('' -> a new project) -> the form open on it
+const projOpen = new Set();    // cards with their details open
+let projNext = null;           // what the button in the panel's message does
+
+const projGet = id => Board.view(S.board.shared, S.board.mine).find(p => p.id === id);
+const projSet = mine => { S.board.mine = mine; save(); render(); };
+const projView = () => { const { st, ow } = S.projView || {}; return { st: Board.STATUSES.includes(st) ? st : 'All', ow: Object.keys(Board.OWNERS).includes(ow) ? ow : 'All' }; };
+const projDay = d => d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+const projTime = at => { const d = new Date(at), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return Board.today(d) === Board.today() ? t : projDay(d) + ', ' + t; };
+
+// The message at the foot of the panel. It stays until the next thing you do here. `act` is a link,
+// or the label of a button that runs `go`.
+function projSay(text, act = '', go) {
+  projNext = go;
+  $('projNote').innerHTML = text ? `<span>${text}</span>${go ? `<button type="button" data-pgo>${act}</button>` : act}` : '';
+  $('projNote').parentNode.classList.toggle('on', !!text); $('projHush').hidden = !text;
+}
+// For news that took a while to arrive: it never takes the place of an Undo you may still want.
+const projTell = (...message) => { if (!projNext) projSay(...message); };
+
+// Where the board on screen came from, how old it is, and how much is only on this device.
+function projMeta(n) {
+  const { shared, from, at } = S.board, github = from === 'GitHub', copy = github ? 'the copy from ' + projTime(at) : 'the copy that came with this ' + (WEB ? 'page' : 'app');
+  const day = Board.day(shared.updated);
+  return [
+    boardProblem === 'offline' ? 'Can\u2019t reach GitHub, so this is ' + copy
+      : boardProblem ? projLink('projects.json on GitHub') + ' has a mistake in it, so this is ' + (github ? 'the last good copy, from ' + projTime(at) : copy)
+      : github ? 'From GitHub, checked ' + projTime(at) : 'This is ' + copy,
+    (day || shared.updatedBy) && 'updated' + (day ? ' ' + projDay(day) : '') + (shared.updatedBy ? ' by ' + esc(shared.updatedBy) : ''),
+    n && (n === 1 ? '1 change is' : n + ' changes are') + ' only on ' + projHere,
+  ].filter(Boolean).join(' \u00b7 ');
+}
+
+function projCard(p) {
+  const { pct, done, of } = Board.progress(p), link = Board.repoLink(p.repo), site = link && new URL(link).hostname.replace(/^www\./, '');
+  const name = esc(p.name), day = Board.day(p.updated);
+  const color = p.status === 'Blocked' ? '--hot' : p.status === 'Automated' ? '--ok' : Board.matches(p, 'In Progress', 'All') ? '--cy' : '--dim';
+  const how = pct === null ? 'Progress not set' : of ? `${pct}% \u00b7 ${done} of ${of} step${of === 1 ? '' : 's'}` : pct ? pct + '%' : 'Not started';
+  return `<li class="proj" data-pid="${esc(p.id)}" style="--c:var(${color})">
+    <div class="ptop"><h3>${name}</h3><button type="button" class="quiet" data-pedit aria-label="Edit ${name}">Edit</button></div>
+    <div class="pwho"><span class="pstat">${esc(p.status)}</span><span>${esc(p.owners.join(', '))}</span>${link ? `<a class="prepo" href="${esc(link)}" target="_blank" rel="noopener" aria-label="${name} on ${esc(site)}">${site === 'github.com' ? 'GitHub' : esc(site)}</a>` : ''}</div>
+    <div class="ptext">
+      <div class="pline"><b>Next</b>${p.next ? `<span class="pnext">${esc(p.next)}</span>` : '<span class="pnext none">No next step set</span><button type="button" class="quiet" data-pnew>Add one</button>'}</div>
+      ${p.blocker ? `<div class="pline stop"><b>Blocker</b><span class="pblock">${esc(p.blocker)}</span></div>` : ''}
+    </div>
+    <div class="pfoot">
+      <div class="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"${pct === null ? '' : ` aria-valuenow="${pct}"`} aria-valuetext="${how}"><i style="width:${pct || 0}%"></i></div><span>${how}</span>
+      <details class="pmore"${projOpen.has(p.id) ? ' open' : ''}><summary aria-label="Details of ${name}">Details</summary>
+        <p class="pnotes">${esc(p.notes)}</p>
+        <ul class="items">${p.steps.map((s, i) => `<li class="${s.done ? 'done' : ''}"><label><input type="checkbox" data-step="${i}"${s.done ? ' checked' : ''}><span>${esc(s.text)}</span></label></li>`).join('')}</ul>
+        <p class="note">${p.notes || of ? '' : 'No notes or steps yet. '}${day ? 'Updated ' + projDay(day) : ''}</p>
+      </details>
+    </div>
+    ${p.clash?.length ? projClash(p) : p.local ? `<div class="pmine"><span>${p.local === 'added' ? 'Added' : 'Changed'} on ${projHere}</span><button type="button" class="quiet" data-pundo>${p.local === 'added' ? 'Remove' : 'Undo'}</button></div>` : ''}
+  </li>`;
+}
+// The same thing was changed here and on the shared board: show what it says there, and ask.
+function projClash(p) {
+  const theirs = S.board.shared.projects.find(x => x.id === p.id), text = v => Array.isArray(v) ? v.join(', ') : typeof v === 'number' ? v + '%' : v;
+  return `<div class="pclash"><b>The shared board changed this too</b>${p.clash.map(f => `<p><span>Shared ${PROJ_FIELDS[f]}:</span> ${esc(text(theirs[f]) || 'empty')}</p>`).join('')}
+    <div><button type="button" data-ptake>Use shared version</button><button type="button" data-pkeep>Keep mine</button></div></div>`;
+}
+
+// Makes a card on the page match its new version, keeping every element that is still needed.
+function projMorph(old, now) {
+  if (old.nodeName !== now.nodeName) return old.replaceWith(now);
+  if (old.nodeType === 3) { if (old.data !== now.data) old.data = now.data; return; }
+  for (const { name } of [...old.attributes]) if (!now.hasAttribute(name)) old.removeAttribute(name);
+  for (const { name, value } of now.attributes) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+  if ('checked' in old) old.checked = now.checked;
+  const was = [...old.childNodes], next = [...now.childNodes];
+  next.forEach((n, i) => was[i] ? projMorph(was[i], n) : old.append(n));
+  was.slice(next.length).forEach(n => n.remove());
+}
+function projDraw(key, html) {
+  const t = document.createElement('template'); t.innerHTML = html;
+  const now = t.content.firstElementChild, old = projCards.get(key);
+  if (old) projMorph(old, now); else projCards.set(key, now);
+  return old || now;
+}
+
+function renderProjects() {
+  const { shared, mine } = S.board, all = Board.view(shared, mine), { st, ow } = projView(), grid = $('projGrid');
+  const waiting = !shared && (syncing || !checkedAt);
+  if (!shared) syncing?.then(renderProjects);      // only then is it certain that no copy could be loaded
+  const n = shared && Board.pending(shared, mine, queuesHere()), M = $('projMeta'), meta = shared ? projMeta(n) : waiting ? 'Checking GitHub\u2026' : 'No copy of the board to show';
+  if (M.projText !== meta) M.innerHTML = M.projText = meta;      // screen readers read this out when it is set
+  M.className = 'note ' + (waiting ? '' : !shared || boardProblem ? 'warn' : S.board.from === 'GitHub' ? 'ok' : '');
+  $('projFilt').hidden = $('projAdd').disabled = $('projExport').disabled = !shared;
+  $('projExport').classList.toggle('due', n > 0);
+  for (const b of $('projFilt').querySelectorAll('button')) {
+    const s = b.dataset.st || st, o = b.dataset.ow || ow;
+    b.setAttribute('aria-pressed', s === st && o === ow); b.querySelector('b').textContent = all.filter(p => Board.matches(p, s, o)).length;
+  }
+
+  for (const d of grid.querySelectorAll('.pmore')) projOpen[d.open ? 'add' : 'delete'](d.closest('.proj').dataset.pid);
+  // An open form stays on screen whatever the filter says, even if its project has left the board.
+  const cards = projForms.has('') ? [projForms.get('').card] : [];
+  for (const p of all) if (projForms.has(p.id)) cards.push(projForms.get(p.id).card); else if (Board.matches(p, st, ow)) cards.push(projDraw(p.id, projCard(p)));
+  for (const { card } of projForms.values()) if (!cards.includes(card)) cards.splice(Math.max(0, [...grid.children].indexOf(card)), 0, card);
+  if (!cards.length) cards.push(projDraw('', `<li class="pempty">${waiting ? '<p>Loading your projects\u2026</p>'
+    : !shared ? '<p>Your projects couldn\u2019t be loaded. Check your internet, then try again.</p><button type="button" data-pretry>Try again</button>'
+    : st === 'All' && ow === 'All' ? '<p>No projects yet. Press Add project to start one.</p>'
+    : `<p>No ${st === 'All' ? '' : st + ' '}projects${ow === 'All' ? ' right now' : ' for ' + ow}.</p><button type="button" data-pall>Show all projects</button>`}</li>`));
+  for (const c of [...grid.children]) if (!cards.includes(c)) c.remove();
+  if (cards.some((c, i) => grid.children[i] !== c)) {
+    // The card you are typing in is never moved: that would drop the focus and close the phone's keyboard.
+    const here = cards.indexOf(document.activeElement.closest('.proj'));
+    if (here < 0) grid.append(...cards); else { cards[here].before(...cards.slice(0, here)); grid.append(...cards.slice(here + 1)); }
+  }
+}
+
+/* The form remembers the project as it was when it opened. That way only what you change is saved,
+   and a change somebody else makes in the meantime is noticed instead of overwritten. */
+function projForm(p) {
+  const id = 'pf-' + esc(p.id), at = n => `id="${id}-${n}" name="${n}" aria-describedby="${id}-${n}-e"`;
+  const field = (n, label, control) => `<div class="pf pf-${n}"><label for="${id}-${n}">${label}</label>${control}<small class="bad" id="${id}-${n}-e" role="alert"></small></div>`;
+  const line = (n, label, hint, keys = '') => field(n, label, `<input ${at(n)} value="${esc(p[n])}" placeholder="${hint}" autocomplete="off"${keys}>`);
+  // One chip per assistant, spelled the way this project spells it, plus any other name it already has.
+  const owners = [...Object.entries(Board.OWNERS).flatMap(([g, name]) => { const has = p.owners.filter(o => Board.ownerGroup(o) === g); return has.length ? has : [name]; }), ...p.owners.filter(o => !Board.ownerGroup(o))];
+  const card = document.createElement('li'); card.className = 'proj editing'; card.dataset.pid = p.id;
+  card.innerHTML = `<form class="pform" novalidate tabindex="-1" aria-label="${p.id ? 'Edit ' + esc(p.name) : 'New project'}">
+    <h3>${p.id ? 'Edit project' : 'New project'}</h3>
+    ${field('name', 'Name', `<input ${at('name')} value="${esc(p.name)}" required autocomplete="off">`)}
+    ${field('status', 'Status', `<select ${at('status')}>${[...new Set([...Board.STATUSES, p.status])].map(s => `<option${s === p.status ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>`)}
+    <fieldset class="pf pf-owners"><legend>Owners</legend><div class="pchips">${owners.map(o => `<label><input type="checkbox" name="owners" value="${esc(o)}"${p.owners.includes(o) ? ' checked' : ''}>${esc(o)}</label>`).join('')}</div></fieldset>
+    ${line('next', 'Next step', 'What happens next')}
+    ${line('blocker', 'Blocker', 'Leave empty if nothing is in the way')}
+    ${line('repo', 'Link', 'owner/name or https://\u2026', ' inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false"')}
+    ${field('progress', 'Progress, 0 to 100', `<input ${at('progress')} type="number" inputmode="numeric" min="0" max="100" value="${p.progress ?? ''}"><small class="hint">Only used when there are no steps</small>`)}
+    ${field('notes', 'Notes', `<textarea ${at('notes')} rows="4">${esc(p.notes)}</textarea>`)}
+    ${field('steps', 'Steps, one per line', `<textarea ${at('steps')} rows="${Math.min(8, Math.max(4, p.steps.length + 1))}" placeholder="Ticking steps off fills the progress bar">${esc(p.steps.map(s => s.text).join('\n'))}</textarea>`)}
+    <div class="pacts"><button type="submit">${p.id ? 'Save' : 'Add project'}</button><button type="button" data-pcancel>Cancel</button>${p.id ? '<button type="button" data-premove>Remove project</button>' : ''}</div>
+  </form>`;
+  const F = { card, form: card.firstElementChild, before: p, shared: S.board.shared };
+  F.start = projValues(F);
+  return F;
+}
+function projValues({ form, before }) {
+  const val = n => form.elements[n].value, ticked = [...form.querySelectorAll('[name=owners]:checked')].map(i => i.value), steps = [...before.steps];
+  return {
+    name: val('name'), status: val('status'), next: val('next'), blocker: val('blocker'), repo: val('repo'), notes: val('notes'),
+    owners: [...before.owners.filter(o => ticked.includes(o)), ...ticked.filter(o => !before.owners.includes(o))],
+    steps: val('steps').split('\n').map(t => t.trim()).filter(Boolean).map(text => { const i = steps.findIndex(s => s.text === text); return i < 0 ? { text, done: false } : steps.splice(i, 1)[0]; }),
+    progress: val('progress') === '' ? null : +val('progress'),
+  };
+}
+const projSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const projBad = (input, text) => { text ? input.setAttribute('aria-invalid', true) : input.removeAttribute('aria-invalid'); $(input.id + '-e').textContent = text || ''; };
+
+function projEdit(p, field) {
+  projSay();
+  if (!projForms.has(p.id)) projForms.set(p.id, projForm(p));
+  projType(p.id, field);
+}
+// Shows a form, ready to type at the end of what is there.
+function projType(id, field) {
+  renderProjects();
+  const { card, form } = projForms.get(id), el = form.elements[field || 'name'];
+  card.scrollIntoView({ block: 'nearest' });
+  // On a phone, Edit doesn't jump into a field: the keyboard would cover half the form.
+  if (!field && matchMedia('(pointer: coarse)').matches) return form.focus({ preventScroll: true });
+  el.focus(); el.setSelectionRange(el.value.length, el.value.length);
+}
+function projFocus(id) {
+  const card = projCards.get(id); if (!id || !card?.isConnected) return $('projAdd').focus({ preventScroll: true });
+  card.querySelector('[data-pedit]').focus({ preventScroll: true }); card.scrollIntoView({ block: 'nearest' });
+}
+function projCancel(id) {
+  const F = projForms.get(id), typed = !projSame(projValues(F), F.start);
+  projForms.delete(id); renderProjects(); projFocus(id);
+  if (typed) projSay('Your changes were not saved.', 'Bring them back', () => { projForms.set(id, F); projType(id); });
+  else projSay();
+}
+// For anything that throws your changes away: does it, and offers to put them back.
+function projDrop(id, mine, html, label = 'Undo') {
+  const was = S.board.mine;
+  projForms.delete(id); projSet(mine);
+  projSay(html, label, () => { projSet(Board.settle(S.board.shared, was)); projFocus(id); });
+  $('projNote').querySelector('button').focus();      // also scrolls to it: without its long form the panel can end above the screen
+}
+function projRemove(p) {
+  const shared = S.board.shared.projects.some(x => x.id === p.id);
+  projDrop(p.id, Board.remove(S.board.shared, S.board.mine, p.id), `Removed ${esc(p.name)} from ${projHere}.` + (shared ? ' Export to remove it for everyone.' : ''));
+}
+
+$('projects').addEventListener('click', e => {
+  const b = e.target.closest('button'), d = b?.dataset; if (!b) return;
+  const id = b.closest('.proj')?.dataset.pid, { shared, mine } = S.board;
+  if (d.st || d.ow || 'pall' in d) { S.projView = 'pall' in d ? { st: 'All', ow: 'All' } : { ...projView(), ...d }; save(); renderProjects(); }
+  else if (b.id === 'projAdd') projEdit({ id: '', name: '', status: 'Queued', owners: [], next: '', blocker: '', repo: '', notes: '', steps: [], progress: null }, 'name');
+  else if ('pedit' in d) projEdit(projGet(id));
+  else if ('pnew' in d) projEdit(projGet(id), 'next');
+  else if ('pcancel' in d) projCancel(id);
+  else if ('premove' in d) {
+    if (b.classList.contains('sure')) return projRemove(projForms.get(id).before);
+    const calm = () => { b.classList.remove('sure'); b.textContent = 'Remove project'; };
+    b.classList.add('sure'); b.textContent = 'Press again to remove'; setTimeout(calm, 5000);
+  }
+  else if ('pundo' in d && projGet(id).local === 'added') projRemove(projGet(id));
+  else if ('pundo' in d || 'ptake' in d) projDrop(id, Board.takeShared(mine, id), `${esc(projGet(id).name)} is back to the shared version.`, 'Put my changes back');
+  else if ('pkeep' in d) { projSay(); projSet(Board.keepMine(shared, mine, id)); projFocus(id); }
+  else if ('pgo' in d) { const go = projNext; projSay(); go(); }
+  else if (b.id === 'projHush') projSay();
+  else if ('pretry' in d) $('projReload').click();
+});
+$('projGrid').addEventListener('change', e => {
+  const n = e.target.dataset.step; if (n === undefined) return;
+  const p = projGet(e.target.closest('.proj').dataset.pid);
+  projSay(); projSet(Board.edit(S.board.shared, S.board.mine, p.id, { steps: p.steps.map((s, i) => i === +n ? { ...s, done: e.target.checked } : s) }));
+});
+$('projGrid').addEventListener('input', e => { if (e.target.hasAttribute('aria-invalid')) projBad(e.target); });
+$('projGrid').addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && e.target.closest('.pform')) projCancel(e.target.closest('.proj').dataset.pid); });
+$('projGrid').addEventListener('submit', e => {
+  e.preventDefault();
+  const B = S.board, F = projForms.get(e.target.closest('.proj').dataset.pid), v = projValues(F), el = F.form.elements;
+  const bad = {
+    name: !v.name.trim() && 'Give it a name.',
+    repo: v.repo !== F.start.repo && v.repo.trim() && !Board.repoLink(v.repo) && 'Use owner/name, or a link that starts with https://',
+    progress: (el.progress.validity.badInput || v.progress < 0 || v.progress > 100) && 'Use a number from 0 to 100.',
+  };
+  for (const [n, text] of Object.entries(bad)) projBad(el[n], text);
+  const first = Object.keys(bad).find(n => bad[n]); if (first) return el[first].focus();
+
+  const changed = Object.fromEntries(Object.entries(v).filter(([n, x]) => !projSame(x, F.start[n]))), patch = Board.diff(F.before, changed);
+  const old = F.before.id, gone = old && !projGet(old);      // gone: taken off the shared board while the form was open
+  if (!old || gone) B.mine = Board.add(B.shared, B.mine, gone ? { ...F.before, ...patch } : v, Board.today());
+  // Edited against the board as it was when the form opened, so newer changes there still count.
+  else B.mine = Board.edit(F.shared.projects.some(p => p.id === old) ? F.shared : B.shared, B.mine, old, patch);
+  const id = old && !gone ? old : B.mine.added.at(-1).id;
+  projForms.delete(old); projSay(); save(); render(); projFocus(id);
+  const p = projGet(id), name = esc(p.name), { st, ow } = projView();
+  projCards.get(id)?.classList.add('flash');
+  if (!Board.matches(p, st, ow)) projSay(`Saved. The filter is hiding ${name}.`, 'Show all projects', () => { S.projView = { st: 'All', ow: 'All' }; save(); renderProjects(); projFocus(id); });
+  else if (gone) projSay(`${name} was taken off the shared board while you were editing it. It is back on ${projHere} with your changes.`);
+});
+$('projReload').addEventListener('click', async () => {
+  const b = $('projReload'), focused = document.activeElement === b, was = JSON.stringify(S.board.shared);
+  projSay(); b.disabled = true; b.textContent = 'Checking GitHub\u2026';
+  const check = syncBoard(); renderProjects();
+  const ok = await check, B = S.board;
+  b.disabled = false; b.textContent = 'Reload from GitHub'; if (focused && document.activeElement === document.body) b.focus({ preventScroll: true });
+  if (!B.shared) return;      // the panel already says so, with a button to try again
+  if (ok) projTell((JSON.stringify(B.shared) === was ? 'Nothing new on GitHub.' : 'Got the newest board from GitHub.') + (Board.pending(B.shared, B.mine, queuesHere()) ? ' Your own changes are still on top.' : ''));
+  else projTell(...(boardProblem === 'broken' ? ['GitHub answered, but projects.json has a mistake in it, so nothing changed here.', projLink('Fix it on GitHub')] : ['GitHub didn\u2019t answer, so nothing changed here. Check your internet and try again.']));
+});
+$('projExport').addEventListener('click', async () => {
+  const B = S.board, was = JSON.stringify(B.shared), had = Board.pending(B.shared, B.mine, queuesHere());
+  projSay();
+  let where;
+  try { where = await cc.exportBoard(boardFile()); }      // nothing may wait before this: a phone only allows it during the tap itself
+  catch (e) { return projSay('The file couldn\u2019t be saved. Try again.'); }
+  if (!where) return projSay('Export cancelled. Nothing changed.');
+  const done = `projects.json was ${/^(shared|saved)/.test(where) ? '' : 'saved to '}${esc(where)}, and copied too. Last step: open it on GitHub, paste over everything there, then commit.${projForms.size ? ' The form you have open is not in it yet.' : ''}`;
+  projSay(done, projLink('Open it on GitHub'));
+  const ok = await syncBoard();
+  if (JSON.stringify(B.shared) !== was) projTell(had && !Board.pending(B.shared, B.mine, queuesHere()) ? 'Your changes are on GitHub now.' : 'The shared board changed while you were exporting. Export again before you paste, so nobody\u2019s update is lost.');
+  else if (!ok) projTell(done + ' GitHub didn\u2019t answer just now, so reload and export again first if somebody else may have changed the board.', projLink('Open it on GitHub'));
+});
 
 /* ---------- render ---------- */
 const pct = a => a.length ? Math.round(a.filter(x => x.done).length / a.length * 100) : 0;

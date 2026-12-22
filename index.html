@@ -203,6 +203,105 @@ body.po #opener{display:none}
 @keyframes pop{to{transform:scale(1.15)}}
 @container (max-width:760px){.pods{grid-template-columns:minmax(0,1fr)}}
 
+/* ---- projects ---- */
+.jump{display:flex;gap:6px}
+.jump a{display:grid;place-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:10px;background:rgba(79,227,255,.08);color:var(--ink);font:600 15px "Chakra Petch",sans-serif;text-decoration:none;transition:background .2s,border-color .2s}
+.jump a:hover{background:rgba(79,227,255,.18);border-color:var(--cy)}
+.jump a:focus-visible,#projects a:focus-visible,#projects summary:focus-visible{outline:2px solid var(--cy);outline-offset:2px;border-radius:10px}
+#projects{overflow:clip}   /* with "hidden" the message below could not stay at the bottom of the screen */
+#projects .ph button{min-height:44px}
+#projMeta{flex:1 1 300px;margin:0;overflow-wrap:anywhere}
+#projMeta::before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:var(--dim)}
+#projMeta.ok::before{background:var(--ok)}#projMeta.warn::before{background:#ffc857}
+#projReload{min-width:164px}
+#projAdd,#projExport.due{color:var(--cy);border-color:var(--cy2)}
+.pfilt{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 18px;margin-bottom:14px}
+.pfilt[hidden]{display:none}
+.pfilt button{padding:0 11px}
+.pfilt b{margin-left:4px;font:600 14px "Chakra Petch",sans-serif;color:var(--cy)}
+.pfilt [aria-pressed=true] b{color:inherit}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));grid-auto-flow:dense;gap:12px}
+.pempty{grid-column:1/-1;padding:26px 12px;text-align:center;color:var(--dim)}
+.pempty p{margin:0 0 12px}.pempty button{color:var(--ink)}
+.proj{--c:var(--dim);position:relative;display:flex;flex-direction:column;gap:10px;border:1px solid var(--line);border-radius:14px;padding:14px;background:rgba(0,0,0,.25);overflow-wrap:anywhere}
+.proj::before{content:"";position:absolute;left:-1px;top:16px;bottom:16px;width:2px;border-radius:2px;background:var(--c);box-shadow:0 0 10px var(--c)}
+.proj.flash{animation:pflash 1.6s ease-out}
+@keyframes pflash{from{border-color:var(--cy);box-shadow:0 0 28px rgba(79,227,255,.5)}}
+.ptop{display:flex;align-items:flex-start;gap:8px}
+.ptop h3{flex:1;font-size:18px;line-height:1.3}
+.proj .quiet{min-height:44px;margin:-10px -10px -10px 0;padding:0 10px;flex:none;font-size:13px;background:none;border-color:transparent;color:var(--dim)}
+.proj .quiet:hover{color:var(--cy)}
+.pwho{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;margin-top:-4px;font-size:13px;color:var(--dim)}
+.pstat{padding:2px 8px;border-radius:20px;border:1px solid color-mix(in srgb,var(--c) 50%,transparent);font-size:12px;color:var(--c)}
+.prepo{margin:-12px -5px;padding:12px 5px;color:var(--dim)}
+.ptext{display:flex;flex-direction:column;gap:7px}
+.pline{display:flex;gap:10px;font-size:15px;line-height:1.45}
+.pline b{flex:0 0 48px;font:600 12px/1.8 "Chakra Petch",sans-serif;color:var(--dim)}
+.pline span{flex:1}
+.pline .none{color:var(--dim)}.pline .quiet{color:var(--cy)}
+.pline.stop{margin:0 -8px;padding:6px 7px;border:1px solid rgba(255,107,90,.4);border-radius:10px;background:rgba(255,107,90,.1)}
+.pline.stop b{color:var(--hot)}
+.pfoot{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:10px;margin-top:auto;font-size:12px;color:var(--dim)}
+.pfoot>span{min-width:9.6em;margin-right:72px;line-height:24px}
+.pmore{grid-column:1/-1;color:var(--ink)}
+.pmore summary{position:absolute;top:-10px;right:-10px;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px 0 10px;font-size:13px;color:var(--dim);cursor:pointer;list-style:none}
+.pmore summary::-webkit-details-marker{display:none}
+.pmore summary::after{content:"";width:6px;height:6px;margin-top:-3px;border:solid;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);transition:transform .2s}
+.pmore[open] summary::after{margin-top:3px;transform:rotate(-135deg)}
+.pgrid:has(.pmore[open],.pclash){align-items:start}
+.pmore summary:hover,.prepo:hover{color:var(--cy)}
+.pmore p{margin:10px 0 0;font-size:14px}
+.pmore .note{font-size:12px}
+.pnotes{white-space:pre-wrap}
+.pnotes:empty,.pmore .items:empty{display:none}
+.pmore .items{margin-top:6px;font-size:14px}
+.pmine{display:flex;align-items:center;gap:8px;margin-bottom:-6px;padding-top:8px;border-top:1px solid rgba(90,220,255,.12);font-size:13px;color:var(--dim)}
+.pmine span{flex:1}
+.pmine .quiet{margin:-6px -10px -6px 0;color:var(--cy)}
+.pclash{padding:10px 12px;border:1px solid rgba(255,200,87,.45);border-radius:10px;background:rgba(255,200,87,.08);font-size:14px}
+.pclash b{font-weight:600;color:#ffc857}
+.pclash p{margin:4px 0}.pclash span{color:var(--dim)}
+.pclash div{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.pclash button{flex:1 1 auto;font-size:14px}
+.proj.editing{grid-column:1/-1;border-color:var(--cy2);background:rgba(4,20,30,.75)}
+.proj.editing::before{display:none}
+.pform{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px 14px;outline:0}
+.pform h3{grid-column:1/-1;font-size:18px}
+.pform fieldset{border:0;margin:0;padding:0}
+.pf{grid-column:span 4;display:flex;flex-direction:column;gap:4px}
+.pf-status,.pf-progress{grid-column:span 3}.pf-owners,.pf-steps{grid-column:span 5}
+.pf label,.pf legend{padding:0;font-size:13px;color:var(--dim)}
+.pf select{padding-inline:8px}
+.pf .hint{font-size:12px;color:var(--dim)}
+.pf .bad{font-size:13px;color:var(--hot)}
+.pf .bad:empty{display:none}
+.pf [aria-invalid=true]{border-color:var(--hot)}
+.pchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.pchips label{display:flex;align-items:center;gap:7px;min-height:44px;padding:0 11px 0 9px;border:1px solid var(--line);border-radius:10px;font-size:14px;color:var(--ink);cursor:pointer}
+.pchips input{appearance:none;flex:none;width:18px;height:18px;min-height:0;padding:0;display:grid;place-items:center;border:2px solid var(--cy2);border-radius:5px}
+.pchips input:checked{background:var(--cy);border-color:var(--cy)}
+.pchips input:checked::after{content:"";width:5px;height:9px;border:solid #00202b;border-width:0 2px 2px 0;transform:rotate(45deg) translate(-1px,-1px)}
+.pchips label:has(:checked){border-color:var(--cy2);background:rgba(79,227,255,.14)}
+.pform ::placeholder{color:color-mix(in srgb,var(--dim) 78%,transparent);opacity:1}
+.pform:has([name=steps]:not(:placeholder-shown)) [name=progress]{opacity:.55}
+.pacts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
+.pacts [type=submit]{background:var(--cy);color:#00202b;border-color:var(--cy);font-weight:600;padding:0 22px}
+.pacts [type=submit]:hover{background:#8ff0ff}
+.pacts [data-premove]{margin-left:auto;background:none;border-color:transparent;color:var(--hot)}
+.pacts [data-premove].sure{background:var(--hot);border-color:var(--hot);color:#1f0500;font-weight:600}
+.pnote{position:sticky;bottom:max(12px,env(safe-area-inset-bottom));z-index:2;display:flex;align-items:flex-start;gap:6px;font-size:15px}
+.pnote.on{margin-top:14px;padding:8px 4px 8px 16px;border:1px solid var(--cy2);border-radius:12px;background:#04141e;box-shadow:0 0 24px rgba(79,227,255,.25)}
+#projNote{flex:1;align-self:center;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;overflow-wrap:anywhere}
+#projNote span{flex:1 1 230px}
+#projNote a,#projNote button{display:grid;place-items:center;min-height:44px;padding:0 14px;border:1px solid var(--cy2);border-radius:10px;background:rgba(79,227,255,.08);color:var(--cy);text-decoration:none}
+@container (max-width:980px){#projects .ph h2{flex:1 0 auto}#projMeta{order:3;flex-basis:100%}.pf{grid-column:span 6}.pf-owners{grid-column:1/-1}}
+@container (max-width:860px){.jump{order:1;flex:1 1 100%}}
+@container (max-width:560px){.hright{flex:1 0 auto;justify-content:space-between}.jump a{flex:1}
+  #projAdd{order:1}#projReload,#projExport{order:2;flex:1 0 calc(50% - 4px);min-width:0;padding:0 4px}
+  .pfilt>.tabs{flex:1 1 100%;flex-wrap:nowrap;gap:4px}.pfilt button{flex:1 1 auto;min-width:36px;display:flex;flex-direction:column-reverse;align-items:center;justify-content:center;padding:4px 3px;font-size:12px;line-height:1.25}.pfilt b{margin:0;font-size:15px}
+  .proj{padding:12px;gap:9px}.ptop h3{font-size:17px}
+  .pf{grid-column:1/-1}.pchips{display:grid;grid-template-columns:1fr 1fr}.pacts button{flex:1 0 40%}}
+
 /* ---- phone / browser version ---- */
 body.web #side,body.web #opener,body.web [data-autorun],body.web #startAll{display:none!important}
 body.web main{margin-right:0}
@@ -219,6 +318,7 @@ main{padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(48px,env(
 <main>
   <header>
     <div class="brand"><div class="dot"></div><h1>Command center</h1></div>
+    <nav class="jump" aria-label="Sections"><a href="#projects">Projects</a><a href="#office">Agents</a><a href="#lists">Today</a></nav>
     <div class="hright"><button type="button" id="briefBtn">Brief me</button><div><div id="clock">--:--</div><div id="date"></div></div></div>
   </header>
 
@@ -256,7 +356,31 @@ main{padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(48px,env(
 
   <div class="grid">
     <section class="panel full" id="projects">
-      <div class="ph"><h2>Projects</h2></div>
+      <div class="ph">
+        <h2>Projects</h2>
+        <p class="note" id="projMeta" aria-live="polite"></p>
+        <button type="button" id="projReload">Reload from GitHub</button>
+        <button type="button" id="projExport">Export projects.json</button>
+        <button type="button" id="projAdd">Add project</button>
+      </div>
+      <div class="pfilt" id="projFilt">
+        <div class="tabs" id="projStatus" role="group" aria-label="Show by status">
+          <button type="button" data-st="All" aria-pressed="false">All<b></b></button>
+          <button type="button" data-st="In Progress" aria-pressed="false">In Progress<b></b></button>
+          <button type="button" data-st="Blocked" aria-pressed="false">Blocked<b></b></button>
+          <button type="button" data-st="Automated" aria-pressed="false">Automated<b></b></button>
+          <button type="button" data-st="Queued" aria-pressed="false">Queued<b></b></button>
+        </div>
+        <div class="tabs" id="projOwner" role="group" aria-label="Show by owner">
+          <button type="button" data-ow="All" aria-pressed="false">Everyone<b></b></button>
+          <button type="button" data-ow="Claude" aria-pressed="false">Claude<b></b></button>
+          <button type="button" data-ow="ChatGPT" aria-pressed="false">ChatGPT<b></b></button>
+          <button type="button" data-ow="Jarvis" aria-pressed="false">Jarvis<b></b></button>
+          <button type="button" data-ow="Timothy" aria-pressed="false">Timothy<b></b></button>
+        </div>
+      </div>
+      <ul class="pgrid" id="projGrid" role="list"></ul>
+      <div class="pnote"><div id="projNote" aria-live="polite"></div><button type="button" class="x" id="projHush" aria-label="Close this message" hidden>&times;</button></div>
     </section>
 
     <section class="panel" id="weather">
