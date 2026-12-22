@@ -121,14 +121,15 @@ const projTell = (...message) => { if (!projNext) projSay(...message); };
 
 // Where the board on screen came from, how old it is, and how much is only on this device.
 function projMeta(n) {
-  const { shared, from, at } = S.board, github = from === 'GitHub', copy = github ? 'the copy from ' + projTime(at) : 'the copy that came with this ' + (WEB ? 'page' : 'app');
-  const day = Board.day(shared.updated);
+  const { shared, mine, from, at } = S.board, github = from === 'GitHub', copy = github ? 'the copy from ' + projTime(at) : 'the copy that came with this ' + (WEB ? 'page' : 'app');
+  const day = Board.day(shared.updated), off = mine.removed.filter(id => shared.projects.some(p => p.id === id)).length;
   return [
     boardProblem === 'offline' ? 'Can\u2019t reach GitHub, so this is ' + copy
       : boardProblem ? projLink('projects.json on GitHub') + ' has a mistake in it, so this is ' + (github ? 'the last good copy, from ' + projTime(at) : copy)
       : github ? 'From GitHub, checked ' + projTime(at) : 'This is ' + copy,
     (day || shared.updatedBy) && 'updated' + (day ? ' ' + projDay(day) : '') + (shared.updatedBy ? ' by ' + esc(shared.updatedBy) : ''),
     n && (n === 1 ? '1 change is' : n + ' changes are') + ' only on ' + projHere,
+    off && (off === 1 ? '1 project' : off + ' projects') + ' removed here <button type="button" data-pback>Put back</button>',
   ].filter(Boolean).join(' \u00b7 ');
 }
 
@@ -304,6 +305,7 @@ $('projects').addEventListener('click', e => {
   else if ('pgo' in d) { const go = projNext; projSay(); go(); }
   else if (b.id === 'projHush') projSay();
   else if ('pretry' in d) $('projReload').click();
+  else if ('pback' in d) { projSet({ ...mine, removed: [] }); projSay('Every project is back.'); $('projAdd').focus({ preventScroll: true }); }
 });
 $('projGrid').addEventListener('change', e => {
   const n = e.target.dataset.step; if (n === undefined) return;
@@ -352,7 +354,7 @@ $('projExport').addEventListener('click', async () => {
   try { where = await cc.exportBoard(boardFile()); }      // nothing may wait before this: a phone only allows it during the tap itself
   catch (e) { return projSay('The file couldn\u2019t be saved. Try again.'); }
   if (!where) return projSay('Export cancelled. Nothing changed.');
-  const done = `projects.json was ${/^(shared|saved)/.test(where) ? '' : 'saved to '}${esc(where)}, and copied too. Last step: open it on GitHub, paste over everything there, then commit.${projForms.size ? ' The form you have open is not in it yet.' : ''}`;
+  const done = `projects.json was ${/^(shared|saved)/.test(where) ? '' : 'saved to '}${esc(where)}, and copied too. ${had ? 'Last step: open it on GitHub, paste over everything there, then commit.' : 'You have no changes of your own, so GitHub doesn\u2019t need it.'}${projForms.size ? ' The form you have open is not in it yet.' : ''}`;
   projSay(done, projLink('Open it on GitHub'));
   const ok = await syncBoard();
   if (JSON.stringify(B.shared) !== was) projTell(had && !Board.pending(B.shared, B.mine, queuesHere()) ? 'Your changes are on GitHub now.' : 'The shared board changed while you were exporting. Export again before you paste, so nobody\u2019s update is lost.');
