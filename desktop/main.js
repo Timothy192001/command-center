@@ -31,7 +31,7 @@ function createWindow() {
     height: 1000,
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: "#03080d",
+    backgroundColor: "#02040a",
     title: "Command Center",
     autoHideMenuBar: true,
     webPreferences: {
@@ -57,8 +57,9 @@ app.whenReady().then(() => {
   // AI sites may ask for the mic or notifications; only allow clipboard + notifications quietly.
   ai.setPermissionRequestHandler((_wc, perm, cb) => cb(["clipboard-sanitized-write", "clipboard-read", "notifications", "fullscreen"].includes(perm)));
 
-  // The dashboard window may use your location for the weather.
-  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === "geolocation"));
+  // The dashboard window may use your location for the weather, and the microphone (never the camera) to hear you.
+  const justSound = (types) => types?.length === 1 && types[0] === "audio";
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, details) => cb(perm === "geolocation" || (perm === "media" && justSound(details.mediaTypes))));
 
   createWindow();
   app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && createWindow());

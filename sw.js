@@ -2,8 +2,12 @@
 // Publishing swaps the name below for a fingerprint of the app's files. A new name means fresh
 // saved copies here, and tells an app that was left open that there is a new version (see web.js).
 const VERSION = 'cc-dev';
-const FILES = ['./', 'index.html', 'app.js', 'board.js', 'web.js', 'projects.json', 'manifest.json', 'three.min.js', 'icon-192.png', 'icon-512.png'];
-const STEADY = /\/(three\.min\.js|icon-\d+\.png)$/;   // big and hardly ever change: saved copy first, refreshed behind it
+const FILES = [
+  './', 'index.html', 'app.css', 'web.js', 'board.js', 'crew.js', 'jarvis.js', 'ai.js', 'voice.js', 'neural.js', 'orb.js', 'office.js', 'app.js', 'hud.js',
+  'projects.json', 'manifest.json', 'three.min.js', 'fonts/jetbrains-mono.woff2', 'icon-192.png', 'icon-512.png',
+];
+const STEADY = /\/(three\.min\.js|jetbrains-mono\.woff2|icon-\d+\.png)$/;   // big and hardly ever change: saved copy first, refreshed behind it
+const EXTRA = /\.woff2$/;                             // the app looks better with it and works without it
 const PATIENCE = 4000;                                // how long the network gets before the saved copy steps in
 
 // One address per file: without ?anything, and the same for the page with or without index.html.
@@ -28,11 +32,14 @@ async function keep(url, res) {
   return true;
 }
 
-self.addEventListener('install', e => e.waitUntil(Promise.all(FILES.map(async f => {
+async function fetchFor(f) {
   const res = await newest(f);
   // Some hosts send index.html on to ./, which is in the list anyway. Anything else missing: don't switch over, try again later.
   if (!await keep(address(f), res) && !res.redirected) throw new Error(`${f}: ${res.status}`);
-})).then(() => self.skipWaiting())));
+}
+// A file it can do without gets a moment, and is saved another time if that is not enough.
+const orNot = f => Promise.race([fetchFor(f).catch(() => {}), new Promise(r => setTimeout(r, PATIENCE / 2))]);
+self.addEventListener('install', e => e.waitUntil(Promise.all(FILES.map(f => EXTRA.test(f) ? orNot(f) : fetchFor(f))).then(() => self.skipWaiting())));
 
 self.addEventListener('activate', e => e.waitUntil((async () => {
   // Other sites can share this origin, so only this app's own old copies go.
