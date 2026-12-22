@@ -228,7 +228,8 @@ function checkBoard(file, name = file) {
     if (!isBlock(a)) return error(name, line, `agent ${n + 1} should be a block like { "id": "...", "status": "working", "now": "..." }, but it is ${quote(a)}.`);
     const who = `agent ${n + 1} (${a.name || a.id || 'no name'})`;
     checkId(a, at, who, agents, 'agent');
-    for (const f of ['name', 'runsOn', 'role', 'status', 'now', 'review', 'updated']) checkText(a, at, who, f);
+    for (const f of ['name', 'runsOn', 'office', 'role', 'status', 'now', 'review', 'updated']) checkText(a, at, who, f);
+    if (typeof a.office === 'string' && a.office && !Crew.OFFICES.some(o => o.id === a.office)) warn(name, lineIn('office'), `${who}: there is no office ${quote(a.office)}, so it sits where it would without that. The offices are ${Crew.OFFICES.map(o => o.id).join(', ')}.`);
     if (typeof a.status === 'string' && a.status && !Board.AGENT_STATUSES.includes(a.status)) {
       const meant = Board.read({ projects: [], agents: [{ id: 'x', status: a.status }] }).agents[0].status;
       warn(name, lineIn('status'), `${who}: the status ${quote(a.status)} should be ${meant ? `written "${meant}"` : `one of ${Board.AGENT_STATUSES.join(', ')}, or empty to let its queue and projects say it`}.`);

@@ -259,6 +259,19 @@ describe('the three lists of projects', () => {
 });
 
 /* ---------- orders ---------- */
+describe('the three offices', () => {
+  const NAMED = { chatgpt: ['chatgpt', 'chat gpt', 'ChatGPT'], claude: ['claude', 'Claude'], grok: ['grok', 'Grok', 'Jarvis'] };
+  test('"open the Claude office" goes there and says how things stand in it', () => {
+    for (const [id, names] of Object.entries(NAMED)) for (const n of names) for (const text of [`open the ${n} office`, `show me the ${n} office`, `take me to the ${n} office please`]) { const a = say(text); deepEqual(a.run, { type: 'office', id }, text); match(a.text, /office/i); }
+  });
+  test('"who is in the Claude office" is answered, with a button that opens it', () => {
+    for (const [id, names] of Object.entries(NAMED)) for (const n of names) for (const text of [`who is in the ${n} office`, `what is the ${n} office working on`, `what's happening in the ${n} office`]) {
+      const a = say(text); equal(a.run, null, text); ok(a.actions.some(x => x.do.type === 'office' && x.do.id === id), text); for (const r of CTX.robots.filter(r => r.office === id)) ok(a.text.includes(r.name.split(' / ')[0]) || /everyone|more/i.test(a.text) || (r.id === 'jarvis' && /\bI(?:\u2019m| am| )/.test(a.text)), `${text}: ${r.name} is missing in ${a.text}`);
+    }
+  });
+  test('the office as a whole and the robots themselves still open as before', () => { deepEqual(say('open the office').run, { type: 'page', id: 'office' }); equal(say('open claude max').run.type, 'robot'); });
+});
+
 describe('orders, and what they carry out', () => {
   const voice = set => ({ type: 'voice', set }), motion = set => ({ type: 'motion', set }), add = (list, text) => ({ type: 'add', list, text }), page = id => ({ type: 'page', id }), part = id => ({ type: 'section', id });
   const RUN = [
@@ -268,7 +281,7 @@ describe('orders, and what they carry out', () => {
     ['add fix the login to claude\'s queue', { type: 'queue', to: 'claude', text: 'Fix the login' }], ['put write the release notes in chat gbt\'s queue', { type: 'queue', to: 'gpt', text: 'Write the release notes' }], ['add test the new build to clawed\'s queue', { type: 'queue', to: 'claude', text: 'Test the new build' }], ['queue up a playtest for grok', { type: 'queue', to: 'grok', text: 'A playtest' }],
     ['mute', voice({ mute: true })], ['unmute', voice({ mute: false })], ['speak slower', voice({ rate: .85 })], ['you\'re talking too fast', voice({ rate: .85 })], ['can you speak a little faster', voice({ rate: 1.15 })], ['normal speed', voice({ rate: 1 })],
     ['pause motion', motion({ pause: true })], ['freeze the constellation', motion({ pause: true })], ['resume motion', motion({ pause: false })], ['reverse the direction', motion({ reverse: true })], ['start panning', motion({ pan: true })], ['stop panning', motion({ pan: false })],
-    ['open the office', page('office')], ['go to the office', page('office')], ['show me my projects', page('projects')], ['back to the front screen', page('neural')], ['go home', page('neural')], ['open the systems panel', { type: 'systems' }], ['open settings', { type: 'settings' }], ['scroll to weather', part('weather')], ['show me my list', part('lists')], ['open the office and tell me who is working', page('office')],
+    ['open the office', page('office')], ['open the Claude office', { type: 'office', id: 'claude' }], ['show me the ChatGPT office', { type: 'office', id: 'chatgpt' }], ['go to the grok office', { type: 'office', id: 'grok' }], ['go to the office', page('office')], ['show me my projects', page('projects')], ['back to the front screen', page('neural')], ['go home', page('neural')], ['open the systems panel', { type: 'systems' }], ['open settings', { type: 'settings' }], ['scroll to weather', part('weather')], ['show me my list', part('lists')], ['open the office and tell me who is working', page('office')],
     ['open lantern tales', { type: 'project', id: 'lantern-tales' }], ['show me the quant', { type: 'robot', id: 'quant' }], ['open game forge', { type: 'domain', id: 'game-forge' }], ['show me what needs me', { type: 'triage', id: 'review' }], ['refresh the board', { type: 'refresh' }], ['reload', { type: 'refresh' }], ['stop', { type: 'hush' }], ['goodbye', { type: 'close' }],
   ];
   for (const [text, run] of RUN) test(`${text} -> ${JSON.stringify(run)}`, () => deepEqual(say(text).run, run));

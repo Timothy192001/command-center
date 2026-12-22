@@ -85,7 +85,9 @@ const site = http.createServer((req, res) => {
 
     await check('the office has its ten robots, and they answer', async () => {
       await tap('#nav [data-goto=office]');
-      await until('the office is drawn', () => js(`return Hud.page === 'office' && Hud.scenes.office.stats().robots === 10 && document.querySelectorAll('#rlabels [data-robot]').length === 10`));
+      await until('the office is drawn', () => js(`return Hud.page === 'office' && Hud.scenes.office.stats().robots === 10 && Hud.scenes.office.stats().offices === 3 && document.querySelectorAll('#rlabels [data-office]').length === 3 && document.querySelectorAll('#rlabels [data-robot]').length === 10`));
+      await js(`document.querySelector('#rlabels [data-office=grok]').click()`);
+      await until('the Grok office opens', () => js(`return document.getElementById('shTitle').innerText.toUpperCase() === 'GROK OFFICE' && document.querySelectorAll('#shBody .desk').length === 4`));
       await js(`Hud.act({ type: 'robot', id: 'claude' })`);
       await js(`document.getElementById('shText').value = 'what are you working on'; document.getElementById('shAsk').requestSubmit()`);
       await until('it answers', () => js(`return document.getElementById('shBody').innerText.includes('what are you working on') && document.querySelectorAll('#shBody .log p, #shBody .log > *').length >= 2`));

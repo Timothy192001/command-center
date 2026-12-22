@@ -699,6 +699,30 @@ check('every AI has a robot in the office that does what the board says, also wh
   await expect(t.$('#teamLine')).toContainText(count(POSTED)[0] + ' working');
 });
 
+// The sign on the wall of an office leads to everybody in it, and to somebody to ask. The same without 3D.
+check('the ChatGPT, the Claude and the Grok office show who sits there and what each of them works on', { board: POSTED }, async t => {
+  await t.open('GitHub', '#office');
+  const list = Crew.offices(Crew.robots(worldOf(POSTED))), sign = id => t.$(`#rlabels [data-office="${id}"]`);
+  await expect(t.$('#rlabels [data-office]')).toHaveCount(3);
+  assert.deepEqual(list.map(o => o.label), ['CHATGPT OFFICE', 'CLAUDE OFFICE', 'GROK OFFICE']);
+  for (const o of list) {
+    await expect(sign(o.id)).toContainText(o.label); await expect(sign(o.id)).toContainText(o.line);
+    await t.press(`#rlabels [data-office="${o.id}"]`);
+    await expect(t.$('#shTitle')).toHaveText(o.label);
+    await expect(t.$('#shBody .desk')).toHaveCount(o.robots.length);
+    for (const r of o.robots) { const desk = t.$(`#shBody [data-go="robot:${r.id}"]`); await expect(desk).toContainText(r.name); for (const x of r.live.slice(0, 4)) await expect(desk).toContainText(x.title); if (r.review.length) await expect(desk).toContainText(r.review[0].text); }
+    await expect(t.$('#shText')).toHaveAttribute('placeholder', 'Ask ' + o.robots[0].name);
+    await CLOSED(t);
+  }
+  await t.press('#rlabels [data-office="claude"]');
+  await t.$('#shText').fill('what are you working on?'); await t.press('#shAsk [type=submit]');
+  await expect(t.$('#shBody .log p').first()).toHaveText('what are you working on?');
+  await expect(t.$('#shBody .log p')).toHaveCount(2);
+  await t.press('#shBody [data-go="robot:quant"]');
+  await expect(t.$('#shTitle')).toHaveText('Quant'); await expect(t.$('#shSub')).toContainText('Claude Office');
+  await CLOSED(t);
+});
+
 check('tapping a robot shows what it is doing, and it answers questions about itself', { board: POSTED }, async t => {
   await t.open('GitHub', '#office');
   const robots = Crew.robots(worldOf(POSTED)), log = t.$('#shBody .log p');
