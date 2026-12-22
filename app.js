@@ -776,7 +776,7 @@ const SCENE = `<svg class="scene" viewBox="0 0 240 150" aria-hidden="true">
     <g clip-path="url(#clipS)"><g class="code">
       <rect x="140" y="58" width="40" height="3"/><rect x="146" y="66" width="48" height="3"/><rect x="146" y="74" width="30" height="3"/><rect x="140" y="82" width="44" height="3"/><rect x="146" y="90" width="36" height="3"/><rect x="140" y="98" width="46" height="3"/><rect x="146" y="106" width="28" height="3"/>
     </g></g></g>
-  <text class="zz" x="96" y="38" fill="var(--c)" font-size="14" font-family="Chakra Petch">z z</text>
+  <text class="zz" x="96" y="38" fill="var(--c)" font-size="14" font-family="Chakra Petch,sans-serif">z z</text>
   <g class="yay" fill="var(--c)"><circle cx="112" cy="40" r="3"/><circle cx="40" cy="36" r="2.5"/><circle cx="104" cy="22" r="2"/><circle cx="30" cy="58" r="2"/></g>
 </svg>`;
 
