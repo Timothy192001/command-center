@@ -450,6 +450,7 @@ body.po #sheet.side{right:calc(var(--pw) + 20px)}
 #tele,#dock,.over,.hint,.wrap{transition:opacity .35s}
 main:has(~#voice[open]) :is(#tele,#dock,#systems,.over,.hint,.wrap){opacity:0}
 .vtop{width:100%;display:flex;align-items:center;justify-content:space-between;font-size:11px;letter-spacing:.07em}
+.vtop .x{font-size:20px;letter-spacing:0}#voice:focus,#shTitle:focus{outline:0}
 .vtop [aria-pressed=true]{color:var(--hot);border-color:var(--hot)}
 .vorb{position:relative;height:100%;aspect-ratio:1;max-width:100%;max-height:min(52vh,460px);align-self:center;cursor:pointer}
 .vorb canvas{position:absolute;inset:0;width:100%;height:100%;display:block}

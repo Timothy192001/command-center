@@ -100,7 +100,7 @@ const gist = d => d.live ? plural(d.live, 'job') + ' running now' : d.review ? p
 // The part of the scenes that nothing covers, so that they can put themselves in the middle of it.
 function frame() {
   const box = { top: $('tele').offsetHeight - 12, right: wide() && main.classList.contains('sys') ? 292 : 0, bottom: $('dock').offsetHeight - 16, left: 0 };
-  if (!$('hint').hidden && !$('hint').classList.contains('gone')) box.bottom += wide() ? 34 : 20;
+  if (!$('hint').hidden && !$('hint').classList.contains('gone')) box.bottom += 34;
   if (sheet.open && !sheet.classList.contains('out')) {
     if (sheet.classList.contains('side')) box.right = Math.max(box.right, sheet.offsetWidth + 40); else box.bottom = Math.max(box.bottom, sheet.offsetHeight + 6);
   }
@@ -115,6 +115,7 @@ new ResizeObserver(() => {
   const w = main.clientWidth; if (!w || document.body.classList.contains('typing')) return;
   if (was && (was >= 900) !== wide()) drawer(wide() && S().hud.systems !== false, false);
   if (w !== was) pager.scrollTo({ left: pageOf(page).offsetLeft, behavior: 'instant' });
+  if (w !== was) invite();
   was = w; frame(); neural?.resize(); office?.resize();
 }).observe(main);
 document.addEventListener('visibilitychange', engines);
@@ -222,7 +223,7 @@ function openSheet(s) {
   fill(); $('shBody').scrollTop = 0;
   const side = sheet.open ? sheet.classList.contains('side') : wide();
   sheet.classList.toggle('side', side); main.classList.toggle('beside', side);
-  if (!sheet.open) if (side) sheet.show(); else sheet.showModal();
+  if (!sheet.open) { if (side) sheet.show(); else sheet.showModal(); $('shTitle').focus({ preventScroll: true }); }      // the title is read out first
   frame();
 }
 function fill() {
@@ -451,7 +452,8 @@ function openVoice(text) {
   voice.unlock(); closeDrawer();
   if (sheet.open) { sheet.classList.remove('out'); sheet.close(); }
   if (!voiceBox.open) {
-    voiceBox.showModal();
+    const keys = document.activeElement?.matches(':focus-visible');
+    voiceBox.showModal(); (keys ? $('vMic') : voiceBox).focus({ preventScroll: true });
     if (orb === undefined) { orb = make(() => Orb.mount($('orbCv'), { reduce: STILL })); if (!orb) $('vOrb').classList.add('flat'); } else orb?.resize();
     put($('vYou'), ''); put($('vSays'), ''); buttons($('vActs'), STARTERS);
     engines(); mooded();
@@ -527,7 +529,8 @@ $('cmdForm').addEventListener('submit', e => {
   e.preventDefault(); const text = $('prompt').value.trim(); if (!text || $('target').value !== 'jarvis') return;
   $('prompt').value = ''; respond(text, inDock, false);
 });
-$('target').addEventListener('change', () => { const to = $('target').value; $('ctxBox').hidden = to === 'jarvis'; $('prompt').placeholder = to === 'jarvis' ? 'ask or tell jarvis anything' : 'write to ' + (App.AGENTS[to]?.name || 'all three').toLowerCase(); });
+const invite = () => { const to = $('target').value; $('prompt').placeholder = to !== 'jarvis' ? 'write to ' + (App.AGENTS[to]?.name || 'all three').toLowerCase() : main.clientWidth < 380 ? 'ask jarvis' : 'ask or tell jarvis anything'; };
+$('target').addEventListener('change', () => { $('ctxBox').hidden = $('target').value === 'jarvis'; invite(); });
 $('answerClose').addEventListener('click', () => { quiet(); App.reply(''); $('prompt').focus(); });
 
 async function speakBrief() {

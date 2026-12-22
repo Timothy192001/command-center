@@ -225,7 +225,7 @@
 <!-- Slides up for a domain, a robot, a priority list or the settings. hud.js fills it in. -->
 <dialog id="sheet" aria-labelledby="shTitle">
   <div class="grip" id="grip"><i></i></div>
-  <header class="shhead"><div><h2 id="shTitle"></h2><p id="shSub"></p></div><button type="button" class="x" id="shClose" aria-label="Close">&times;</button></header>
+  <header class="shhead"><div><h2 id="shTitle" tabindex="-1"></h2><p id="shSub"></p></div><button type="button" class="x" id="shClose" aria-label="Close">&times;</button></header>
   <div class="shbody" id="shBody"></div>
   <form class="shask" id="shAsk" hidden>
     <input id="shText" autocomplete="off" enterkeyhint="send"><button type="button" class="mic" id="shMic" aria-label="Ask by voice"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button><button type="submit" aria-label="Ask">&#10148;</button>
@@ -233,7 +233,7 @@
 </dialog>
 
 <!-- Jarvis voice mode -->
-<dialog id="voice" aria-label="Jarvis voice" data-mood="idle">
+<dialog id="voice" tabindex="-1" aria-label="Jarvis voice" data-mood="idle">
   <header class="vtop"><p class="tstate" id="vState" data-mood="idle"><i></i><b id="vWord" role="status">STANDING BY</b></p>
     <div class="row"><button type="button" id="vMute" aria-pressed="false">MUTE</button><button type="button" id="vSet">VOICE</button><button type="button" class="x" id="vClose" aria-label="Close voice mode">&times;</button></div></header>
   <div class="vorb" id="vOrb"><canvas id="orbCv" aria-hidden="true"></canvas></div>
