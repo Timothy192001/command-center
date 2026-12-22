@@ -1,7 +1,22 @@
 // Jarvis's own brain. He understands what Timothy says or types and answers from the live dashboard, at once and
-// without internet. He makes nothing up: every fact comes from ctx, the dashboard as app.js hands it over, and what
+// without internet. He makes nothing up: every fact comes from ctx, the dashboard as the page hands it over, and what
 // it does not say he says he does not know. Open questions he offers to pass on to one of the big AIs.
-//   Jarvis.answer('what needs my review', ctx) -> { intent, known, text, say, actions, run, about }
+//   Jarvis.answer(text, ctx)           -> { intent, known, text, say, actions: [{ label, do }], run, about }
+//   Jarvis.ask(robotId, text, ctx)     -> the same, answered by that robot about itself
+//   Jarvis.brief(ctx)                  -> { text, say, parts: [{ id, text }] }
+//   Jarvis.system(ctx, robotId)        -> what a real AI is told before a question; Jarvis.prompt(text, ctx, robotId, withContext) -> a question to paste
+//   Jarvis.speakable(text)             -> the text the way a voice should say it
+// known: false means that a real AI should answer. say: the text for a voice, empty when he should stay silent.
+// about: what it was about. Hand it back as ctx.last with the next question, so that "open it" and "why?" work.
+// ctx: { now: Date, name, llm: true when a real AI answers open questions, last,
+//   projects, robots, triage, domains, systems: from board.js and crew.js, board: { updated, updatedBy, from, at, problem: '' | 'offline' | 'broken' },
+//   lists: { daily: [{ id, t, done }], weekly, monthly }, emails: [{ id, from, sub, p: 'h' | 'm' | 'l' }], voice: { mute, rate },
+//   weather: null | { place, at, temp, feels, hum, cond, wind, windDir, rain, days: [{ date, hi, lo, cond, rain }], hours: [{ at, temp, cond, rain }], sunrise, sunset } }
+// Anything in it may be missing.
+// do and run, what a button does and what is done at once (never send or start, because a phone only opens another app from a tap):
+//   { type: 'page', id: 'neural' | 'office' | 'projects' }, { type: 'section', id: 'triage' | 'projects' | 'weather' | 'lists' | 'mail' | 'ai' }, { type: 'triage', id: 'review' | 'running' | 'ready' },
+//   { type: 'project' | 'robot' | 'domain', id }, { type: 'systems' | 'settings' | 'brief' | 'refresh' | 'hush' | 'close' }, { type: 'send', to: 'grok' | 'gpt' | 'claude' | 'all', text }, { type: 'start', to },
+//   { type: 'queue', to, text }, { type: 'add', list, text }, { type: 'tick', list, id }, { type: 'voice', set: { mute, rate } }, { type: 'motion', set: { pan, pause, reverse } }
 // There is no page, storage or network code in this file, so tests/ can run it in Node as well.
 (root => {
   /* ---------- plain text ---------- */
@@ -12,12 +27,16 @@
   const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
   const TAG = /<\/?[a-z!][^<>]{0,300}>/gi, HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]+|\p{Cs}/gu;
   // The board, a microphone or a paste can hold anything. This makes one plain line of it: no tags, no invisible marks, not endless.
+  const TIDY = /^(?:[!-;=?-~\u00a1-\u00ac\u00ae-\u02ff\u2010-\u2027] ?)*$/;      // most lines are fine as they are, and checking that is quick
   const line = (v, max = 160) => {
-    const s = str(v).slice(0, max * 3 + 60).replace(TAG, ' ').replace(HIDDEN, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+    const as = str(v); if (as.length <= max && TIDY.test(as) && !as.endsWith(' ')) return as;
+    const s = as.slice(0, max * 3 + 60).replace(TAG, ' ').replace(HIDDEN, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
     return s.length > max ? s.slice(0, max).replace(/\s+\S*$/, '').replace(/[\s,;:.\u2026-]+$/, '') + '\u2026' : s;
   };
   const set = s => new Set(s.trim().split(/\s+/));
   // A number that is the same every time for the same words, so the wording can vary without being random.
+  // Remembers what a function made of a short text. The names on the board come back at every question, and working them out is most of the time an answer takes.
+  const remember = f => { const known = new Map(); return x => { if (x.length > 160) return f(x); let y = known.get(x); if (y === undefined) { if (known.size > 5000) known.clear(); known.set(x, y = f(x)); } return y; }; };
   const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 
   /* ---------- words ---------- */
@@ -26,7 +45,7 @@
     |heres here's=here is|he's=he is|she's=she is|lets let's=let us|im i'm=i am|ive i've=i have|i'd=i would|i'll=i will|youre you're=you are|youve you've=you have|you'll youll=you will|you'd=you would|we're=we are
     |weve we've=we have|we'll=we will|theyre they're=they are|theyve they've=they have|whatre what're=what are|what'd=what did|dont don't=do not|doesnt doesn't=does not|didnt didn't=did not|cant can't cannot=can not
     |wont won't=will not|isnt isn't=is not|arent aren't=are not|wasnt wasn't=was not|havent haven't=have not|hasnt hasn't=has not|shouldnt shouldn't=should not|couldnt couldn't=could not|wouldnt wouldn't=would not
-    |aint ain't=is not|gonna=going to|wanna=want to|gotta=got to|gimme=give me|lemme=let me|whatcha=what are you|wassup sup=what is up|em 'em=them|u=you|ur=your|pls plz=please|thx=thanks|okay okey=ok|tonite=tonight
+    |aint ain't=is not|gonna=going to|wanna=want to|gotta=got to|gimme=give me|lemme=let me|whatcha=what are you|wassup sup=what is up|em 'em=them|u=you|ur=your|pls plz=please|thx=thanks|okay okey=ok|tonite tonights=tonight|todays=today|tomorrows=tomorrow|yesterdays=yesterday
     |tmrw tmr tommorow tommorrow tomorow=tomorrow|emails=email|mails=mail|e-mails=email`.split('|').flatMap(x => { const [from, to] = x.trim().split('='); return from.split(' ').map(f => [f, to]); }));
   const UNITS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
   const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
@@ -54,13 +73,13 @@
   }
   const FILLER = /\b(?:u+m+|u+h+m?|er|erm|h+m+|please|kindly|actually|basically|just|honestly|literally|you know|i mean|by the way|btw|real quick|quickly)\b/g;
   // What was said, written one way: small letters, no punctuation, short forms in full, numbers in digits, "version 68" as "v68".
-  function plain(text) {
+  const plain = remember(text => {
     let s = text.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '').replace(/[\u2018\u2019\u02bc\u00b4`]/g, "'");
     s = s.replace(/[a-z]+(?:['-][a-z]+)*/g, x => SHORT.get(x) || x.split('-').map(y => SHORT.get(y) || y.replace(/'s$/, '').replace(/'/g, '')).join(' '));
     s = s.replace(/(\d),(?=\d{3}(?!\d))/g, '$1').replace(/%/g, ' percent ').replace(/\.(?!\d)/g, ' ').replace(/(^|\D)\.(?=\d)/g, '$1 ').replace(/[^\p{L}\p{N}.]+/gu, ' ').trim();
     s = digits(s.split(' ')).join(' ').replace(/\b(?!i a\b)[a-z](?: [a-z]\b)+/g, x => x.replace(/ /g, ''));      // "k j v" is kjv
     return s.replace(/\bv(?:ersion)? ?0*(?=\d)/g, 'v').replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
-  }
+  });
   // Different words for the same thing in names.
   const SAME = new Map(Object.entries({ ep: 'episode', eps: 'episode', episodes: 'episode', maths: 'math', site: 'website', webpage: 'website', homepage: 'website', application: 'app', apps: 'app', vid: 'video', vids: 'video', videos: 'video', gen: 'genesis', programme: 'program' }));
   const same = x => SAME.get(x) || x;
@@ -83,8 +102,8 @@
     return Math.min(3, last[b.length]);
   }
   // Roughly how a word sounds: "calshi" and "kalshi", "kwant" and "quant", "clawed" and "claude" come out the same.
-  const sound = x => x.replace(/ph/g, 'f').replace(/t?ch|sh/g, '*').replace(/gh/g, '').replace(/^kn/, 'n').replace(/^wr/, 'r').replace(/c(?=[eiy])|z/g, 's').replace(/ck|c/g, 'k').replace(/qu/g, 'kw').replace(/q/g, 'k').replace(/x/g, 'ks')
-    .replace(/w(?![aeiouy])/g, '').replace(/([aeiouy])w/g, '$1').replace(/(.)h/g, '$1').replace(/(.)[aeiouy]+/g, '$1').replace(/(.)[aeiouy]+/g, '$1').replace(/^[aeiouy]/, 'a').replace(/(.)\1+/g, '$1');
+  const sound = remember(x => x.replace(/ph/g, 'f').replace(/t?ch|sh/g, '*').replace(/gh/g, '').replace(/^kn/, 'n').replace(/^wr/, 'r').replace(/c(?=[eiy])|z/g, 's').replace(/ck|c/g, 'k').replace(/qu/g, 'kw').replace(/q/g, 'k').replace(/x/g, 'ks')
+    .replace(/w(?![aeiouy])/g, '').replace(/([aeiouy])w/g, '$1').replace(/(.)h/g, '$1').replace(/(.)[aeiouy]+/g, '$1').replace(/(.)[aeiouy]+/g, '$1').replace(/^[aeiouy]/, 'a').replace(/(.)\1+/g, '$1'));
   // Letters that a microphone mixes up in names such as KJV and GPT.
   const RHYME = ['bcdegptvz', 'ajkh', 'gj', 'mn', 'fs'];
   const letters = (a, b) => a.length === b.length && a.length > 2 && a.length < 6 && !/[aeiou\d]/.test(a + b) && [...a].every((x, i) => x === b[i] || RHYME.some(r => r.includes(x) && r.includes(b[i])));
@@ -142,7 +161,7 @@
   // "A, B and C", or "A, B and 5 more" when it gets long. Names that hold a comma or "and" themselves are kept apart with semicolons.
   function and(list, max = 5, word = 'and') {
     const shown = list.length > max ? [...list.slice(0, max - 1), `${count(list.length - max + 1)} more`] : list, gap = shown.length > 2 && shown.some(x => /,| and /.test(x)) ? '; ' : ', ';
-    return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(gap)}${gap === '; ' ? ';' : ''} ${word} ${shown[shown.length - 1]}`;
+    return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(gap)}${gap === '; ' ? ';' : shown.length === 2 && word === 'and' && shown.some(x => / and /.test(x)) ? ',' : ''} ${word} ${shown[shown.length - 1]}`;
   }
   const end = s => { s = s.replace(/[\s.,;:]+$/, ''); return s && !/[!?\u2026]$/.test(s) ? s + '.' : s; };
   const the = name => /^(?:the|a|an|my|our) /i.test(name) || !/\b(?:app|website|game|channel|shop|store|podcast|newsletter|dashboard|tracker|bot|tool|course|book|journal|planner|blog|portal|calendar|plugin|trailer|desk|studio|cortex|station)$/i.test(name) ? name : 'the ' + name;
@@ -153,7 +172,7 @@
     develop download draw email enter evaluate examine expand explain explore film find finish fix follow gather generate get give hire identify implement improve include install integrate introduce investigate invite join keep learn look make measure merge
     migrate move negotiate open optimise optimize organise organize paint pay pick pitch polish prepare propose prune publish put quiz read rebuild reduce refactor refine remove rename render repair replace reply reproduce resolve respond restore retry return rewrite rig sculpt
     sell send separate share shoot simplify solve sort start stop submit suggest summarise summarize take talk teach tell tidy train translate tune upload use validate verify visit write`);
-  const MAYBE = set('back backtest balance benchmark book check cut debug design document draft edit export file forecast import launch light list lock map model order outline pack plan playtest post price print prototype record release report research review run scan schedule score script set ship sketch split stream study swap test touch trim update upgrade watch wire work');
+  const MAYBE = set('back backtest balance benchmark book check cut debug design document draft edit export file forecast import launch light list lock map model order outline pack plan playtest post price print prototype record release report research review run scan schedule score script set ship sketch split stream study swap test touch trim update upgrade wash watch water wire work');
   const TWICE = set('cut get plan put rig run set ship split stop swap trim map scan prune');      // the last letter is said twice: planning
   const doing = v => (/e$/.test(v) && !/[eoy]e$/.test(v) ? v.slice(0, -1) : TWICE.has(v) ? v + v.slice(-1) : v) + 'ing';
   function order(title) {
@@ -275,14 +294,14 @@
     'content-studio': 'content studio|content|studio', comm: 'comm|comms|coms|communications|communication',
   };
   // Words of everyday questions. On their own they never point at a project, and they say nothing about what else was asked.
-  const COMMON = set(`a about above active actually after again against agent agents ahead ai ais all almost already alright also always am an and another any anybody anyone anything app apps are area around as asap ask asked asking assigned assistant assistants at attention available away awake
+  const COMMON = set(`a about above active actually after again against agent agents ahead ai ais all almost along already alright also always am an and another any anybody anyone anything app apps are area around as asap ask asked asking assigned assistant assistants at attention available away awake
     back be because been before behind being below best between big bit block blocked blocker blockers blocking blocks board both bring build building built busy but by call called came can card cease change changed check checking checked close closer closest code come comes coming complete completed completely completion could current currently cue
-    day days deadline deal describe detail details did do does doing done down due during each early either else end ended ending enough estimate estimated eta even evening ever every everybody everyone everything exactly exist explain
+    day days deadline deal describe desk desks detail details did do does doing done down due during each early either else end ended ending enough estimate estimated eta even evening ever every everybody everyone everything exactly exist explain
     far feel few figure fill final finally find fine finish finished finishing first focus for found free from full fully further furthest general get gets getting give given gives go goes going gone good got great guy guys
     had half handle handled handling happen happened happening happens has have having he hear held hello help her here hers hey hi him his hold holding holds home hope hour hours how i idea idle if important in info information inside instead into is issue issues it item items its
     job jobs just keep keeping kind know known last late lately later latest launch launched launching least left less let life like line list lists little live long longer look looking looks lot lots made main make makes making man many matter matters may maybe me mean means might mind minute minutes missing moment moments month months more most mostly move moved moves moving much must my myself
     name named names near nearest nearly need needed needs never new news next nice no nobody none not note notes nothing now number of off offline often ok old on once one ones online only onto open opened opening or order other others our ours out over overall overview own owned owner owners owns
-    page panel part parts pause percent percentage per person phase pick piece place plan plans plate point post posted posting posts pretty previous priority problem problems progress project projects properly provide pull push put queue queued queues question quick quickly quite
+    page panel part parts pause percent percentage per person phase pick piece place plan plans plate point post posted posting posts pretty previous priority problem problems progress progressing project projects properly provide pull push put queue queued queues question quick quickly quite
     reach read ready real really reason recent recently refresh regarding related release released remain remaining remains remember remind repo report reported reports repository responsible rest result results review reviewed reviewing reviews right robot robots role run running runs
     said same say saying says scheduled screen second section see seem seems seen send set settings she ship shipped shipping should show shown side since single sir sit situation small so some somebody someone something soon sort sorry speak spend stage stand standing standby stands start started starting state status stay step steps still stop stopped stopping stuck such summary supposed sure system systems
     take taken takes talk task tasks team tell than thank thanks that the their them then there these they thing things think this those though through till time times to today together told tomorrow tonight too took top touch toward track trouble try trying turn two type
@@ -299,7 +318,7 @@
     const add = (kind, id, name, forms) => {
       const item = { kind, id, name, parts: [] };
       for (const f of new Set(forms)) {
-        const list = plain(f).split(' ').filter(Boolean).slice(0, 12).map(same); if (!list.length) continue;
+        const list = plain(f).split(' ').filter(Boolean).slice(0, 30).map(same); if (!list.length) continue;
         const part = { size: list.length, all: 0, text: ` ${list.join(' ')} ` }, n = item.parts.push(part) - 1;
         list.forEach((x, i) => { const v = weigh(x, kind); part.all += v; if (!by.has(x)) by.set(x, []); by.get(x).push({ item, n, i, v }); });
       }
@@ -333,7 +352,7 @@
       const everyday = COMMON.has(x), two = i + 1 < said.length ? x + said[i + 1] : '';
       const take = (y, to) => { for (const [word, n] of like(y)) for (const e of by.get(word)) if (!kind || e.item.kind === kind) mark(e.item, e.n, e.i, e.v * n, i, to); };
       if (!everyday && !SMALL.has(x)) take(x, i);
-      if (two.length > 4 && two.length < 24 && !(everyday && COMMON.has(said[i + 1]))) take(two, i + 1);      // "fog line", "cal she"
+      if (two.length > 4 && two.length < 24 && !(everyday && COMMON.has(said[i + 1])) && (everyday || !like(x).length)) take(two, i + 1);      // "fog line", "cal she"
     });
     // A name that is there word for word counts in full, also when its words are everyday ones ("Open House").
     const text = ` ${said.join(' ')} `;
@@ -349,11 +368,12 @@
       item.parts.forEach((p, n) => { let v = 0; for (const x of g.parts[n].values()) v += x; cover = Math.max(cover, v / p.all); });
       return { kind: item.kind, id: item.id, name: item.name, score, cover, at: g.at };
     }).sort((a, b) => b.score - a.score || b.cover - a.cover);
-    const top = ranked[0]; if (!top) return null;
+    // The longer of two names wins when all of it was said: "Game Forge Website" is not Game Forge.
+    const first = ranked[0], top = first && (ranked.find(x => x.cover >= .95 && x.at.size > first.at.size && [...first.at.keys()].every(i => x.at.has(i))) || first); if (!top) return null;
     const shares = x => [...x.at.keys()].some(i => top.at.has(i)), inside = x => x.at.size < top.at.size && [...x.at.keys()].every(i => top.at.has(i)), whole = top.cover >= .95 ? .95 : top.cover >= .74 ? .74 : 0;
     const rest = said.filter((x, i) => !top.at.has(i)), other = ranked.find(x => !shares(x) && (x.cover >= .74 || x.score >= 1));
     return {
-      ...top, strong: top.cover >= .74, rivals: ranked.slice(1).filter(x => x.score >= top.score * .8 && x.cover >= whole && x.name !== top.name && shares(x) && !inside(x)), other,
+      ...top, strong: top.cover >= .74, rivals: ranked.filter(x => x !== top && x.score >= top.score * .8 && x.cover >= whole && x.name !== top.name && shares(x) && !inside(x)), other,
       rest: rest.join(' '), left: said.filter((x, i) => !top.at.has(i) && !(other && other.at.has(i)) && !COMMON.has(x) && !SMALL.has(x)),
     };
   }
@@ -440,7 +460,8 @@
       const people = p.owners.map(o => { const r = robotOf(w, o); return mine(w, o) ? 'you' : r ? who(w, r).I : o; }), list = [...new Set(people)], jobs = jobsOn(w, p), queued = hands(w, p).find(h => h.next.length);
       if (!list.length) return [`Nobody is down for ${the(p.short)} yet.`];
       list.sort((a, b) => (b === 'you') - (a === 'you') || (a === 'I') - (b === 'I'));
-      return [`${cap(and(list))} ${list.length > 1 || list[0] === 'you' ? 'are' : list[0] === 'I' ? 'am' : 'is'} on ${the(p.short)}. ${jobs || (queued ? `${cap(who(w, queued.r).have)} the next task queued: ${low(say(w, queued.next[0].title))}.` : '')}`];
+      const alone = queued && list.length === 1 && list[0] === who(w, queued.r).I && !who(w, queued.r).self;
+      return [`${cap(and(list))} ${list.length > 1 || list[0] === 'you' ? 'are' : list[0] === 'I' ? 'am' : 'is'} on ${the(p.short)}. ${jobs || (queued ? `${alone ? 'It has' : cap(who(w, queued.r).have)} the next task queued: ${low(say(w, queued.next[0].title))}.` : '')}`];
     },
     notes: (w, { p }) => p.notes ? [`On ${the(p.short)}: ${firstLines(say(w, p.notes))}`] : [`There are no notes on ${the(p.short)}. It ${stateOf(p)}.${p.next ? ' ' + nextUp(w, p) : ''}`],
     repo(w, { p }) {
@@ -512,8 +533,8 @@
   const waits = n => `${cap(some(n, 'task'))} ${n === 1 ? 'is' : 'are'} queued`;
   // One that never posted anything can only start when Timothy tells it how. Its Inspector (the sheet of a robot) has a button for that.
   const COPY = '\u201cCopy status instructions\u201d';
-  const howTo = (w, r) => who(w, r).self ? `Press ${COPY} in my Inspector and paste them to the assistant you use for this, and my desk will show what I am doing.` : `Its Inspector has a button, ${COPY}: paste those to that assistant, and its desk will show what it is doing.`;
-  const robotButtons = (w, r) => [go.robot(r), ...(r.key && r.next.length ? [go.start(r.key, r.name)] : [])];
+  const howTo = (w, r, its = 'Its') => who(w, r).self ? `My Inspector has a button, ${COPY}. Paste those to the assistant you use for this, and from then on my desk shows what I am doing.` : `${its} Inspector has a button, ${COPY}. Paste those to that assistant, and from then on its desk shows what it is doing.`;
+  const robotButtons = (w, r) => r.id === w.self && r.id !== 'jarvis' ? selfButtons(w, r) : [go.robot(r), ...(r.key && r.next.length ? [go.start(r.key, r.name)] : [])];
   const ROBOT = {
     robot(w, { r }) {
       const more = [];
@@ -532,13 +553,14 @@
     'robot-stuck'(w, { r, q = '' }) {
       const it = who(w, r), list = asks(w, r), asked = /^(?:is|are|am|do|does|has|have|any)\b/.test(q);
       if (list.length) return [`${asked ? list.length === 1 ? 'Yes. ' : `Yes, on ${some(list.length, 'thing')}. ` : ''}${list.slice(0, 2).map(end).join(' ')}`];
-      if (r.silent) return [`${asked ? it.self ? 'No, but only because I have not started. ' : 'Not that the board says. ' : ''}${it.havent} posted a status yet. ${howTo(w, r)}`];
+      if (r.silent) return [`${asked ? 'No, but then ' : ''}${it.havent} posted a status yet. ${howTo(w, r)}`];
       return [`${asked ? 'No' : 'Nothing is blocking ' + it.me}. ${atWork(w, r)}`];
     },
     // "How do I turn you on?" and "why are you on standby?"
     'robot-setup'(w, { r, q = '' }) {
       const it = who(w, r), why = /\bwhy\b/.test(q), asked = /^(?:is|are)\b/.test(q);
-      if (r.silent) return [`${why ? `Because ${it.self ? "I haven't" : r.name + " hasn't"} posted a status yet. ` : asked ? 'Not yet. ' : ''}${howTo(w, r)}`];
+      if (r.silent) return [`${why ? `Because ${it.self ? "I haven't" : r.name + " hasn't"} posted a status yet. ` : asked ? 'Not yet. ' : ''}${howTo(w, r, why || asked ? 'Its' : possess(r.name))}`];
+      if (r.state !== 'standby' && why) return [`${it.self ? "I'm not on standby" : r.name + ' is not on standby'}, as it happens. ${atWork(w, r)}`];
       if (r.state === 'standby' && r.next.length) return [`${why ? 'Because nothing is running just now. ' : ''}${it.have} ${some(r.next.length, 'task')} waiting, and the first is to ${low(say(w, r.next[0].title))}.${r.key ? ' One tap starts it.' : ''}`.replace('is to ' + r.next[0].title, 'is ' + r.next[0].title)];
       if (r.state === 'standby') return [`${why ? `Because there is nothing in ${it.my} queue. ` : ''}${r.key ? `Add a task to ${it.my} queue, and ${it.it} can start on it.` : `Give ${it.self ? 'me' : 'it'} something to do in the app you run ${it.self ? 'me' : 'it'} in, and it shows up here once ${it.it} ${it.self ? 'post' : 'posts'} it.`}`];
       return [`There is nothing to set up: ${it.self ? 'my' : 'its'} work shows here already, from the board and ${it.self ? 'my' : 'its'} queue. ${atWork(w, r)}`];
@@ -582,7 +604,7 @@
       const it = who(w, r), role = roleOf(r, it.self);
       return [`${it.self ? `I'm ${r.full}. ` : ''}${role || (it.self ? 'The board does not say what I am for yet.' : `The board does not say what ${r.name} is for.`)}${r.runsOn ? ` ${cap(it.it)} run${it.self ? '' : 's'} on ${r.runsOn}.` : ''}`];
     },
-    open: (w, { r }) => [`${w.pick('Here is', 'Opening')} ${r.id === w.self ? 'my own desk' : r.name}. ${atWork(w, r)}`, { run: { type: 'robot', id: r.id } }],
+    open: (w, { r }) => [`${w.pick('Here is', 'Opening')} ${r.id === w.self ? 'my own desk' : r.name}. ${atWork(w, r).replace(r.name + ' ', () => 'It ')}`, { run: { type: 'robot', id: r.id } }],
   };
   // "Builds the apps and tests them" as "ChatGPT builds the apps and tests them", or "I build the apps and test them".
   function roleOf(r, self) {
@@ -620,7 +642,8 @@
   const titleOf = (w, x) => { const p = x.kind === 'project' && w.project(x.id); return p ? the(p.short) : x.kind === 'task' ? `\u201c${x.title}\u201d` : x.title; };
   // What Timothy could do now, best first, each with the reason. What waits for him comes before everything, because nobody else can clear it.
   function plan(w) {
-    const out = [], rank = x => { const p = x.kind === 'project' && w.project(x.id); return !p ? 2 : p.clash ? 3 : p.status !== 'Blocked' ? 2 : p.yours ? 0 : 1; };
+    if (w.todo) return w.todo;
+    const out = w.todo = [], rank = x => { const p = x.kind === 'project' && w.project(x.id); return !p ? 2 : p.clash ? 3 : p.status !== 'Blocked' ? 2 : p.yours ? 0 : 1; };
     for (const x of [...w.triage.review].sort((a, b) => rank(a) - rank(b))) {
       const p = x.kind === 'project' && w.project(x.id), r = w.robot(x.robot || x.id), name = titleOf(w, x), button = item(w, x);
       if (p) out.push({ kind: 'review', about: { project: p.id }, button, do: `Start with ${name}. ${end(need(w, x).replace(Name(p), 'It'))}`, then: `see to ${name}`, start: `start with ${name}${p.status === 'Blocked' && p.yours ? ', since it cannot move without you' : p.status === 'Blocked' ? ', since it is blocked' : ', since it is waiting on you'}`,
@@ -824,7 +847,7 @@
       const all = w.lists[list] || [], open = all.filter(i => !i.done), done = all.length - open.length, name = LISTED[list], actions = [go.section('lists', 'Show my lists')];
       if (!all.length) return [`${cap(name)} is empty. Say \u201cadd\u201d and what it is, and I'll put it there.`, { actions }];
       if (!open.length) return [`${all.length === 1 ? 'The one thing' : all.length === 2 ? 'Both things' : `All ${count(all.length)} things`} on ${name} ${all.length === 1 ? 'is' : 'are'} done. ${w.pick('Nicely done.', 'Very well done.')}`, { actions }];
-      return [`${cap(count(open.length))} ${done ? 'left ' : ''}on ${name}: ${and(open.map(i => low(i.text)), 6)}.${done && /\b(?:done|finished|how many|progress)\b/.test(q) ? ` ${cap(count(done))} done already.` : ''}`, { actions }];
+      return [`${cap(count(open.length))} ${done ? 'left ' : ''}on ${name}: ${and(open.map(i => soft(i.text)), 6)}.${done && /\b(?:done|finished|how many|progress)\b/.test(q) ? ` ${cap(count(done))} done already.` : ''}`, { actions }];
     },
     add(w, { list = 'daily', text = '', remind = false, other = '' }) {
       if (!text) return ['Gladly. What shall I add?'];
@@ -856,7 +879,7 @@
       if (day.kind === 'week') return [week(w), { actions }];
       if (day.kind === 'weekend') {
         const two = [6, 7].map(n => (n - w.now.getDay() + 7) % 7).filter((n, i) => !(i && w.now.getDay() === 0 && n)).map(n => [n, onDay(w, n)]).filter(([, d]) => d);
-        return [two.length ? two.map(([n, d]) => `${n === 0 ? 'Today' : DAYS[plus(w.now, n).getDay()]} looks ${sky(d.cond)}, ${warm(d)}${d.rain >= 30 ? ` and a ${Math.round(d.rain)} percent chance of rain` : ''}.`).join(' ') : beyond(w, 'the weekend'), { actions }];
+        return [two.length ? two.map(([n, d]) => `${n === 0 ? 'Today' : DAYS[plus(w.now, n).getDay()]} looks ${sky(d.cond)}, with ${warm(d)}${d.rain >= 30 ? ` and a ${Math.round(d.rain)} percent chance of rain` : ''}.`).join(' ') : beyond(w, 'the weekend'), { actions }];
       }
       if (day.part === 'night') return [tonight(w, day.n || 0), { actions }];
       if (day.n) {
@@ -915,9 +938,10 @@
       if (/\byear\b/.test(q)) return [`It's ${w.now.getFullYear()}.`]; if (/\bmonth\b/.test(q)) return [`It's ${MONTHS[w.now.getMonth()]}.`];
       return [`${when} ${day.n > 1 ? theDate(d) : `${DAYS[d.getDay()]}, ${theDate(d)}`}.`];
     },
-    until(w, { target, at, weeks }) {
+    until(w, { target, at, weeks, when }) {
       if (!at) return [`I don't have a date for ${target ? quoted(target) : 'that'}, I'm afraid.`];
       const n = daysTo(w.now, at), full = `${DAYS[at.getDay()]} ${theDate(at)}${at.getFullYear() !== w.now.getFullYear() ? ` ${at.getFullYear()}` : ''}`;
+      if (when) return [`${target ? `${cap(target)} is on ` : ''}${full}, ${agoOrIn(n)}.`];
       if (n === 0) return [`That's today.`]; if (n < 0) return [`That was ${agoOrIn(n)}, on ${full}.`];
       return [`${n === 1 ? 'One day. That is tomorrow' : weeks && n > 13 ? `${cap(some(Math.floor(n / 7), 'week'))}${n % 7 ? ' and ' + some(n % 7, 'day') : ''}` : cap(some(n, 'day'))}${n === 1 ? '' : `. ${target ? cap(target) + (target.toLowerCase() === DAYS[at.getDay()].toLowerCase() ? ` is ${theDate(at)}` : ` is on ${full}`) : `It is on ${full}`}`}.`];
     },
@@ -926,7 +950,8 @@
     /* ----- systems ----- */
     systems(w, { q = '' }) {
       const actions = [{ label: 'Open the systems', do: { type: 'systems' } }], one = id => w.systems.find(s => s.id === id), pick = /\bwake\b/.test(q) ? 'wake-word' : /\b(?:mic|microphone|hear|listen|speech in)\b/.test(q) ? 'speech-in' : /\b(?:voice|speech|sound|audio|speak)\b/.test(q) ? 'jarvis-voice' : /\bcache\b/.test(q) ? 'offline-cache' : '', s = pick && one(pick);
-      if (s) return [`${s.badge === 'LIVE' ? 'Yes' : s.badge === 'ON CALL' ? 'Partly' : 'Not at the moment'}. ${cap(s.name)}: ${s.note.charAt(0).toLowerCase() + s.note.slice(1)}.`, { actions }];
+      if (s && pick === 'jarvis-voice') return [s.badge === 'LIVE' ? 'Yes, British accent included.' : s.badge === 'ON CALL' ? 'Yes, though this device has no British male voice, so I use the closest one.' : w.voice.mute ? "I'm muted at the moment. Say or type \u201cunmute\u201d, and I'm back." : "No, this device can't speak, so I write instead.", { actions }];
+      if (s) return [`${s.badge === 'LIVE' ? 'Yes' : s.badge === 'ON CALL' ? 'Partly' : 'Not at the moment'}. ${end(s.note)}`, { actions }];
       if (/\b(?:online|offline|internet|connected|connection|network|wifi)\b/.test(q) && !/\bsystems?\b/.test(q)) return [connection(w), { actions }];
       if (!w.systems.length) return ['The systems panel has nothing to report yet.', { actions }];
       const has = b => w.systems.filter(s => s.badge === b), live = has('LIVE'), call = has('ON CALL'), off = w.systems.filter(s => !['LIVE', 'ON CALL'].includes(s.badge)), n = w.systems.length;
@@ -972,12 +997,13 @@
     },
 
     /* ----- what he can't do, and says so ----- */
-    cannot(w, { what, text = '', p }) {
+    cannot(w, { what, text = '', p, hits = [] }) {
       const add = text && go2list(text), lists = add ? [add] : [];
       if (what === 'alarm') return [`I can't ring like an alarm, I'm afraid; the clock on your phone does that properly.${add ? ' I can put it on today\'s list.' : ''}`, { actions: lists }];
       if (what === 'call') return [`I can't call or write to anybody from here, I'm afraid.${add ? ' I can put it on today\'s list.' : ''}`, { actions: lists }];
       if (what === 'calendar') return [`I can't see a calendar from here, I'm afraid. ${TELL.list(w, {})[0]}`, { actions: [go.section('lists', 'Show my lists')] }];
       if (what === 'edit') return [p ? `I can't change the board from here, but ${the(p.short)} can be edited on its card.` : "I can't change projects from here, but the projects page can.", { actions: [p ? go.project(p) : go.page('projects', 'Open the projects')] }];
+      if (what === 'remove') return ['I can only tick things off. Taking them off the list is done on the list itself.', { actions: [...hits.filter(i => !i.done).slice(0, 2).map(i => ({ label: 'Tick off ' + i.text, do: { type: 'tick', list: i.list, id: i.id } })), go.section('lists', 'Show my lists')] }];
       if (what === 'untick') return ['I can only tick things off. To undo one, tap it on the list.', { actions: [go.section('lists', 'Show my lists')] }];
       return ["That is out of my reach, I'm afraid. I have this command center, and nothing in the house."];
     },
@@ -989,6 +1015,8 @@
     },
     blank: w => [w.pick("I didn't quite catch that.", "I'm afraid I missed that. Once more?")],
   };
+  // "Morning workout" is "morning workout" in a sentence, but "Ann's birthday" keeps its capital.
+  const soft = s => COMMON.has((/^\w+(?= [a-z])/.exec(s) || [''])[0].toLowerCase()) ? s.charAt(0).toLowerCase() + s.slice(1) : low(s);
   const go2list = text => ({ label: "Put it on today's list", do: { type: 'add', list: 'daily', text: cap(text) } });
   const letter = m => `${quoted(m.sub || 'No subject')}${m.from ? `, from ${m.from}` : ''}`;
   const byWhom = w => !w.board.by ? '' : ` by ${mine(w, w.board.by) ? 'you' : w.board.by}`;
@@ -1036,7 +1064,7 @@
   function sum(text) {
     if (text.length > 160 || !/\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|\w+ty|hundred|thousand|million|dozen)\b/i.test(text)) return null;
     let s = ' ' + text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\bwhat(?:'s|s)\b/g, 'what is').replace(/[$\u20ac\u00a3]/g, ' ').replace(/(\d),(?=\d{3}(?!\d))/g, '$1').replace(/\bper cent\b|%|\bpercentage\b/g, ' percent ').replace(/\u00d7/g, ' * ').replace(/\u00f7/g, ' / ').replace(/[\u2212\u2013\u2014]/g, ' - ').replace(/(\d)\s*x\s*(?=\d)/g, '$1 * ')
-      .replace(/([-+*/^()])/g, ' $1 ').replace(/[?!=]|\.(?!\d)|,/g, ' ') + ' ';
+      .replace(/([-+*/^()])/g, ' $1 ').replace(/[?!=]|\.(?!\d)|,|\b(?:please|thanks|thank you|jarvis)\b/g, ' ') + ' ';
     s = digits(s.trim().split(/\s+/), true).join(' ').replace(/^(?:calculate|compute|work out|solve|how much is|how much are|how many is|what is|what are|what does|what do|equals)\s+(?!.* as a percent)/, '').replace(/\s*(?:equals?|equal to|make|makes|come to|is what)$/, '').replace(/\b(?:dollars?|bucks|euros?|pounds?)\b/g, ' ').replace(/\s+/g, ' ').trim();
     for (const [re, f] of SUMS) { const m = re.exec(s); if (m) { s = f(m[1], m[2], s); break; } }
     s = s.replace(/\bpercent (?:tip|tax|discount|vat|commission|fee)?\s*(?:on|of|for)\b/g, '% of').replace(/\bpercent off(?: of)?\b/g, '% off').replace(/\bpercent\b/g, '%').replace(/\b(?:multiplied by|times)\b/g, '*').replace(/\b(?:divided by|over)\b/g, '/').replace(/\b(?:plus|added to|and)\b/g, '+').replace(/\b(?:minus|less|take away)\b/g, '-')
@@ -1091,8 +1119,9 @@
      Small talk first, then orders, then questions. Orders are read from the words as they were said (core), because part of them
      may go on a list or to another AI; everything else from the plain words (q). */
   const HIM = '(?:jarvis|jervis|javis|jarvas|jarvice|jarviz|garvis|charvis|travis)';
+  const IS_HIM = new RegExp(`^${HIM}\\b`, 'i');
   const LEAD = new RegExp(`^(?:${[
-    `${HIM}(?!['\\u2019]?s\\b| (?:queue|cue|list|tasks?)\\b)`,
+    `${HIM}(?!['\\u2019]?s\\b| (?:queue|cue|list|tasks?)(?: (?:is|has|please|now))*[\\s?.!]*$)`,
     "(?:hey|hi|hello|yo|ok|okay|oh|ah|so|u+m+|u+h+|erm?|h+mm+|well(?! done)|alright|all right|right(?! now)|now|and|but|also|then|please|listen|sorry|actually|basically|great|cool|perfect|thanks|thank you|good morning|good afternoon|good evening|quick question|one more thing|by the way)",
     '(?:can|could|would|will) (?:you|u|we|i)(?: (?:please|just|kindly|quickly|maybe|possibly|also))*', '(?:go ahead and|feel free to|i think|i guess|i believe|i mean|you know)',
     "i(?:['\\u2019]d| would) (?:like|love)(?: you)? to(?: (?:know|hear|find out|ask))?(?: (?:about|if|whether))?", 'i (?:want|need|wanna)(?: you)?(?: to)?(?: (?:know|hear|find out|ask))?(?: (?:about|if|whether))?',
@@ -1103,7 +1132,7 @@
   const strip = s => { for (let i = 0; i < 9; i++) { const t = s.replace(LEAD, ''); if (t === s) break; s = t; } return s; };
   const TRAIL = /(?: (?:please|thanks|thank you|then|mate|sir|buddy|though|if you (?:can|could|would|please|do not mind)|when you (?:can|get a (?:chance|moment|minute))|by any chance|at all))+$/;
 
-  const again_ = '(?: (?:again|now|then|today|sir|mate|buddy|my friend|old chap|old boy|everyone|for me|so much|very much|a lot|a million|ok|that|there|for that|for now))*$';
+  const again_ = '(?: (?:again|now|then|today|sir|mate|buddy|my friend|old chap|old boy|everyone|for me|so much|very much|a lot|a million|ok|that|there|for that|for now|for a (?:minute|second|moment|bit|while)))*$';
   const whole = (list, tail = again_) => new RegExp(`^(?:${list})${tail}`);
   const WHOLE = [
     ['hello', whole('hi|hello|hey|hiya|howdy|greetings|yo|good (?:day|afternoon|evening)|(?:hi|hello|hey) there|are you (?:there|awake|up|around|listening|with me)|you (?:there|awake|up|around|listening)|anybody (?:there|home)|wake up|(?:can|do) you hear me|testing|test|mic check|sound check|testing 1 2(?: 3)?')],
@@ -1144,7 +1173,7 @@
   // "to write a poem" as "Write a poem." and "what the weather is in Paris" as "Tell me what the weather is in Paris."
   function request(tail) {
     let s = tail.replace(/^['\u2019]s\b/, '').replace(/^[\s,;:.\u2013\u2014-]+/, '').replace(/^(?:saying|that says|asking|and (?:ask|tell) (?:it|him|her|them)|if you would)\s+/i, '').replace(/[\s,]+(?:please|thanks|thank you|for me|jarvis)[\s.!]*$/i, '').trim();
-    s = s.replace(/^["\u201c](.*)["\u201d]$/s, '$1');
+    s = s.replace(/^["\u201c](.*)["\u201d]$/s, '$1').replace(/^(?:to )?know (?:that |about )?/i, '');      // "let claude know the build is ready"
     if (/^(?:to|and|that)\s+/i.test(s)) s = s.replace(/^(?:to|and|that)\s+/i, '');
     else if (/^(?:if|whether|about)\s/i.test(s)) s = 'Tell me ' + s;
     else if (/^for\s/i.test(s)) s = 'Give me ' + s.replace(/^for\s+/i, '');
@@ -1190,7 +1219,7 @@
       if (a && /^[\s.!?]*$/.test(s.slice(at + 4 + a.n))) return hand(w, [a], ' ' + s.slice(0, at).replace(/^\w+\s+/, ''), 'send');
     }
     // "claude, write me a poem"
-    if ((a = agentAt(w, s)) && a.to && a.to !== 'all' && /^(?:\s*[,:]\s*|\s+)(?:please |can you |could you |i need you to )?(?:write|draft|make|create|build|find|search|explain|give|help|summari[sz]e|plan|design|fix|translate|brainstorm|research|compare|look up|list|suggest|generate|come up with)\b/i.test(s.slice(a.n))) return hand(w, [a], s.slice(a.n), 'send');
+    if ((a = agentAt(w, s)) && a.to && a.to !== 'all' && !IS_HIM.test(s) && /^(?:\s*[,:]\s*|\s+)(?:please |can you |could you |i need you to )?(?:write|draft|make|create|build|find|search|explain|give|help|summari[sz]e|plan|design|fix|translate|brainstorm|research|compare|look up|list|suggest|generate|come up with)\b/i.test(s.slice(a.n))) return hand(w, [a], s.slice(a.n), 'send');
     return lists(w, sm, q, s.length > 400);
   }
   // Work for one or more of the AIs. A question about the AI itself is for the board to answer, not for its app.
@@ -1242,6 +1271,7 @@
       return ['add', { list: 'daily', text: entry(m[1]) }];
     }
     // ticking off
+    if ((m = /^(?:remove|delete|erase|clear|empty|drop|take)\b(.*)\blists?$/.exec(q))) return ['cannot', { what: 'remove', hits: itemsLike(w, m[1].replace(/\b(?:off|from|out|all|everything)\b/g, '').trim()) }];
     if (/^(?:untick|uncheck|un tick|un check|unmark)\b/.test(q)) return ['cannot', { what: 'untick' }];
     m = /^(?:mark|check|tick|cross|set|scratch|strike) (?:off )?(.+?)(?: (?:as|is|to|off))*(?: (?:done|complete|completed|finished|off|ticked))(?: (?:my|the|today|daily|weekly|monthly|this|week|month|list|checklist|on|from|of))*$/.exec(q) || /^(?:check|tick|cross|scratch|strike|mark) off (.+?)(?: (?:on|from|off|of) (?:my|the)\b.*)?$/.exec(q) || /^tick (.+)$/.exec(q);
     const sure = !!m, how = m || /^(?:(?:i|we) )?(?:(?:have|am|just|already|now|finally|did|got) )*(?:finished|done|did|completed|took care of|taken care of|handled|sorted|wrapped up|knocked out|complete|finish)(?: with)? (.+)$/.exec(q) || /^(.+?)(?: (?:is|are|was|has been|have been))? (?:done|finished|complete|completed|sorted|taken care of)$/.exec(q) || /^(?:i|we) (?:have )?(\w+ .+)$/.exec(q);
@@ -1283,7 +1313,7 @@
       ['next', /\bnext (?:step|thing|move|task|job|up)s?\b/], ['updated', /\bwhen\b.*\b(?:updated?|changed|touched)\b|\blast (?:updated?|changed?|touched)\b/], ['blocker', /\b(?:block(?:s|ed|er|ers|ing)?|stuck|hold(?:s|ing)?\b.*\b(?:up|back)|held (?:up|back)|in the way|waiting (?:on|for)|wrong|problems?|issues?|stopping|stalled|why|needs?|needed)\b/], ['owner', /\b(?:who|whose|owners?|owns|responsible|assigned|in charge)\b/],
       ['repo', /\b(?:repo|repos|repository|github|git hub|source|code|codebase|link|url)\b/], ['when', /\b(?:when|what (?:day|date|time)|which day|due|deadline|eta|(?:release|launch) date|how long)\b/], ['steps', /\b(?:steps?|left|remain(?:s|ing)?|to do|outstanding|missing|checklist|so far|been (?:done|finished|completed)|ticked)\b/],
       ['tasks', /\b(?:tasks?|queue|queued|jobs?|lined up)\b/], ['next', /\b(?:next|after (?:that|this)|go from here|coming up|do (?:about|with|on|for|now|first)|first|should (?:i|we) do)\b/], ['progress', /\b(?:how far|far along|percent|percentage|progress|complete|completed|completion|how much|done|finish|finished|ready|close to|nearly|almost|shipped|launched|live|released|out yet|out)\b/],
-      ['notes', /\b(?:notes?|details?|more|describe|description|background|explain)\b|^what(?: is)?(?: the)?(?: about)?$|^what does do$/],
+      ['notes', /\b(?:notes?|details?|more|describe|description|background|explain)\b|^what is(?: the)?(?: about)?$|^what does do$/],
     ],
     robot: [
       ['robot-setup', /^how (?:do|can|could|should|would|to)\b.*\b(?:connect|turn|switch|set|hook|link|activate|enable|start|wake|post|report|get|make|use)\b|^why\b.*\b(?:standby|idle|asleep|sleeping|off|offline|silent|quiet|dark|nothing|inactive|never)\b|^why\b.*\bnot\b.*\b(?:working|doing|do|posting|posted|post|reporting|reported|report|active|running|on|online|awake|started|busy|connected|updated?)\b|^(?:is|are)\b.*\b(?:connected|set up|turned on|switched on|hooked up|activated|configured)\b/],
@@ -1305,7 +1335,7 @@
     ['weather', /\b(?:weather|forecast|temperature|temp|degrees|sunny|cloudy|clouds|overcast|foggy|chilly|freezing)\b|\b(?:how|is it|will it|going to) (?:be )?(?:\w+ )?(?:hot|cold|warm|cool|nice|dry)\b|\b(?:hot|cold|warm|nice) (?:is it|out|outside|will it)\b|\bit like (?:out|outside)\b|^(?:what is the |the )?(?:high|low)(?: for| going to be)?(?: (?:today|tonight|tomorrow))?$/],
     ['systems', /\bsystems? (?:check|status|report|online|ok|working|running|live|up)\b|\b(?:check|are|is) (?:all |the |your |my |all the |our )*systems?\b|\bdiagnostics?\b|\bis everything (?:working|online|ok|running|up|fine|live)\b|\b(?:are|is) (?:you|we|it|the (?:board|app|dashboard)) (?:offline|online|connected|working offline)\b|\b(?:internet|connection|wifi)\b|\bis (?:the |your |my )?(?:voice|sound|microphone|mic|speech|wake word|offline cache|cache|audio)(?: \w+)? (?:working|on|live|online|ok|ready|muted|enabled|active)\b|\bwake word\b|\bwhich systems\b|\bwhat is (?:live|on call|on standby)$/],
     ['board', /\bwhen was (?:the |my )?(?:board|dashboard|list)\b.*\b(?:updated|changed|read|loaded)\b|\b(?:is|how) (?:the |this |my )?(?:board|dashboard|data) (?:up to date|current|fresh|old|recent)\b|\bhow (?:old|fresh|recent|current) is (?:the |this |my )?(?:board|dashboard|data)\b|\blast (?:board )?(?:update|sync)\b$|\bwho updated the board\b/],
-    ['mail', /\b(?:email|mail|inbox|gmail|unread)\b|\bwho (?:do i|should i) (?:need to )?(?:reply|write back|answer)\b/],
+    ['mail', /\b(?:email|emailed|mail|mailed|inbox|gmail|unread)\b|\bwho (?:do i|should i) (?:need to )?(?:reply|write back|answer)\b/],
     ['cannot', /\b(?:calendar|meetings?|appointments?|schedule for (?:today|tomorrow))\b/, { what: 'calendar' }], ['cannot', /\b(?:set|start|stop|cancel|snooze) (?:a |an |the |my |another )?(?:\w+ )?(?:\w+ )?(?:timer|alarm|stopwatch)\b|^(?:timer|alarm)\b|\bwake me (?:up )?(?:at|in)\b/, { what: 'alarm' }],
     ['cannot', /^(?:call|phone|ring|dial|text|sms|facetime|whatsapp|send (?:a |an )?(?:text|sms|message|email)) \w+/, { what: 'call' }], ['cannot', /^(?:play|turn on|turn off|switch on|switch off|dim|lock|unlock|order|book|buy) (?:some |the |a |my |me )*\w+/, { what: 'house' }],
     ['running', /\bwhat are (?:you|we) (?:guys|all|lot|people|both|three) (?:working on|doing|up to|busy with)\b/], ['running', whole('(?:what|anything|is anything|which (?:jobs|tasks) are|what jobs are|what tasks are|is there anything|what all)(?: is| are| else is)?(?: (?:currently|still|actively))? (?:running|in progress|under ?way|being worked on|being built|going on right now|happening right now|cooking|in the works|in flight|active|in the oven|on the go|getting done)|what (?:is|are) (?:you|we|they) running|show running|running', NOW)],
@@ -1313,11 +1343,11 @@
     ['review', /\bneeds? (?:my |me\b|timothy|attention|(?:a )?review|approval|looking at|a look)|\bwaiting (?:on|for) (?:me|my|timothy|approval|review)\b|\bneeds?\b.*\b(?:from|of) me\b|\bneed me\b|\bam i (?:blocking|holding|the (?:blocker|bottleneck|problem|holdup|hold up)|in (?:the|anyones?) way|needed)|\bwhat am i (?:blocking|holding)|\bdo i (?:need|have) to (?:review|approve|look at|sign|decide|check)\b|\b(?:should|can|must) i (?:review|approve|sign)\b|\bfor me to (?:review|approve|look at|sign|decide|check|do)\b|\bto (?:review|approve)$|\bin review$|\bmy (?:review|approval|attention|input|sign off|decision|ok)\b|\brequires? (?:my|me)\b|^(?:any|the|my|show) (?:approvals|reviews|decisions)$|\bon me$|^anything urgent|^what is urgent|\burgent$|\bneeds attention\b/],
     ['first', /\bwhat (?:should|shall|do|must|can|would) (?:i|we)(?: \w+)? (?:do|work on|focus on|start|start with|tackle|begin|begin with|prioriti[sz]e|look at|handle|be doing)(?: (?:first|next|now|today|right now|then|this (?:morning|afternoon|evening)|with my (?:day|time)))*$|\bwhere (?:should|do|shall) (?:i|we) (?:start|begin|focus)\b|\b(?:top|first|number 1|biggest|highest|main|my|next|the) priorit(?:y|ies)\b|\bmost (?:important|urgent|pressing)\b|\b(?:do you|would you) (?:recommend|suggest|advise)\b|\bwhat is (?:the |my )?(?:next|best|first|smartest) (?:move|thing|step|action|task)\b|^what is next(?: (?:for me|on my (?:plate|list)|up|today))?$|^what (?:now|next|first)$|^next$|\bprioriti[sz]e\b|\bon my plate\b|\bsomething to do\b|\bi am bored\b|\bhow should i (?:spend|start)\b|\bwhat (?:to|should i) do(?: (?:first|next|now|today))?$|\bi have (?:\w+ )?(?:\d+|half an|an|some|a few|a free|a spare|free) (?:minutes?|hours?|time)\b|^priorit/],
     ['crew', whole('who (?:all )?(?:is|are)(?: (?:currently|actually|still))? (?:working|busy|at work|active|on the clock|doing something|up to something)|is (?:anyone|anybody) (?:working|busy|at work)|who works?|who is (?:on|awake)|(?:which|what) (?:robots|ais|agents|assistants) are (?:working|busy|active|at work)', NOW)],
-    ['crew', whole('who (?:is|are) (?:idle|free|available|on standby|doing nothing|resting|slacking(?: off)?|sleeping|asleep|not working|bored|standing by)|(?:which|what) (?:robots|ais|agents|assistants) are (?:idle|free|available|on standby|not working|doing nothing)|is (?:anyone|anybody) (?:free|idle|available|on standby)', NOW), { idle: true }],
+    ['crew', whole('who (?:is|are) (?:idle|free|available|on standby|doing nothing|resting|slacking(?: off)?|sleeping|asleep|not working|bored|standing by)|(?:which|what) (?:robots|ais|agents|assistants) are (?:idle|free|available|on standby|not working|doing nothing)|is (?:anyone|anybody) (?:free|idle|available|on standby)|(?:who|which (?:robots|ais|agents|assistants)) (?:has|have) not (?:posted|reported)(?: (?:anything|a status|a report|yet))*', NOW), { idle: true }],
     ['crew', /\bwhat (?:is|are) (?:everyone|everybody|the (?:robots|ais|agents|assistants|team|crew|others)|my (?:robots|ais|agents|assistants|team)|they|all the robots)(?: all)? (?:doing|working on|up to)\b|\bhow (?:is|are) the (?:office|robots|team|crew|ais|assistants)\b|\bhow many (?:robots|ais|agents|assistants)\b|\boffice (?:status|report)\b|^(?:who|what) is in the office$|\bwhat is (?:happening|going on) in the office\b/],
     ['queues', /\b(?:what is|show|how (?:long|full|many)|anything)\b.*\b(?:the |all |all the |any )?(?:queues|ai queues?|queue|cues)$|^(?:the )?queues?$|\bhow many tasks\b(?:.*\b(?:queued|waiting|in total|are there|left|running|open)\b|$)|\bwhat (?:tasks|is) (?:are |is )?queued$|\bwhat tasks are (?:there|waiting)$/],
     ['due', /\b(?:due|scheduled|going (?:out|live)|goes (?:out|live)|posting|publishing|shipping|coming (?:out|up)|dated|deadlines?|launching|on the schedule)\b.*\b(?:today|tomorrow|this week|next week|tonight|soon|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|\b(?:happening|on) (?:tomorrow|this week|next week|on \w+day)$|\b(?:any|upcoming|the) (?:deadlines|dates|due dates)\b|\bwhat is (?:due|scheduled|coming up|posting|the schedule)$/],
-    ['list', /\bon (?:my|the|today|todays|this (?:week|month)s?)(?: (?:to do|daily|weekly|monthly|check|task|personal|own|today))* ?(?:list|checklist|agenda|to dos?|tasks)\b|^(?:(?:what is|what are|read|show|check|read me|whats|how is)(?: (?:out|me))* )?(?:my|the|today|this (?:week|month)|daily|weekly|monthly)(?: (?:my|to do|daily|weekly|monthly|check|task|personal|today|full))* ?(?:list|lists|checklist|checklists|to dos?|tasks|chores|reminders)(?: (?:for )?(?:today|this week|this month|now|look like|look))*$|\b(?:daily|weekly|monthly|to do) (?:list|checklist|tasks|to dos?|items|chores)\b|\bwhat (?:do|did) i (?:have|need|got|still have)(?: got)?(?: left)? to do\b|\bwhat have i (?:got )?(?:to do|left|on)\b|\bwhat is left(?: to do| on my list)?(?: (?:today|for today|this week|this month|for this week|for the week|on my list))*$|\bhow many (?:things|items|tasks)\b.*\b(?:left|list|today|do i have)\b|\bmy (?:list|to dos?|checklist|chores|reminders)\b|^(?:to do|to do list|checklist|list)$|\bwhat is on (?:for )?today$|\bdo i have (?:anything|something) to do\b|\bhow many\b.*\bmy list\b/],
+    ['list', /\bon (?:my|the|today|todays|this (?:week|month)s?)(?: (?:to do|daily|weekly|monthly|check|task|personal|own|today))* ?(?:list|checklist|agenda|to dos?|tasks)\b|^(?:(?:what is|what are|read|show|check|read me|whats|how is)(?: (?:out|me))* )?(?:my|the|today|this (?:week|month)|daily|weekly|monthly)(?: (?:my|to do|daily|weekly|monthly|check|task|personal|today|full))* ?(?:list|lists|checklist|checklists|to dos?|tasks|chores|reminders)(?: (?:for )?(?:today|this week|this month|now|look like|look))*$|\b(?:daily|weekly|monthly|to do) (?:list|checklist|tasks|to dos?|items|chores)\b|\bwhat (?:do|did) i (?:have|need|got|still have)(?: got)?(?: left)? to do\b|\bwhat have i (?:got )?(?:to do|left|on)\b|\bwhat is left(?: to do| on my list)?(?: (?:today|for today|this week|this month|for this week|for the week|on my list))*$|\bhow many (?:things|items|tasks)\b.*\b(?:left|list|today|do i have)\b|\bmy (?:list|to dos?|checklist|chores|reminders)\b|^(?:to do|to do list|checklist|list)$|\bwhat is on (?:for )?today$|\bdo i have (?:anything|something|much|a lot)(?: \w+)? to do\b|\bhow many\b.*\bmy list\b/],
     ['latest', /\bwhat (?:has )?changed\b|\bwhat is new on the board\b|\banything (?:changed|updated)\b|\brecent (?:changes|updates|activity)\b|\bwhat was (?:updated|changed)\b/],
     ['brief', /\b(?:brief|briefing|briefs|sit ?rep|rundown|run down|recap)\b|\bstatus (?:report|update)\b|\bsituation report\b|\bcatch me up\b|\bbring me up to (?:speed|date)\b|\bfill me in$|\bwhat (?:did|have) i miss(?:ed)?\b|\bmy (?:day|morning|afternoon|evening|week)\b(?: (?:look|looking|going|like|ahead).*)?$|\b(?:run|walk|talk|take) me through\b(?: .*\b(?:day|morning|things|everything|it)\b)?|^how (?:are|is) (?:things|everything|we|the day|it all)(?: (?:going|looking|doing|coming along|today))*$|\b(?:how do|where do) (?:things|we) stand\b|\bwhere are we(?: at)?$|^(?:an |the |a |my |any |quick |daily |full |morning |latest )*(?:update|updates|overview|summary|highlights|low ?down|report|news|headlines|status)(?: (?:on everything|please|for today|today))?$|^what is (?:new|the latest|happening|going on|up|the (?:news|plan|situation|status|agenda|word|story|update)|on the agenda|in store)(?: (?:today|for today|for the day|now|with everything|here))*$|^update me$|\bwhat have we got\b|\banything (?:new|i should know|happening|going on|to report)\b|\bwhat should i know\b|^(?:report|everything|status)$|\bstart my day\b|\bhow is (?:my |the )?(?:day|morning)\b/],
   ];
@@ -1343,24 +1373,33 @@
     if (move) {
       const to = target(move[1]), looks = /^(?:show|see|let me see|display|view|find|look at|check out|where)/.test(q);
       if (!to) return /back/.test(q) ? ['go', { place: 'neural' }] : ['blank', {}];
+      const p = exactly(w, to, /\bproject\b/.test(move[1])) || exactly(w, move[1]); if (p) return ['open', { p }];
       const place = PLACE.find(([, re]) => re.test(to)); if (place && !(place[0] === 'lists' && /\b(?:week|month)/.test(move[1]))) return ['go', { place: place[0] }];
       const f = find(w, to);
-      if (f && (f.strong || !f.left.length) && !/\S/.test(f.rest.replace(/\b(?:the|my|of|for|in|on|to|a|me|and|about|with)\b/g, ''))) return f.rivals.length ? ['which', { found: [f, ...f.rivals], then: 'open' }] : ['open', { [f.kind[0]]: w[f.kind](f.id) }];
+      if (f && (f.strong || !f.left.length) && !/\S/.test(f.rest.replace(/\b(?:the|my|of|for|in|on|to|a|me|and|about|with|game|app|website|site|videos?|series)\b/g, ''))) return f.rivals.length ? ['which', { found: [f, ...f.rivals], then: 'open' }] : ['open', { [f.kind[0]]: w[f.kind](f.id) }];
       if (/^(?:it|that|this|them|there|that one|this one|the (?:project|robot|first|first one))$/.test(to.trim())) { const x = lastThing(w, true); if (x) return ['open', x]; }
-      show = true; ask = plain(strip(move[1])).replace(TRAIL, '') || move[1];
+      show = !/^where/.test(q); ask = plain(strip(move[1])).replace(TRAIL, '') || move[1];
       if (!looks && !/\b(?:of|what|who|how|which|status|list|weather|email|blocked|running|ready|next)\b/.test(ask)) return ['nowhere', { name: to }];
     }
     const [id, x] = question(w, ask); return [id, { ...x, show }];
   }
+  // The one project that is called exactly that: "Settings Page" is then the project and not the settings. A single word needs "project" with it.
+  const exactly = (w, to, sure) => {
+    const bare = s => s.replace(/^ (?:the|a|an|my|our) (?=\S)/, ' '), text = bare(` ${to.split(' ').filter(Boolean).map(same).join(' ')} `); if (!sure && !/\S \S/.test(text)) return null;
+    const all = namesOf(w).items.filter(i => i.kind === 'project' && i.parts.some(p => bare(p.text) === text)); return all.length === 1 ? w.project(all[0].id) : null;
+  };
   const lastThing = (w, robotFirst) => { const l = w.last; if (!l) return null; const p = w.project(l.project), r = w.robot(l.robot), d = w.domain(l.domain); return r && (!p || (robotFirst && kindOf(l.intent) === 'robot')) ? { r } : p ? { p } : d ? { d } : null; };
 
+  // Something to be made is never a question about the board, whatever words are in it ("write a poem about rain").
+  const MAKE = /^(?:write|draft|compose|translate|generate|brainstorm|come up with|design|draw|paint|sing|invent|imagine|(?:make|create|build|cook|code|program) (?:me|us|a|an|some)|teach me|(?:tell|read) (?:me|us) a (?:\w+ )?(?:story|joke|poem|fact|riddle)|(?:a |another )?(?:joke|story|poem|song|essay) about)\b/;
   function question(w, q) {
+    if (MAKE.test(q)) return ['unknown', {}];
     const f = find(w, q), day = dayIn(q, w.now), l = w.last;
     const time = /^(?:what (?:time|hour) is it|what is the (?:current )?time|(?:the |current |the current )?time(?: check)?|(?:do you )?(?:have|got) the time|what time (?:do you have|have you got))(?: (?:now|right now|exactly))*(?: in (.+))?$/.exec(q); if (time) { const zone = time[1] && ZONES.find(([k]) => time[1].includes(k)); if (!time[1] || zone) return ['time', { zone: zone && zone[1] }]; return ['unknown', {}]; }
     if (/^(?:what (?:day|date|year|month)(?: of the (?:week|month))? (?:is|was) (?:it|today|this|tomorrow)|what is (?:the )?(?:date|day|year|month)|what is (?:today|tomorrow)(?: date| day)?|(?:the |today |tomorrow )?date|which day is it|what is the day)(?: (?:today|now|tomorrow|(?:on )?\w+day|it|is it))*$/.test(q)) return ['date', { q, day: day || { n: 0 } }];
     if (/\b(?:how (?:many|long|much|far)|days?|weeks?|countdown|time left|when is|what day (?:is|does))\b/.test(q)) {
       const m = /^(?:how (?:many (?:more )?(?:days|weeks|sleeps|nights)|long|much time|much longer|far)(?: \w+){0,3}?|(?:the )?(?:days|weeks|countdown|time left)(?: \w+)?) (?:until|till|til|before|to) (.+)$/.exec(q) || /^how (?:far|long)(?: away| off)? is (.+?)(?: away| off)?$/.exec(q) || /^when is (.+)$/.exec(q) || /^what (?:day|date)(?: of the week)? (?:is|does|will) (.+?)(?: (?:on|fall on|fall|land on|be on|be))?$/.exec(q);
-      const at = m && dayNamed(m[1], w.now); if (at) return ['until', { target: at.name, at: at.at, weeks: /\bweeks\b/.test(q) }];
+      const at = m && dayNamed(m[1], w.now); if (at) return ['until', { target: at.name, at: at.at, weeks: /\bweeks\b/.test(q), when: /^(?:when|what)\b/.test(q) }];
       if (m && /\b(?:until|till|til)\b/.test(q) && !(f && f.strong)) return ['until', { target: m[1] }];
     }
     if (/\byour (?:queue|cue|tasks?|plate|backlog|to do list|desk)\b/.test(q) && w.robot('jarvis') && !(f && f.strong && f.kind === 'robot')) return [/\bdesk\b/.test(q) ? 'robot' : 'queue', { r: w.robot('jarvis'), q }];
@@ -1379,6 +1418,8 @@
       if (/^(?:is|are|did|have|has|was) /.test(q) && /\b(?:done|finished|do|did|complete|completed|ticked|tick|checked|on my list)\b/.test(q)) { const hits = itemsLike(w, q.replace(/^(?:is|are|did i|have i|has|was) /, '').replace(/ (?:done|finished|complete|completed|yet|ticked off|checked off|on my list)\b/g, '').replace(/\b(?:done|finished|do|completed?|tick|ticked|checked|already)\b/g, ''), true); if (hits.length) return ['item', { i: hits[0] }]; }
       const topic = TOPICS.find(([, re]) => re.test(q));
       if (topic && !(half && SOFT.has(topic[0]))) {
+        // His weather is for one place. Any other place is an open question.
+        if (/^(?:weather|rain|wear|wind|humidity|sun)$/.test(topic[0]) && [...q.matchAll(/\b(?:in|at|near) (?:the )?([a-z]{3,})/g)].some(([, at]) => !COMMON.has(at) && !(w.weather && plain(w.weather.place).split(' ').some(x => alike(x, at) >= .8)))) return ['unknown', {}];
         const [id, , x] = topic, about = id === 'list' ? { list: which(q) } : id === 'due' ? { days: day ? day.kind ? 7 : day.n : 7 } : x && x.what === 'alarm' ? { text: '' } : x && x.what === 'call' ? { text: q.replace(/^(?:phone|ring|dial)/, 'call') } : {};
         return [id, { q, ...(day && { day }), ...about, ...x }];
       }
@@ -1390,7 +1431,7 @@
       // A lot of other words and nothing he knows about: that is an open question that happens to name it.
       if (asked !== 'robot-setup' && open > (known ? 2 : 1) || asked !== 'robot-setup' && (open && /^(?:write|draft|make|create|build|design|explain|translate|brainstorm|compare|suggest|generate|come up|help|should i|why should|what if|how (?:do|can|should|would) (?:i|we|you))\b/.test(q))) return ['unknown', {}];
       if (other && f.other.kind !== f.kind && [f.kind, f.other.kind].every(k => k !== 'domain')) return ['both', { [f.kind[0]]: it, [f.other.kind[0]]: other, q }];
-      if (other && f.other.kind === f.kind && !known) return ['pair', { kind: f.kind, two: [it, other] }];
+      if (other && f.other.kind === f.kind && !known) return ['pair', { kind: f.kind, two: Math.min(...f.at.keys()) < Math.min(...f.other.at.keys()) ? [it, other] : [other, it] }];
       const about = l && kindOf(l.intent) === f.kind && !known && /^(?:(?:what|how|and|about|is|the|with|for|on|then|ok|now|1|one) ?)*$/.test(f.rest) && !/^how (?:is|are)/.test(q) ? l.intent : asked;      // "what about fogline?" asks the same as before
       return [about, { [f.kind[0]]: it, q: f.rest }];
     }
@@ -1406,7 +1447,8 @@
       }
     }
     if (/^(?:what|who|which)(?: is)? (?:next|first)\b/.test(q)) return ['first', {}];
-    const t = mentioned(w, q); if (t) return ['task', { t }];
+    const t = mentioned(w, q), its = t && w.project(t.project); if (its && /^when\b|\bwhat (?:day|date|time)\b/.test(q) && datesOf(w, its)) return ['when', { p: its }]; if (t) return ['task', { t }];
+    const who = /\bfrom (\w+)(?: (?:today|yet|again))?$|^did (\w+) (?:write|reply|answer|email|mail)\b/.exec(q), by = who && (who[1] || who[2]); if (by && w.mail.some(m => plain(m.from).split(' ').some(x => alike(x, by) >= .8))) return ['mail', { q: 'email from ' + by }];
     // "how is zebra going" asks for something the board does not have.
     const m = /^(?:how (?:is|are)|what is (?:next (?:on|for|with)|blocking|holding up|the status of|the progress (?:on|of)|happening with|up with)|who is (?:on|working on)|status (?:of|on)|what about|any (?:news|updates?) on|progress on|update on|how far (?:along )?is) (.+?)(?: (?:going|doing|coming along|coming|along|looking|progressing|right now|now|today|getting on))*$/.exec(q), left = q.split(' ').filter(y => !COMMON.has(y) && !SMALL.has(y));
     return ['unknown', { missing: m && left.length && left.length < 4 ? target(m[1]) : '' }];
@@ -1416,7 +1458,7 @@
     const words = q.split(' ').map(same).filter(x => x.length > 2 && !COMMON.has(x) && !SMALL.has(x)); if (!words.length || words.length > 6) return null;
     const all = [...w.robots.flatMap(r => r.tasks.map(t => ({ ...t, robot: r.id }))), ...w.projects().flatMap(p => p.steps.map(s => ({ title: s.text, project: p.id, done: s.done })))], fits = [];
     for (const t of all) { const its = plain(t.title).split(' ').map(same), n = words.filter(x => its.some(y => alike(x, y) >= .8)).length; if (n && n === words.length && (n > 1 || words[0].length > 4)) fits.push(t); }
-    return fits.find(t => t.robot && t.status !== 'done') || fits[0] || null;
+    return (/^(?:is|are|did|has|have|was|were)\b/.test(q) && fits.find(t => !t.robot)) || fits.find(t => t.robot && t.status !== 'done') || fits[0] || null;      // "did it go out?" is about the step, not about somebody's task
   }
 
   // Extra answers that only make sense once it is clear what was asked.
@@ -1465,9 +1507,11 @@
     const busy = w.robots.filter(r => r.state === 'working').sort((a, b) => b.live.length - a.live.length || (a.id === w.self) - (b.id === w.self)).slice(0, 3).map(r => briefly(w, r));
     if (busy.length) add('running', cap(and(busy)) + '.');
     const ready = w.triage.ready.map(x => w.project(x.id)).filter(Boolean), out = p => { const at = datesOf(w, p); return `${the(p.short)}${!at ? '' : at.day < 0 ? ` (due ${agoOrIn(at.day)}, so check that it went out)` : ` (${at.text})`}`; };
-    if (ready.length) add('ready', `Ready to go out: ${and(ready.map(out), 3)}.`);
+    const late = ready.map(p => datesOf(w, p)).filter(at => at && at.day < 0);
+    if (late.length && late.length === ready.length) add('ready', `${cap(and(ready.map(p => the(p.short)), 3))} ${ready.length === 1 ? 'was' : 'were'} due ${late.every(at => at.day === late[0].day) ? agoOrIn(late[0].day) : 'before today'}, so check that ${ready.length === 1 ? 'it' : 'they'} went out.`);
+    else if (ready.length) add('ready', `Ready to go out: ${and(ready.map(out), 3)}.`);
     const open = w.lists.daily.filter(i => !i.done), urgent = w.mail.filter(m => m.p === 'h');
-    if (open.length) add('today', `Today's list has ${some(open.length, 'thing')} on it: ${and(open.map(i => low(i.text)), 4)}.`);
+    if (open.length) add('today', `Today's list has ${some(open.length, 'thing')} on it: ${and(open.map(i => soft(i.text)), 4)}.`);
     else if (w.lists.daily.length) add('today', "Today's list is all done.");
     if (urgent.length) add('mail', `${cap(some(urgent.length, 'urgent email'))}: ${and(urgent.map(letter), 2)}.`);
     const waiting = w.robots.reduce((n, r) => n + r.next.length, 0), queued = waiting ? `${cap(some(waiting, 'task'))} ${waiting === 1 ? 'is' : 'are'} queued. ` : '';
@@ -1545,16 +1589,16 @@
   // What was asked of one robot, as [what to answer, about what].
   function routeFor(w, r, said) {
     // Its own name in front is only a way to start: "claude, what are you doing".
-    let core = strip(said); const at = agentAt(w, core.replace(/^(?:hey|hi|hello|ok|okay)[\s,]+/i, '')), head = /^(?:hey|hi|hello|ok|okay)[\s,]+/i.exec(core);
-    if (at && at.r && at.r.id === r.id) { const rest = core.slice((head ? head[0].length : 0) + at.n).replace(/^[\s,:.!?-]+/, ''); if (!rest) return ['robot-hello', { r }]; if (!/^(?:is|are|was|'s|\u2019s|has|and)\b/i.test(rest)) core = strip(rest); }
-    const q = plain(core.slice(0, 500)).replace(TRAIL, ''), talk = smallTalk(plain(said.slice(0, 500))) || smallTalk(q);
+    let core = strip(said), bared = ''; const at = agentAt(w, core.replace(/^(?:hey|hi|hello|ok|okay)[\s,]+/i, '')), head = /^(?:hey|hi|hello|ok|okay)[\s,]+/i.exec(core);
+    if (at && at.r && at.r.id === r.id) { const rest = core.slice((head ? head[0].length : 0) + at.n).replace(/^[\s,:.!?-]+/, ''); if (!rest) return ['robot-hello', { r }]; bared = plain(rest); if (!/^(?:is|are(?! you)|was|'s|\u2019s|has|and)\b/i.test(rest)) core = strip(rest); }
+    const q = plain(core.slice(0, 500)).replace(TRAIL, ''), talk = smallTalk(plain(said.slice(0, 500))) || (bared && smallTalk(bared)) || smallTalk(q);
     if (!q) return ['blank', {}];
     if (/^(?:how (?:is|are) (?:it|things|everything)(?: going)?|and|then what|what then|after that|next)$/.test(q) && !/^how/.test(q)) return ['robot-next', { r, q }];
     if (talk) { const [id, x] = talk; if (id === 'how' && /\bit\b/.test(q)) return ['robot', { r, q }]; if (id === 'more') return [/\bnext|then|after\b/.test(q) ? 'robot-next' : 'queue', { r, q }]; if (id === 'why' && !w.last) return ['robot', { r, q }]; return HELLO[id] ? [HELLO[id], { r, q }] : [id, { ...x, r }]; }
-    const order = orders(w, core, q); if (order && !(order[1].r && order[1].r.id === r.id && order[0] !== 'start')) return order;
     // "add ... to your queue", "your next task is to ..."
     let m = /^(?:add|put|queue|take|note)\s+(.+?)\s+(?:to|on|in|into|onto)\s+your\s+(?:queue|cue|list|tasks?|plate|to-?\s?do(?: list)?|desk)[\s.!]*$/i.exec(core) || /^(?:your (?:next|new) (?:task|job) is|(?:here(?:['\u2019]s| is) )?(?:a|your) (?:new |next )?(?:task|job)(?: for you)?|new task|i (?:have|have got|['\u2019]ve got) (?:a|another) (?:task|job) for you|add (?:a|this|another) (?:task|job)|queue(?: up)?)\s*[:,-]?\s*(?:to )?(.+)$/i.exec(core);
     if (m && m[1].length > 3) return ['enqueue', { to: r.key, robot: r.id, text: cap(m[1].replace(/[\s.]+$/, '')).slice(0, 2000) }];
+    const order = orders(w, core, q); if (order && !(order[1].r && order[1].r.id === r.id && order[0] !== 'start')) return order;
     const f = find(w, q, 'project'), you = /\byour?\b/.test(q);
     if (f && f.strong && f.left.length < 2) {
       if (f.rivals.length) return ['which', { found: [f, ...f.rivals], then: aspect('project', f.rest) }];
@@ -1582,7 +1626,7 @@
   const tidy = s => s.replace(HIDDEN, ' ').replace(/\s+/g, ' ').replace(/ ([.,;:!?])(?=\s|$)/g, '$1').replace(/([.!?\u2026])\.(?=\s|$)/g, '$1').replace(/([.!?]["\u201d])\.(?=\s|$)/g, '$1').replace(/([a-z\d])'(?=[a-z])/gi, '$1\u2019').replace(/(s)'(?=\s|$)/g, '$1\u2019').trim();
   // Anything that is not on this list is not his to do by himself: a phone only opens another app from a tap.
   const HARMLESS = set('page robot domain project triage section systems settings brief refresh queue add tick voice hush close motion');
-  const QUIET = set('hello thanks how who help joke no yes hush bye voice motion refresh time date until math add tick repeat blank weather rain wear wind humidity sun systems board settings');      // these don't change the subject
+  const QUIET = set('hello thanks how who help joke no yes why hush bye voice motion refresh time date until math add tick repeat blank weather rain wear wind humidity sun systems board settings');      // these don't change the subject
   const PUBLIC = { pair: 'status', both: 'tasks', item: 'list', nowhere: 'go' };
   function pack(w, id, x, said) {
     const own = w.self !== 'jarvis' && x.r && x.r.id === w.self && Object.prototype.hasOwnProperty.call(OWN, id), [text, more = {}] = own ? OWN[id](w, { ...x, text: x.text || said }) : tell(w, id, { ...x, text: x.text || (id === 'unknown' ? said : x.text) });
@@ -1593,7 +1637,7 @@
     return {
       intent, known: more.known !== false, text: shown, say: more.say !== undefined ? more.say : speakable(shown), actions, run: run && HARMLESS.has(run.type) ? run : null,
       // What it was about, for "open it" and "why?". The page hands this back as ctx.last. asked and text make "say that again" and "send it to Claude" exact.
-      about: id === 'repeat' && w.last ? { ...w.last } : { intent: id === 'which' ? x.then || 'open' : intent, project: (x.p || {}).id || a.project || (carry && l.project) || '', robot: (x.r || {}).id || a.robot || (carry && l.robot) || '', domain: (x.d || {}).id || a.domain || (carry && l.domain) || '', asked: said.slice(0, 4000), text: shown },
+      about: id === 'repeat' && w.last ? { ...w.last } : { intent: id === 'which' ? x.then || 'open' : id === 'why' && l.intent ? l.intent : intent, project: (x.p || {}).id || a.project || (carry && l.project) || '', robot: (x.r || {}).id || a.robot || (carry && l.robot) || '', domain: (x.d || {}).id || a.domain || (carry && l.domain) || '', asked: said.slice(0, 4000), text: shown },
     };
   }
   // On its own sheet a robot needs no button to itself, but its project and its next task do help.
@@ -1618,7 +1662,7 @@
     const short = x => `${kept(x.kind === 'project' ? title(x.id) || x.title : x.title, 80)}: ${kept(say(w, x.why), cut)}`;
     put('NEEDS HIM FIRST:', w.triage.review.map(short), [20, 12, 8, 6, 4][level]); put('RUNNING NOW:', w.triage.running.map(short), [20, 10, 6, 4, 3][level]); put('READY TO SHIP:', w.triage.ready.map(short), [20, 10, 6, 4, 3][level]);
     put(`PROJECTS (${w.ids.length}):`, w.projects().map(p => [`${kept(p.name, level > 2 ? 40 : 80)}: ${kept(p.status, 30)}`, p.of ? `${p.done} of ${p.of} steps done` : p.pct !== null ? p.pct + ' percent' : '', level < 3 && p.owners.length ? 'owners ' + kept(p.owners.join(', '), 60) : '', p.next && level < 4 ? 'next: ' + kept(say(w, p.next), cut) : '', p.blocker ? 'blocked by: ' + kept(say(w, p.blocker), cut) : '', deep > 4 && p.of > p.done ? 'open steps: ' + kept(p.steps.filter(s => !s.done).slice(0, deep).map(s => s.text).join('; '), cut * 2) : '', notes && p.notes ? 'notes: ' + kept(p.notes, notes) : ''].filter(Boolean).join('; ')));
-    put('ASSISTANTS:', w.robots.map(r => [`${kept(r.full, 40)}${r.runsOn ? ` (runs on ${r.runsOn})` : ''}: ${r.silent ? 'on standby, has not posted a status yet' : r.state === 'review' ? 'waiting for him' : r.state}`, r.live.length ? 'running: ' + kept(r.live.map(t => t.title).join('; '), cut * 2) : r.now && !r.silent ? 'now: ' + kept(r.now, cut) : '', r.next.length ? `${r.next.length} queued${deep ? ': ' + kept(r.next.slice(0, deep).map(t => t.title).join('; '), cut * 2) : ''}` : '', r.done ? r.done + ' done' : ''].filter(Boolean).join('; ')), 24);
+    put('ASSISTANTS:', w.robots.map(r => [`${kept(r.full, 40)}${r.runsOn ? ` (runs on ${r.runsOn})` : ''}: ${r.silent ? 'on standby, has not posted a status yet' : r.state === 'review' ? 'waiting for him' : r.state}`, r.live.length ? 'running: ' + kept(r.live.map(t => t.title).join('; '), cut * 2) : r.now && !r.silent ? 'now: ' + kept(say(w, r.now), cut) : '', r.next.length ? `${r.next.length} queued${deep ? ': ' + kept(r.next.slice(0, deep).map(t => say(w, t.title)).join('; '), cut * 2) : ''}` : '', r.done ? r.done + ' done' : ''].filter(Boolean).join('; ')), 24);
     for (const [k, name] of [['daily', "TODAY'S LIST"], ['weekly', 'WEEKLY LIST'], ['monthly', 'MONTHLY LIST']]) put(name + ':', w.lists[k].map(i => `${kept(i.text, cut)}${i.done ? ' (done)' : ''}`), [30, 14, 8, 5, 3][level]);
     put('PRIORITY EMAILS (a list he keeps by hand):', w.mail.map(m => `${{ h: 'urgent', m: 'soon', l: 'later' }[m.p]}: \u201c${kept(m.sub, cut)}\u201d from ${kept(m.from, 40) || 'somebody'}`), [20, 10, 6, 4, 3][level]);
     const x = w.weather; if (x) out.push('WEATHER:', `- ${kept(x.place, 40)}: ${deg(x.temp)}F, ${x.cond.toLowerCase()}${x.feels !== null ? `, feels like ${deg(x.feels)}` : ''}${x.hum !== null ? `, humidity ${Math.round(x.hum)} percent` : ''}${x.wind !== null ? `, wind ${Math.round(x.wind)} mph` : ''}`, ...x.days.slice(0, [7, 5, 3, 2, 2][level]).filter(d => isDay(d.date) && d.hi !== null).map(d => `- ${DAYS[isDay(d.date).getDay()]} ${d.date}: ${d.cond.toLowerCase()}, ${d.lo === null ? '' : deg(d.lo) + ' to '}${deg(d.hi)}${d.rain !== null ? `, rain ${Math.round(d.rain)} percent` : ''}`));
