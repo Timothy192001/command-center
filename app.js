@@ -77,10 +77,13 @@ let syncing, checkedAt = 0, boardProblem = '';
 function syncBoard() {
   return syncing ??= (async () => {
     checkedAt = Date.now();
+    // The copy that came with this page or app: shown right away on a first visit, and used when
+    // GitHub can't be read, unless what is showing is at least as new.
+    const ownCopy = async () => { try { const b = Board.read(await cc.loadBoard()); if (!S.board.shared || Board.newer(b, S.board.shared)) takeBoard(b, 'here'); } catch (e) {} };
+    if (!S.board.shared) await ownCopy();
     try { const b = await githubBoard(); boardProblem = ''; takeBoard(b, 'GitHub'); return true; }
     catch (e) { boardProblem = /SyntaxError|projects\.json/.test(String(e)) ? 'broken' : 'offline'; }
-    // Fall back to the copy that came with this page or app, unless what is showing is as new.
-    try { const b = Board.read(await cc.loadBoard()); if (!S.board.shared || Board.newer(b, S.board.shared)) takeBoard(b, 'here'); } catch (e) {}
+    await ownCopy();
     renderProjects();
     return false;
   })().finally(() => { syncing = null; });

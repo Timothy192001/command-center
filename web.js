@@ -8,7 +8,7 @@ if (!window.cc) {
     load: async () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } },
     save: async data => { localStorage.setItem(KEY, JSON.stringify(data)); return true; },
     readClipboard: async () => { try { return await navigator.clipboard.readText(); } catch (e) { return ''; } },
-    getJSON: async url => { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); },
+    getJSON: async url => { const r = await fetch(url, { signal: AbortSignal.timeout?.(15e3) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); },
     // The copy of projects.json that was published with this page.
     loadBoard: async () => { const r = await fetch('projects.json', { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); },
     // Copies the file and hands it over: the phone's share sheet if it takes JSON files, otherwise a download.

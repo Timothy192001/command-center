@@ -61,9 +61,12 @@
   function mergeSteps(was, now, theirs) {
     if (same(was, theirs)) return now;
     const w = new Map(was.map(s => [s.text, s.done])), n = new Map(now.map(s => [s.text, s.done]));
-    const out = theirs.filter(s => n.has(s.text) || !w.has(s.text))                                         // removed here
-      .map(s => n.has(s.text) && n.get(s.text) !== w.get(s.text) ? { ...s, done: n.get(s.text) } : s);      // ticked or unticked here
-    for (const s of now) if (!w.has(s.text) && !out.some(o => o.text === s.text)) out.push(s);              // added here
+    const out = theirs.filter(s => n.has(s.text) || !w.has(s.text)).map(s => {                  // drops what was removed here
+      if (!n.has(s.text)) return s;
+      if (!w.has(s.text)) return { ...s, done: s.done || n.get(s.text) };                       // added on both sides: either tick counts
+      return n.get(s.text) !== w.get(s.text) ? { ...s, done: n.get(s.text) } : s;               // ticked or unticked here
+    });
+    for (const s of now) if (!w.has(s.text) && !out.some(o => o.text === s.text)) out.push(s);  // added here
     return out;
   }
 
@@ -86,7 +89,7 @@
 
   // A new copy of the shared file arrived: forget the changes it already contains.
   function settle(shared, mine) {
-    const by = new Map(shared.projects.map(p => [p.id, p])), edits = {};
+    const by = new Map(shared.projects.map(p => [p.id, p])), edits = {}, added = [];
     for (const [id, e] of Object.entries(mine.edits)) {
       const p = by.get(id);
       if (!p) { edits[id] = e; continue; }        // not in the file right now; kept in case the project comes back
@@ -97,11 +100,19 @@
       }
       if (Object.keys(now).length) edits[id] = { was, now };
     }
-    return { edits, added: mine.added.filter(p => !by.has(p.id)), removed: mine.removed.filter(id => by.has(id)) };
+    for (const a of mine.added) {
+      const p = by.get(a.id); if (!p) { added.push(a); continue; }
+      // The shared file has this project now. Usually that is our own export coming back; if it says
+      // something else, what was typed here becomes a clash to settle instead of vanishing.
+      const now = Object.fromEntries(Object.entries(diff(p, a)).filter(([, v]) => v !== null && v.length !== 0));
+      if (now.steps && same(now.steps = mergeSteps([], now.steps, p.steps), p.steps)) delete now.steps;
+      if (Object.keys(now).length) edits[a.id] = { now, was: Object.fromEntries(Object.keys(now).map(f => [f, f === 'steps' ? p.steps : null])) };
+    }
+    return { edits, added, removed: mine.removed.filter(id => by.has(id)) };
   }
 
   // Which fields differ between two versions of a project (what a form actually changed).
-  const diff = (before, after) => Object.fromEntries(Object.entries(clean(after)).filter(([f, v]) => FIELDS.includes(f) && !same(v, before[f])));
+  const diff = (before, after) => Object.fromEntries(FIELDS.filter(f => f in after).map(f => [f, CLEAN[f](after[f])]).filter(([f, v]) => !same(v, before[f])));
 
   function edit(shared, mine, id, patch) {
     patch = clean(patch);
