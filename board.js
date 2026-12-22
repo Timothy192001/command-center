@@ -8,22 +8,32 @@
   const OWNERS = { Claude: 'Claude Max', ChatGPT: 'ChatGPT', Jarvis: 'Jarvis', Timothy: 'Timothy' };   // filter name -> name used in the file
   const QUEUES = ['jarvis', 'chatgpt', 'claude'];
   const TASK_STATUSES = ['queued', 'working', 'done'];
+  const TASK_WORDS = { 'in progress': 'working', active: 'working', running: 'working', started: 'working', complete: 'done', completed: 'done', finished: 'done' };   // what people write instead
 
   const str = v => typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
+  const words = v => str(v).toLowerCase().replace(/[\s_-]+/g, ' ');      // "In-Progress" and "in_progress" are the same words
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k) ? o[k] : undefined;
-  const slug = s => str(s).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'item';
+  const slug = s => str(s).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 60).replace(/-$/, '') || 'item';
+  // An id that nothing else has yet: forge, forge-2, forge-3.
+  function free(id, taken) {
+    let out = id;
+    for (let n = 2; taken.has(out); n++) out = id.slice(0, 55).replace(/-$/, '') + '-' + n;
+    taken.add(out); return out;
+  }
 
   /* ---------- reading the file ----------
-     People and assistants edit it by hand, so small slips are tidied up instead of breaking the page. */
+     People and assistants edit it by hand, so small slips are tidied up instead of breaking the page.
+     The file itself is kept as it was read. That is what gets written back, so anything the app
+     doesn't know or can't show stays in it. */
   const CLEAN = {
     name: str,
-    status: v => { const s = str(v), k = s.toLowerCase().replace(/[\s_-]+/g, ' '); return STATUSES.find(x => x.toLowerCase() === k) || s || 'Queued'; },
-    owners: v => [...new Set((Array.isArray(v) ? v : str(v).split(/\s*[+/,&]\s*|\s+and\s+/i)).map(str).filter(Boolean))],
+    status: v => STATUSES.find(x => x.toLowerCase() === words(v)) || str(v) || 'Queued',
+    owners: v => [...new Set((Array.isArray(v) ? v : [v]).flatMap(o => str(o).split(/\s*[+/,&]\s*|\s+and\s+/i)).filter(Boolean))],
     next: str,
     blocker: str,
     notes: str,
-    steps: v => (Array.isArray(v) ? v : []).map(s => typeof s === 'string' ? { text: str(s), done: false } : { text: str(s?.text), done: s?.done === true }).filter(s => s.text),
+    steps: v => (Array.isArray(v) ? v : []).map(s => typeof s === 'string' ? { text: str(s), done: false } : { ...s, text: str(s?.text) || str(s?.title) || str(s?.name), done: s?.done === true }).filter(s => s.text),
     progress: v => { const n = typeof v === 'string' ? parseFloat(v) : v; return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : null; },
     repo: str,
   };
@@ -31,26 +41,30 @@
   const clean = fields => Object.fromEntries(Object.entries(fields).map(([f, v]) => [f, CLEAN[f] ? CLEAN[f](v) : v]));
 
   function readProject(raw) {
-    if (!raw || typeof raw !== 'object' || !str(raw.name)) return null;
-    const p = { ...raw, id: slug(raw.id || raw.name) };
-    for (const f of FIELDS) p[f] = CLEAN[f](f === 'owners' ? raw.owners ?? raw.owner : raw[f]);
-    p.updated = str(raw.updated);
-    return p;
+    const name = str(raw.name) || str(raw.title) || str(raw.id); if (!name) return null;
+    const p = { id: slug(str(raw.id) || name) };
+    for (const f of FIELDS) p[f] = CLEAN[f](f === 'name' ? name : f === 'owners' ? raw.owners ?? raw.owner : raw[f]);
+    return { ...p, updated: str(raw.updated) };
   }
   function readTask(raw) {
-    const title = str(raw?.title) || str(raw?.prompt).slice(0, 80);
-    if (!title) return null;
-    const s = str(raw.status).toLowerCase();
-    return { ...raw, id: slug(raw.id || title), project: str(raw.project) && slug(raw.project), title, prompt: str(raw.prompt) || title, status: TASK_STATUSES.includes(s) ? s : 'queued' };
+    const title = str(raw.title) || str(raw.name) || str(raw.prompt).slice(0, 80); if (!title) return null;
+    const s = words(raw.status);
+    return { id: slug(str(raw.id) || title), project: str(raw.project) && slug(raw.project), title, prompt: str(raw.prompt) || title, status: TASK_STATUSES.includes(s) ? s : own(TASK_WORDS, s) || 'queued' };
   }
-  const unique = list => { const ids = new Set(); return list.filter(x => x && !ids.has(x.id) && ids.add(x.id)); };
+  // `at` is the place in the file. With the same id twice one of the two would disappear, so the
+  // second one gets an id of its own.
+  function readList(list, readOne) {
+    const items = (Array.isArray(list) ? list : []).map((raw, at) => { const x = raw && typeof raw === 'object' && readOne(raw); return x && { ...x, at }; }).filter(Boolean);
+    const taken = new Set(items.map(x => x.id)), seen = new Set();
+    for (const x of items) { if (seen.has(x.id)) x.id = free(x.id, taken); seen.add(x.id); }
+    return items;
+  }
 
-  function read(raw) {
-    if (!raw || !Array.isArray(raw.projects)) throw new Error('projects.json has no "projects" list');
-    const projects = unique(raw.projects.map(readProject));
-    if (raw.projects.length && !projects.length) throw new Error('projects.json has no readable projects');
-    const queues = Object.fromEntries(QUEUES.map(k => [k, unique((Array.isArray(raw.queues?.[k]) ? raw.queues[k] : []).map(readTask))]));
-    return { ...raw, updated: str(raw.updated), updatedBy: str(raw.updatedBy), projects, queues };
+  function read(file) {
+    if (!file || !Array.isArray(file.projects)) throw new Error('projects.json has no "projects" list');
+    const projects = readList(file.projects, readProject);
+    if (file.projects.length && !projects.length) throw new Error('projects.json has no readable projects');
+    return { updated: str(file.updated), updatedBy: str(file.updatedBy), projects, queues: Object.fromEntries(QUEUES.map(k => [k, readList(file.queues?.[k], readTask)])), file };
   }
 
   /* ---------- this device's changes ----------
@@ -65,15 +79,20 @@
   }
   function mergeSteps(was, now, theirs) {
     if (same(was, theirs)) return now;
-    const w = named(was), n = named(now), t = named(theirs), out = [];
+    const w = named(was), n = named(now), t = named(theirs), all = new Map();
     for (const [k, s] of t) {
       const here = n.get(k), before = w.get(k);
-      if (!here && before) continue;                                                        // removed here
-      if (here && !before) out.push({ ...s, done: s.done || here.done });                   // added on both sides: either tick counts
-      else out.push(here && here.done !== before.done ? { ...s, done: here.done } : s);     // ticked or unticked here
+      if (!here && before) continue;                                                          // removed here
+      if (here && !before) all.set(k, { ...s, done: s.done || here.done });                   // added on both sides: either tick counts
+      else all.set(k, here && here.done !== before.done ? { ...s, done: here.done } : s);     // ticked or unticked here
     }
-    for (const [k, s] of n) if (!w.has(k) && !t.has(k)) out.push(s);                        // added here
-    return out;
+    for (const [k, s] of n) if (!w.has(k) && !t.has(k)) all.set(k, s);                        // added here
+    // They come in the shared order, unless they were put in another order here. A step that only
+    // the other side has goes after the one it follows there.
+    const keys = m => [...m.keys()].filter(k => all.has(k)), old = keys(w).filter(k => n.has(k));
+    const [first, other] = same(old, keys(n).filter(k => w.has(k))) ? [keys(t), keys(n)] : [keys(n), keys(t)];
+    other.forEach((k, i) => { if (!first.includes(k)) first.splice(i ? first.indexOf(other[i - 1]) + 1 : 0, 0, k); });
+    return first.map(k => all.get(k));
   }
 
   // What to show: the shared projects with this device's changes on top.
@@ -134,17 +153,21 @@
   }
   function add(shared, mine, fields, today) {
     const taken = new Set([...(shared?.projects || []), ...mine.added].map(p => p.id));
-    const base = slug(fields.name); let id = base;
-    for (let n = 2; taken.has(id); n++) id = base + '-' + n;
-    const p = readProject({ id, name: '', status: '', owners: [], next: '', blocker: '', notes: '', steps: [], progress: null, repo: '', ...fields, updated: today });
-    return p ? { ...mine, added: [...mine.added, p] } : mine;
+    const p = readProject({ ...fields, id: free(slug(fields.id || fields.name), taken), updated: today });
+    return { ...mine, added: [...mine.added, p] };
   }
   function remove(shared, mine, id) {
     const { [id]: _, ...edits } = mine.edits;
     return { edits, added: mine.added.filter(p => p.id !== id), removed: shared?.projects.some(p => p.id === id) ? [...new Set([...mine.removed, id])] : mine.removed };
   }
-  // Somebody else changed the same fields: take their version, or keep the one here.
-  function takeShared(mine, id) { const { [id]: _, ...edits } = mine.edits; return { ...mine, edits, removed: mine.removed.filter(x => x !== id) }; }
+  // Forgets everything that was done to a project here.
+  function undo(mine, id) { const { [id]: _, ...edits } = mine.edits; return { ...mine, edits, removed: mine.removed.filter(x => x !== id) }; }
+  // Somebody else changed the same fields: take their version of those, or keep the one here.
+  function takeShared(shared, mine, id) {
+    const e = own(mine.edits, id), p = shared.projects.find(p => p.id === id); if (!e || !p) return mine;
+    const only = Object.keys(e.now).filter(f => f === 'steps' || same(p[f], e.was[f])), pick = o => Object.fromEntries(only.map(f => [f, o[f]]));
+    return only.length ? { ...mine, edits: { ...mine.edits, [id]: { was: pick(e.was), now: pick(e.now) } } } : undo(mine, id);
+  }
   function keepMine(shared, mine, id) {
     const e = own(mine.edits, id), p = shared.projects.find(p => p.id === id); if (!e || !p) return mine;
     return { ...mine, edits: { ...mine.edits, [id]: { now: e.now, was: Object.fromEntries(Object.keys(e.now).map(f => [f, f === 'steps' ? e.was.steps : p[f]])) } } };
@@ -157,51 +180,70 @@
   const runningHere = t => t.s === 'working' && !t.away;
 
   // Bring one queue in line with the shared file and keep what was done here. `seen` lists the
-  // shared ids this device already had, so a task deleted here does not come back.
-  // Task objects are updated in place: a prompt that is running holds on to its task until the
-  // answer arrives, and that has to stay the task in the queue.
+  // shared ids as they were last time, in that order: a task deleted here does not come back, and an
+  // order changed here stays. Task objects are updated in place: a prompt that is running holds on
+  // to its task until the answer arrives, and that has to stay the task in the queue.
   function syncTasks(local, shared, seen = []) {
-    const ids = new Set(shared.map(s => s.id));
-    const out = local.filter(t => !t.sid || ids.has(t.sid) || t.reply || runningHere(t));
-    for (const t of out) if (t.sid && !ids.has(t.sid)) { if (t.away) t.s = 'done'; delete t.sid; delete t.pid; delete t.base; delete t.away; }   // gone from the file but has work in it: now this device's own, and no longer running anywhere
-    let at = out.some(t => t.sid) ? -1 : out.length - 1;      // where the previous shared task sits
+    const file = new Map(shared.map(s => [s.id, s])), before = new Set(seen);
+    const out = local.filter(t => !t.sid || file.has(t.sid) || t.reply || runningHere(t));
+    for (const t of out) if (!file.has(t.sid)) { if (t.away) t.s = 'done'; delete t.sid; delete t.pid; delete t.base; delete t.away; }   // gone from the file but has work in it: now this device's own, and no longer running anywhere
+    const here = new Map(out.filter(t => t.sid).map(t => [t.sid, t]));
+    if (same([...here.keys()], seen.filter(id => here.has(id)))) {                       // not put in another order here, so the file's order counts
+      const next = shared.filter(s => here.has(s.id)).map(s => here.get(s.id));
+      out.forEach((t, i) => { if (t.sid) out[i] = next.shift(); });
+    }
+    let at = here.size ? -1 : out.length - 1;      // where the previous shared task sits
     for (const s of shared) {
-      const i = out.findIndex(t => t.sid === s.id);
-      if (i < 0) {
-        if (seen.includes(s.id)) continue;
-        out.splice(++at, 0, { id: s.id, sid: s.id, pid: s.project, t: s.title, p: s.prompt, s: s.status, base: s.status, away: s.status === 'working', reply: '' });
+      const t = here.get(s.id);
+      if (!t) {
+        if (before.has(s.id)) continue;
+        out.splice(++at, 0, { id: free(s.id, new Set(out.map(t => t.id))), sid: s.id, pid: s.project, t: s.title, p: s.prompt, s: s.status, base: s.status, away: s.status === 'working', reply: '' });
         continue;
       }
-      const t = out[i]; at = i;
+      at = out.indexOf(t);
+      if (runningHere(t)) continue;                // what the file says about it has to wait until that is over
       const doneHere = t.s === 'done' && t.base !== 'done';
-      if (s.status !== t.base && !runningHere(t) && !(doneHere && s.status !== 'done')) { t.s = s.status; t.away = s.status === 'working'; }
+      if (s.status !== t.base && !(doneHere && s.status !== 'done')) { t.s = s.status; t.away = s.status === 'working'; }
       t.base = s.status;
-      if (t.s !== 'done' && !runningHere(t)) { t.t = s.title; t.p = s.prompt; t.pid = s.project; }
+      if (t.s !== 'done') { t.t = s.title; t.p = s.prompt; t.pid = s.project; }
     }
     return out;
   }
-
-  /* ---------- writing the file ---------- */
-  // The shared queues as they stand here: same tasks, this device's order and statuses.
-  // Tasks typed on this device, and every answer, stay on this device.
-  const writeTasks = (shared, local) => { const by = new Map(shared.map(s => [s.id, s])); return local.filter(t => by.has(t.sid)).map(t => ({ ...by.get(t.sid), status: t.s })); };
 
   // How many things here are not in the shared file yet. `queues` = { jarvis: [local tasks], ... }
   function pending(shared, mine, queues = {}) {
     if (!shared) return mine.added.length;
     const has = id => shared.projects.some(p => p.id === id);
     let n = Object.keys(mine.edits).filter(has).length + mine.added.length + mine.removed.filter(has).length;
-    for (const k of QUEUES) if (queues[k]) for (const s of shared.queues[k]) { const t = queues[k].find(t => t.sid === s.id); if (!t || t.s !== s.status) n++; }
+    for (const k of QUEUES) if (queues[k]) {
+      const file = shared.queues[k], here = new Map(queues[k].filter(t => t.sid).map(t => [t.sid, t.s]));
+      n += file.filter(s => here.get(s.id) !== s.status).length;
+      if (!same([...here.keys()], file.map(s => s.id).filter(id => here.has(id)))) n++;      // another order
+    }
     return n;
   }
 
-  // The complete file with this device's changes in it, ready to commit.
+  /* ---------- writing the file ----------
+     The complete file with this device's changes in it, ready to commit. Everything else in it stays
+     exactly as it was read. Tasks typed on this device, and every answer, stay on this device. */
   function write(shared, mine, queues, { now, today, by }) {
-    const out = { ...shared };
+    const { file } = shared, out = { ...file };
     if (pending(shared, mine, queues)) { out.updated = now; out.updatedBy = by; }
-    out.projects = view(shared, mine).map(({ local, clash, ...p }) => local ? { ...p, updated: today } : p);
-    out.queues = { ...shared.queues };
-    for (const k of QUEUES) if (queues[k]) out.queues[k] = writeTasks(shared.queues[k], queues[k]);
+    const put = (raw, id, changes) => ({ ...('id' in raw ? raw : { id, ...raw }), id, ...changes });
+    // What the app can't show goes back to its place between the rest.
+    const whole = (list, known, items) => { const at = new Set(known.map(x => x.at)); list.forEach((raw, i) => { if (!at.has(i)) items.splice(i, 0, raw); }); return items; };
+
+    const was = new Map(shared.projects.map(p => [p.id, p]));
+    out.projects = whole(file.projects, shared.projects, view(shared, mine).map(({ local, clash, ...p }) => {
+      if (local === 'added') return { ...p, updated: today };
+      const changes = diff(was.get(p.id), p);
+      return put(file.projects[p.at], p.id, Object.keys(changes).length ? { ...changes, updated: today } : {});
+    }));
+    if (file.queues) out.queues = { ...file.queues };
+    for (const k of QUEUES) if (queues[k] && shared.queues[k].length) {
+      const tasks = new Map(shared.queues[k].map(s => [s.id, s]));
+      out.queues[k] = whole(file.queues[k], shared.queues[k], queues[k].filter(t => tasks.has(t.sid)).map(t => { const s = tasks.get(t.sid); return put(file.queues[k][s.at], s.id, t.s === s.status ? {} : { status: t.s }); }));
+    }
     return JSON.stringify(out, null, 2) + '\n';
   }
 
@@ -226,6 +268,6 @@
   function day(v) { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(str(v)), d = m ? new Date(+m[1], m[2] - 1, +m[3]) : new Date(str(v) || NaN); return isNaN(d) ? null : d; }
   const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-  const Board = { STATUSES, OWNERS, QUEUES, TASK_STATUSES, FIELDS, read, blank, view, settle, diff, edit, add, remove, takeShared, keepMine, runningHere, syncTasks, pending, write, newer, progress, ownerGroup, matches, repoLink, day, today };
+  const Board = { STATUSES, OWNERS, QUEUES, TASK_STATUSES, FIELDS, read, blank, view, settle, diff, edit, add, remove, undo, takeShared, keepMine, runningHere, syncTasks, pending, write, newer, progress, ownerGroup, matches, repoLink, day, today };
   if (typeof module === 'object' && module.exports) module.exports = Board; else root.Board = Board;
 })(globalThis);

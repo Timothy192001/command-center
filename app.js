@@ -63,15 +63,20 @@ async function githubBoard() {
   } catch (e) { return Board.read(await cc.getJSON(`https://raw.githubusercontent.com/${REPO}/main/projects.json?t=${Date.now()}`)); }
   return Board.read(JSON.parse(text));
 }
+// Brings the assistants' queues in line with the shared board.
+function syncQueues() {
+  const { shared, seen } = S.board; if (!shared) return;
+  for (const [k, q] of Object.entries(QUEUE_OF)) {
+    S.agents[k] = Board.syncTasks(S.agents[k] || [], shared.queues[q], seen[k]);
+    seen[k] = shared.queues[q].map(t => t.id);
+  }
+}
 function takeBoard(shared, from) {
   const B = S.board, changed = JSON.stringify(shared) !== JSON.stringify(B.shared);
   B.from = from; B.at = Date.now();
   if (changed) {
     B.shared = shared; B.mine = Board.settle(shared, B.mine);
-    for (const [k, q] of Object.entries(QUEUE_OF)) {
-      S.agents[k] = Board.syncTasks(S.agents[k] || [], shared.queues[q], B.seen[k]);
-      B.seen[k] = shared.queues[q].map(t => t.id);
-    }
+    syncQueues();
   }
   save();
   if (changed) render(); else renderProjects();
@@ -304,7 +309,8 @@ $('projects').addEventListener('click', e => {
     b.classList.add('sure'); b.textContent = 'Press again to remove'; setTimeout(calm, 5000);
   }
   else if ('pundo' in d && projGet(id).local === 'added') projRemove(projGet(id));
-  else if ('pundo' in d || 'ptake' in d) projDrop(id, Board.takeShared(mine, id), `${esc(projGet(id).name)} is back to the shared version.`, 'Put my changes back');
+  else if ('pundo' in d) projDrop(id, Board.undo(mine, id), `${esc(projGet(id).name)} is back to the shared version.`, 'Put my changes back');
+  else if ('ptake' in d) projDrop(id, Board.takeShared(shared, mine, id), `${esc(projGet(id).name)} has the shared ${projGet(id).clash.map(f => PROJ_FIELDS[f]).join(' and ')} now.`, 'Put mine back');
   else if ('pkeep' in d) { projSay(); projSet(Board.keepMine(shared, mine, id)); projFocus(id); }
   else if ('pgo' in d) { const go = projNext; projSay(); go(); }
   else if (b.id === 'projHush') projSay();
@@ -702,12 +708,12 @@ $('agents').addEventListener('submit', e => {
 });
 // Sends a task from this device, which makes it this device's work even if it was running elsewhere.
 async function runTask(k, t) {
-  const { s, away, reply, base } = t;
+  const { s, away, reply } = t;
   t.s = 'working'; t.started = Date.now(); t.reply = ''; delete t.away; delete live[k]; save(); render();
   if (!await sendTo(k, t.p || t.t, saveAnswer(t, k)) && Board.runningHere(t)) {
-    // It didn't go out: back to how it was, or to what the shared board says if that changed meanwhile.
-    Object.assign(t, t.base && t.base !== base ? { s: t.base, away: t.base === 'working' } : { s, away }, { reply });
-    delete t.started;
+    // It didn't go out: back to how it was, and then to what the shared board says if that changed meanwhile.
+    Object.assign(t, { s, away, reply }); delete t.started;
+    syncQueues();
   }
   save(); render();
 }
@@ -717,7 +723,7 @@ $('agents').addEventListener('click', async e => {
   const k = b.closest('.agent')?.dataset.a; if (!k) return;
   if (b.hasAttribute('data-next')) { const t = nextUp(k); if (t) runTask(k, t); return; }
   const li = e.target.closest('li[data-t]'); if (!li) return;
-  const q = S.agents[k]; const n = [...li.parentNode.children].indexOf(li); const t = q[n];      // by place in the list: a finished task that comes back to the shared board has the same id
+  const q = S.agents[k]; const n = [...li.parentNode.children].indexOf(li); const t = q[n];
   if (b.hasAttribute('data-run') || b.hasAttribute('data-redo')) return runTask(k, t);
   if (b.hasAttribute('data-save')) {
     let txt = (await cc.readClipboard()).trim();
