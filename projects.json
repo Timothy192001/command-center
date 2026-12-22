@@ -8,17 +8,20 @@
     "To change something, edit projects.json on the main branch of Timothy192001/command-center and commit it. If there is a mistake in it, the \"Check and publish\" run on GitHub says what it is and on which line.",
     "Set \"updated\" to today's date (YYYY-MM-DD) at the top and on each project you touch, and put your name in \"updatedBy\".",
     "Give every new project and task an \"id\" of its own (small letters, digits and dashes) and never change it. Every device uses ids to match its own saved changes.",
-    "status is one of: In Progress, Active, Blocked, Automated, Queued.",
-    "owners are any of: Claude Max, ChatGPT, Jarvis, Timothy.",
+    "status is one of: In Progress, Active, Needs Review, Ready to Ship, Blocked, Automated, Queued. Needs Review means Timothy has to look at it; Ready to Ship means only putting it out is left.",
+    "owners are any of: Claude Max, ChatGPT, Jarvis, Timothy, or the name of another assistant in agents.",
+    "domain is where a project shows on the front screen: game-forge, real-estate, trading-desk, memory-cortex, content-studio or comm.",
+    "agents are Timothy's AIs, shown as robots at their desks in the 3D office. Each one keeps its own entry up to date: status is working, review (waiting on Timothy) or standby, now is what it is doing in one line, and review is what it needs from Timothy. Leave status empty to let the queues and projects say it.",
     "steps fill the progress bar (done steps out of all steps). With no steps, set progress to a number from 0 to 100, or null if it is not known.",
     "blocker is the one thing in the way. Leave it empty when nothing is.",
-    "queues holds the tasks for each assistant, most important first. A task is queued, working or done. \"working\" means it is already running somewhere, so the apps will not start it a second time.",
+    "queues holds the tasks for each assistant, most important first. A task is queued, working, review or done. \"working\" means it is already running somewhere, so the apps will not start it a second time. \"review\" means Timothy has to look at it. Any id from agents can have a queue of its own.",
     "This repository is public. Do not put passwords, keys or private details in this file."
   ],
   "projects": [
     {
       "id": "character-forge",
       "name": "Character Forge / Athlete V68",
+      "domain": "game-forge",
       "status": "In Progress",
       "owners": [
         "Claude Max",
@@ -56,6 +59,7 @@
     {
       "id": "kjv-bible-study",
       "name": "KJV Bible Study App",
+      "domain": "content-studio",
       "status": "In Progress",
       "owners": [
         "ChatGPT"
@@ -80,6 +84,7 @@
     {
       "id": "elemental-bastions",
       "name": "Elemental Bastions",
+      "domain": "game-forge",
       "status": "In Progress",
       "owners": [
         "Claude Max",
@@ -109,6 +114,7 @@
     {
       "id": "fogline",
       "name": "Fogline",
+      "domain": "game-forge",
       "status": "Active",
       "owners": [
         "ChatGPT"
@@ -137,6 +143,7 @@
     {
       "id": "tiny-world-war",
       "name": "Roblox: Tiny World War",
+      "domain": "game-forge",
       "status": "Blocked",
       "owners": [
         "Timothy",
@@ -162,6 +169,7 @@
     {
       "id": "bible-reels",
       "name": "Every Chapter Bible Reels",
+      "domain": "content-studio",
       "status": "Automated",
       "owners": [
         "Jarvis"
@@ -186,6 +194,7 @@
     {
       "id": "true-dollar-math",
       "name": "True Dollar Math",
+      "domain": "content-studio",
       "status": "Automated",
       "owners": [
         "Jarvis"
@@ -214,6 +223,7 @@
     {
       "id": "timmy-edits",
       "name": "Timmy Edits",
+      "domain": "content-studio",
       "status": "Queued",
       "owners": [
         "Jarvis"
@@ -229,6 +239,7 @@
     {
       "id": "real-estate-website",
       "name": "Real Estate Website",
+      "domain": "real-estate",
       "status": "Queued",
       "owners": [
         "Jarvis",
@@ -245,6 +256,7 @@
     {
       "id": "phone-wars",
       "name": "Phone Wars",
+      "domain": "game-forge",
       "status": "Active",
       "owners": [
         "Claude Max"
@@ -256,6 +268,108 @@
       "progress": null,
       "repo": "https://github.com/Timothy192001/phone-wars",
       "updated": "2026-12-21"
+    }
+  ],
+  "agents": [
+    {
+      "id": "jarvis",
+      "name": "Jarvis",
+      "runsOn": "Grok",
+      "role": "Runs the content channels and their schedules, and answers you here.",
+      "status": "",
+      "now": "",
+      "review": "",
+      "updated": ""
+    },
+    {
+      "id": "claude",
+      "name": "Claude Max",
+      "runsOn": "Claude",
+      "role": "Builds the games, the characters and the heavy code.",
+      "status": "",
+      "now": "",
+      "review": "",
+      "updated": ""
+    },
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT / Codex",
+      "runsOn": "ChatGPT",
+      "role": "Builds the apps, tests the characters and plans what comes next.",
+      "status": "",
+      "now": "",
+      "review": "",
+      "updated": ""
+    },
+    {
+      "id": "real-estate-leads",
+      "name": "Real Estate Leads",
+      "runsOn": "",
+      "role": "Finds real estate leads and keeps the follow-ups moving.",
+      "status": "standby",
+      "now": "",
+      "review": "",
+      "updated": ""
+    },
+    {
+      "id": "marketplace-flipper",
+      "name": "Marketplace Flipper",
+      "runsOn": "",
+      "role": "Looks for underpriced things to buy and sell on.",
+      "status": "standby",
+      "now": "",
+      "review": "",
+      "updated": ""
+    },
+    {
+      "id": "kalshi-forecaster",
+      "name": "Kalshi Forecaster",
+      "runsOn": "",
+      "role": "Forecasts the odds on Kalshi markets.",
+      "status": "standby",
+      "now": "",
+      "review": "",
+      "updated": ""
+    },
+    {
+      "id": "quant",
+      "name": "Quant",
+      "runsOn": "",
+      "role": "Builds and tests trading models.",
+      "status": "standby",
+      "now": "",
+      "review": "",
+      "updated": ""
+    },
+    {
+      "id": "trade-research",
+      "name": "Trade Research",
+      "runsOn": "",
+      "role": "Researches a trade before any money goes in.",
+      "status": "standby",
+      "now": "",
+      "review": "",
+      "updated": ""
+    },
+    {
+      "id": "sermon-builder",
+      "name": "Sermon Builder",
+      "runsOn": "",
+      "role": "Outlines and drafts sermons.",
+      "status": "standby",
+      "now": "",
+      "review": "",
+      "updated": ""
+    },
+    {
+      "id": "ai-study-coach",
+      "name": "AI Study Coach",
+      "runsOn": "",
+      "role": "Plans what to learn next and quizzes you on it.",
+      "status": "standby",
+      "now": "",
+      "review": "",
+      "updated": ""
     }
   ],
   "queues": {
