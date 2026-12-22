@@ -55,7 +55,7 @@ How you talk to him depends on what the device allows a web page to do:
 | iPhone or iPad, opened from the home screen | Apple does not let home-screen web apps recognise speech. The question box opens instead: press the microphone key on the keyboard, talk, and pause. Jarvis still answers out loud. |
 | Android and computers, in Chrome, Edge or Safari | Speak. |
 | Desktop app | Type, and Jarvis answers out loud. |
-| Anywhere, with a Grok or ChatGPT key | Speak. The recording is turned into text by the company the key belongs to. |
+| Anywhere, with a Grok or ChatGPT key that works (see below) | Speak. The recording is turned into text by the company the key belongs to. |
 
 He picks the best British male voice the device has. In Chrome and Edge on a computer that can be an online voice; the settings
 mark those, in case you would rather pick another. On an iPhone you can get a better one in **Settings → Accessibility →
@@ -65,6 +65,8 @@ Spoken Content → Voices → English (UK)**: download **Daniel (Enhanced)** or 
 **Open questions (optional).** Without a key, a question Jarvis cannot answer from your dashboard is handed to Grok, ChatGPT or
 Claude with one tap. With your own API key (same settings) he answers those himself. The key stays on that device: it is never
 part of `projects.json`, an export or this repository, and it is only ever sent to the company it belongs to, who bill you for it.
+It is checked the moment you save it. This has not been tried with real keys yet, and a company may refuse calls that come straight
+from a web page. The settings then say so, and everything that needs no key goes on working.
 In a browser, other sites at the same web address (your own other GitHub pages) could read it too, so give the key a spending limit.
 
 **What leaves the device.** Your lists, emails, notes and own tasks stay on it, apart from this:
