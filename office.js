@@ -61,9 +61,15 @@
         while (free > .55 && spots.length < 12) { spots.push({ x: s * (x - .25), y: i * step, z: middle - i * deep - .12 + bow * x * x, kind: spots.length % 2 ? 'plant' : 'rack', turn: -s * .22 }); free -= .62; x -= .62; }
       }
     });
-    return { rows, seats, floors, spots, back: middle - (r - 1) * deep - .82, half, step, bow, tilt, scale, key: rows.join('-') };
+    return { rows, seats, floors, spots, wide: half * 2, tall: PLACE.high + (r - 1) * rise, back: middle - (r - 1) * deep - .82, half, step, bow, tilt, scale, key: rows.join('-') };
   }
   const EDGE = 1.16;      // from a chair to the edge of its floor
+  // Does everybody stay seated when w x h px are free now? A browser bar that slides away must not move ten desks: only a clearly bigger picture is worth that.
+  const settled = (now, next, w, h) => { const size = p => min(w / p.wide, h / p.tall); return now.seats.length === next.seats.length && size(now) > size(next) * (now.key === next.key ? .72 : .8); };
+  // The corners of one robot with its desk, its screen and its name, for the camera to keep in the picture, and those of the whole model.
+  const NAME = { y: .40, z: .87 };
+  const corners = (s, close) => [[s.x, s.y + 1.62, s.z], [s.x - .86, s.y + DESK, s.z + .2], [s.x + .86, s.y + DESK, s.z + .2], [s.x + s.side * 1.12, s.y + .7, s.z], [s.x + s.side * 1.12, s.y + 1.15, s.z], ...(close ? [[s.x, s.y + 1.75, s.z], [s.x, s.y + .1, s.z + .9]] : [[s.x, s.y + NAME.y, s.z + NAME.z, 44, 22]])];
+  const outline = p => p.seats.flatMap(s => corners(s)).concat(p.seats.length ? [-1, 1].flatMap(s => { const z = p.floors[0].front + p.bow * p.half * p.half; return [[s * p.half, 0, z - .1], [s * p.half * .9, -.30, z - .1]]; }) : []);      // the front corners come furthest forward, because the floor is bent
 
   /* ---------- the camera ----------
      It looks at (x, y, z) from `far` away, turned by yaw and raised by tilt. This finds the place from which all points
@@ -145,6 +151,8 @@
   };
   const OTHER = { prop: 'crystal', show: 0, top: [0] }, WORN = ['hat', 'mic'];      // what somebody wears on the head: `wears` in the list above
   const WORD = { working: 'working', review: 'needs you', standby: 'standby' };
+  // From what crew.js says about a robot to what it does here: types (work), turns to whoever is watching and waves (rev), dozes (neither), and whether its beacon turns (bea).
+  const acts = r => ({ work: r.state === 'working' ? 1 : 0, rev: r.state === 'review' ? 1 : 0, bea: r.beacon || r.state === 'review' ? 1 : 0, word: WORD[r.state] || WORD.standby });
 
   /* ---------- shapes ----------
      A heap collects triangles: where they are, which way they face and what they are made of. One heap is one draw call. */
@@ -190,15 +198,6 @@
         for (let j = 0; j <= k; j++) { const t = j / k, q = 1 - t; out.push([p[0] + cut * (q * q * ux + t * t * vx), p[1] + cut * (q * q * uy + t * t * vy), ...(j * 2 === k || j === (k + 1) / 2 ? p.slice(2) : [])]); }
       });
       return out;
-    }
-    // A smooth curve through a line of points.
-    function flow(line, k = 3) {
-      const at = i => line[clamp(i, 0, line.length - 1)], out = [];
-      for (let i = 0; i < line.length - 1; i++) for (let j = 0; j < k; j++) {
-        const t = j / k, [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)], f = n => .5 * (2 * b[n] + (c[n] - a[n]) * t + (2 * a[n] - 5 * b[n] + 4 * c[n] - d[n]) * t * t + (3 * b[n] - a[n] - 3 * c[n] + d[n]) * t * t * t);
-        out.push([f(0), f(1), ...(j ? [] : b.slice(2))]);
-      }
-      return [...out, at(line.length - 1)];
     }
     // Turns a line [[radius, height, material?], ...] around the upright axis. A material counts from its point on.
     function lathe(h, m, line, { seg = 24, sx = 1, sz = 1, x = 0, y = 0, z = 0, dark } = {}) {
@@ -275,7 +274,7 @@
       g.setIndex(new T.BufferAttribute(new (h.at.length / 3 > 65535 ? Uint32Array : Uint16Array)(h.tri), 1));
       return g;
     }
-    return { heap, put, face, quad, blob, soft, flow, lathe, band, plate, grown, slab, tube, placed, geometry };
+    return { heap, put, face, quad, blob, soft, lathe, band, plate, grown, slab, tube, placed, geometry };
   }
 
   /* ---------- what things are made of ----------
@@ -567,7 +566,7 @@
         varying vec4 vHue, vLamp; varying vec3 vScreen, vBeam; varying vec4 vTurn;
       #endif
       #ifdef HEAD
-        uniform vec4 uEyes[${MOST}], uMood[${MOST}]; varying vec3 vFace, vEast, vNorth; varying vec4 vEyes, vMood;
+        uniform vec4 uEyes[${MOST}], uMood[${MOST}]; varying vec4 vFace, vEast, vNorth, vEyes;      // the mood rides along in the fourth numbers: some phones only take 15 of these
       #endif
       #ifdef ARM
         attribute vec3 from, over, to;
@@ -597,7 +596,7 @@
         vLamp = vec4(uHead[s].xyz + vec3(0., .42, 0.), life.z);
       #endif
       #ifdef HEAD
-        vFace = position; vEyes = uEyes[s]; vMood = uMood[s]; vEast = (viewMatrix * instanceMatrix[0]).xyz; vNorth = (viewMatrix * instanceMatrix[1]).xyz;
+        vEyes = uEyes[s]; vFace = vec4(position, uMood[s].x); vEast = vec4((viewMatrix * instanceMatrix[0]).xyz, uMood[s].y); vNorth = vec4((viewMatrix * instanceMatrix[1]).xyz, uMood[s].z);
       #endif`,
     fragmentHead: `
       varying vec4 vPaint, vStuff; varying vec3 vWorld; vec4 mine, kind; ${INK}      // mine, kind: what it is made of right here
@@ -607,7 +606,7 @@
         varying vec4 vHue, vLamp; varying vec3 vScreen, vBeam; varying vec4 vTurn;
       #endif
       #ifdef HEAD
-        varying vec3 vFace, vEast, vNorth; varying vec4 vEyes, vMood; uniform float uTime; float glass;
+        varying vec4 vFace, vEast, vNorth, vEyes; uniform float uTime; float glass;
         float visor(vec2 p) { return box(p + vec2(0., .006), vec2(.288, .172), .135); }
         // How far a point is from the light of one eye. e: open, smile, how far the lid hangs.
         float eye(vec2 p, vec3 e) {
@@ -631,7 +630,7 @@
     // The glass stands out a little: its edge catches the light like something cut and polished.
     fragmentNormal: `
       #ifdef HEAD
-        if (glass < .02) { vec2 q = vFace.xy, g = vec2(visor(q + vec2(.002, 0.)), visor(q + vec2(0., .002))) - glass; normal = normalize(normal + (vEast * g.x + vNorth * g.y) * 420. * smoothstep(-.026, -.004, glass) * (1. - smoothstep(-.001, .001, glass))); geometryNormal = normal; }
+        if (glass < .02) { vec2 q = vFace.xy, g = vec2(visor(q + vec2(.002, 0.)), visor(q + vec2(0., .002))) - glass; normal = normalize(normal + (vEast.xyz * g.x + vNorth.xyz * g.y) * 420. * smoothstep(-.026, -.004, glass) * (1. - smoothstep(-.001, .001, glass))); geometryNormal = normal; }
       #endif`,
     // After the lamps: the screen as a soft light and as a mirror image, the beacon, and what glows by itself.
     fragmentGlow: `
@@ -651,12 +650,12 @@
       #endif
       #ifdef HEAD
         if (glass < 0.) {
-          vec2 f = vFace.xy, p = f - vEyes.xy * vec2(.05, .035), side = vec2(sign(p.x) * .115, .004); vec3 e = vec3(vEyes.z, vEyes.w, vMood.x);
+          vec3 mood = vec3(vFace.w, vEast.w, vNorth.w); vec2 f = vFace.xy, p = f - vEyes.xy * vec2(.05, .035), side = vec2(sign(p.x) * .115, .004); vec3 e = vec3(vEyes.z, vEyes.w, mood.x);
           float d = eye(p - side, e), core = ink(d), halo = exp(-max(d, 0.) * 26.);
           // While it talks, a small voice print under the eyes.
-          float bars = floor(f.x / .026 + .5), tall = (.006 + vMood.z * .05 * (.35 + .65 * abs(sin(uTime * 13. + bars * 2.1))) * (1. - abs(bars) / 5.)), voice = step(abs(bars), 4.) * ink(box(vec2(f.x - bars * .026, f.y + .105), vec2(.0075, tall), .007)) * smoothstep(0., .06, vMood.z);
+          float bars = floor(f.x / .026 + .5), tall = (.006 + mood.z * .05 * (.35 + .65 * abs(sin(uTime * 13. + bars * 2.1))) * (1. - abs(bars) / 5.)), voice = step(abs(bars), 4.) * ink(box(vec2(f.x - bars * .026, f.y + .105), vec2(.0075, tall), .007)) * smoothstep(0., .06, mood.z);
           vec3 shine = mix(vHue.rgb, vec3(1.), .30);
-          totalEmissiveRadiance += (shine * core * 3.2 * (.93 + .07 * sin(f.y * 900.)) + vHue.rgb * halo * .34 + shine * voice * 2.4) * vMood.y * smoothstep(0., -.02, glass);
+          totalEmissiveRadiance += (shine * core * 3.2 * (.93 + .07 * sin(f.y * 900.)) + vHue.rgb * halo * .34 + shine * voice * 2.4) * mood.y * smoothstep(0., -.02, glass);
         }
       #endif
       #ifdef FLOOR
@@ -955,8 +954,9 @@
     scene.add(key, key.target, cold, fill);
 
     // The shadows are thrown by simple stand-ins in a room of their own. Three.js only has to be told to look there.
-    const wings = new T.Group(), dull = new T.MeshBasicMaterial(), throwShadows = R.shadowMap.render;
-    R.shadowMap.render = (lights, _, camera) => throwShadows.call(R.shadowMap, lights, wings, camera);
+    const wings = new T.Group(), dull = new T.MeshBasicMaterial();
+    const stage = () => { const map = R.shadowMap, render = map.render; map.render = (lights, _, camera) => render.call(map, lights, wings, camera); };
+    stage();
     const stand = (mesh, like) => { mesh.frustumCulled = false; mesh.castShadow = true; mesh.per = like.per; if (mesh.isInstancedMesh) mesh.instanceMatrix = like.instanceMatrix; wings.add(mesh); return mesh; };
     const shade = (k, like) => { it['shade ' + k] = stand(new T.InstancedMesh(S.geometry(P.shade[k.split(' ')[0]]()), dull, MOST), like); };
 
@@ -1062,8 +1062,7 @@
     }
     // What crew.js says about a robot, turned into goals. The robot gets there by itself.
     function tell(w, r) {
-      const beacon = !!r.beacon || r.state === 'review', word = WORD[r.state] || WORD.standby, b = w.label;
-      w.goal = { work: r.state === 'working' ? 1 : 0, rev: r.state === 'review' ? 1 : 0, bea: beacon ? 1 : 0 };
+      const { word } = w.goal = acts(r), beacon = !!w.goal.bea, b = w.label;
       if (b.firstChild.textContent !== r.short) b.firstChild.textContent = r.short || r.name;
       if (b.lastChild.textContent !== word) { b.lastChild.textContent = word; stale = true; }
       b.dataset.state = WORD[r.state] ? r.state : 'standby'; b.toggleAttribute('data-beacon', beacon);
@@ -1120,7 +1119,7 @@
     function pose(w, i, t, dt) {
       const { seed, side } = w, k = still ? 1 : 0, settle = still ? 1 : 0, go = (now, goal, rate) => settle ? goal : ease(now, goal, rate, dt);
       w.work = go(w.work, w.goal.work, 3.2); w.rev = go(w.rev, w.goal.rev, 3.2); w.bea = go(w.bea, w.goal.bea, 4); w.lit = go(w.lit, focused && focused !== w ? .34 : 1, 4);
-      w.voice = go(w.voice, w.voiceGoal, 16); w.talks = go(w.talks, talker === w ? 1 : 0, 5); w.hi = go(w.hi, t < w.hiUntil ? 1 : 0, 7);
+      w.voice = go(w.voice, w.voiceGoal, 16); w.talks = go(w.talks, talker === w ? 1 : 0, 5); w.hi = go(w.hi, (still ? focused === w : t < w.hiUntil) ? 1 : 0, 7);
       const a = w.work, r = w.rev, s = max(0, 1 - a - r), g = max(w.hi, w.talks), breath = sin(t * 1.35 + seed * 6), waves = still ? .55 : wave(t, seed) * r;
       w.clock += dt * (.3 + .7 * a + .25 * r); typing(still ? 1.31 + seed : w.clock, seed, hands);
       const viewer = turned(atan2(cam.position.x - w.x, cam.position.z - w.z) - w.yaw), look = hands.look * a * (1 - g), u = (t - w.hopAt) / .42, hop = u > 0 && u < 1 ? sin(u * PI) * .085 : 0;
@@ -1162,15 +1161,12 @@
     /* ---------- the camera ----------
        view: where it is. goal: where it is going. me: how far the person looking has turned, tilted or zoomed it. */
     let W = 0, H = 0, inset = { top: 0, right: 0, bottom: 0, left: 0 }, zoom = 1, goal = null, flight = 1, stale = true, talker = null, sharp = 1;
-    const view = { v: {} }, me = { yaw: 0, tilt: 0, zoom: 1, x: 0, y: 0, vy: 0, vt: 0, home: false }, SIDES = { yaw: [-.62, .62], tilt: [-.30, .42], zoom: [1, 2.8] };
-    const free = () => ({ left: inset.left, top: inset.top, right: W - inset.right, bottom: H - inset.bottom });
-    // The corners of one robot with its desk and its name, for the camera to keep in the picture.
-    const corners = (s, close) => [[s.x, s.y + 1.62, s.z], [s.x - .86, s.y + DESK, s.z + .2], [s.x + .86, s.y + DESK, s.z + .2], [s.x + s.side * 1.12, s.y + .7, s.z], [s.x + s.side * 1.12, s.y + 1.15, s.z], ...(close ? [[s.x, s.y + 1.75, s.z], [s.x, s.y + .1, s.z + .9]] : [[s.x, s.y + NAME.y, s.z + NAME.z, 44, 22]])];
-    const NAME = { y: .40, z: .87 };
+    const view = { v: {} }, me = { yaw: 0, tilt: 0, zoom: 1, x: 0, y: 0, vy: 0, vt: 0, home: false }, HOME = { yaw: 0, tilt: 0, zoom: 1, x: 0, y: 0 }, SIDES = { yaw: [-.62, .62], tilt: [-.30, .42], zoom: [1, 2.8] };
+    const clear = { left: 0, top: 0, right: 0, bottom: 0 }, free = () => { clear.left = inset.left; clear.top = inset.top; clear.right = W - inset.right; clear.bottom = H - inset.bottom; return clear; };      // the part of the canvas that nothing covers
     function aim() {
       if (!W || !room || !crew.length) return;
       const area = free(), w = max(60, area.right - area.left), h = max(60, area.bottom - area.top), pad = min(w, h) * .02 + 2, close = focused && room.seats[crew.indexOf(focused)];
-      const points = close ? corners(close, true) : crew.flatMap((_, i) => corners(room.seats[i])).concat([-1, 1].flatMap(s => { const z = room.floors[0].front + room.bow * room.half * room.half; return [[s * room.half, 0, z - .1], [s * room.half * .9, -.30, z - .1]]; }));
+      const points = close ? corners(close, true) : outline(room);
       const tilt = close ? .44 : room.tilt, yaw = close ? close.yaw * .35 : 0;
       goal = { ...frame(points, { yaw, tilt, zoom, w: w - pad * 2, h: h - pad * 2, sway: still ? 0 : .05 }), yaw, tilt, mx: area.left + w / 2, my: area.top + h / 2 };
       if (!('x' in view) || still) Object.assign(view, goal, { v: {} });
@@ -1181,8 +1177,8 @@
       if (!still) for (const k in goal) glide(k, k === 'mx' || k === 'my' ? .30 : .42, dt);
       if (!fingers.size) {      // let go: it glides on for a moment
         me.yaw += me.vy * dt; me.tilt += me.vt * dt; me.vy *= exp(-3.2 * dt); me.vt *= exp(-3.2 * dt);
-        if (me.home) for (const [k, v] of [['yaw', 0], ['tilt', 0], ['zoom', 1], ['x', 0], ['y', 0]]) me[k] = still ? v : ease(me[k], v, 5, dt);
-        for (const k in SIDES) { const v = clamp(me[k], ...SIDES[k]); me[k] = still ? v : ease(me[k], v, 9, dt); }      // past the limit it is drawn back
+        if (me.home) for (const k in HOME) me[k] = still ? HOME[k] : ease(me[k], HOME[k], 5, dt);
+        for (const k in SIDES) { const v = clamp(me[k], SIDES[k][0], SIDES[k][1]); me[k] = still ? v : ease(me[k], v, 9, dt); }      // past the limit it is drawn back
       }
       const a = free(), rx = (me.zoom - 1) * (a.right - a.left) / 2, ry = (me.zoom - 1) * (a.bottom - a.top) / 2; me.x = clamp(me.x, -rx, rx); me.y = clamp(me.y, -ry, ry);
       const calm = still ? 0 : focused ? .5 : 1, yaw = view.yaw + me.yaw + calm * .05 * sin(t * .23), tilt = clamp(view.tilt + me.tilt + calm * .018 * sin(t * .17 + 1), .12, 1.25), far = view.far / me.zoom * (1 + calm * .008 * (sin(t * .13) + 1));
@@ -1255,30 +1251,37 @@
       if (abs(e.deltaX) > abs(e.deltaY) && !e.ctrlKey) return;      // sideways turns the page
       e.preventDefault(); zoomTo(me.zoom * exp(-e.deltaY * (e.ctrlKey ? .010 : .0016) * (e.deltaMode === 1 ? 16 : 1)), e.clientX, e.clientY); ask();
     }
-    const click = e => { const b = e.target.closest?.('.rlabel'), w = b && crew.find(w => w.label === b); if (!w || ignore) { ignore = false; return; } pick(w); };
+    const click = e => { const b = e.target.closest?.('.rlabel'), w = b && crew.find(w => w.label === b); if (!w || (ignore && e.detail)) { ignore = false; return; } pick(w); };      // the end of a drag is no tap; a keyboard click has no detail
     const off = []; const hear = (el, what, f, more) => { el.addEventListener(what, f, more); off.push(() => el.removeEventListener(what, f, more)); };
     for (const el of [canvas, labels]) { hear(el, 'pointerdown', down); hear(el, 'pointermove', move); hear(el, 'pointerup', up); hear(el, 'pointercancel', up); hear(el, 'wheel', wheel, { passive: false }); }
     hear(labels, 'click', click);
     canvas.style.touchAction = 'pan-x';
     // Phones take the graphics away from a page now and then. Three.js puts its own things back; the studio is ours.
     hear(canvas, 'webglcontextlost', e => { e.preventDefault(); lost = true; });
-    hear(canvas, 'webglcontextrestored', () => { lost = false; R.info.autoReset = false; if (ready) reflections(); last = 0; ask(); });
+    hear(canvas, 'webglcontextrestored', () => {
+      // Buffers and pictures of the lost graphics are gone already. Without this, three.js would delete them once more later on, and the browser would complain.
+      for (const m of Object.values(it)) for (const x of [m, m.geometry, m.material, m.customDepthMaterial]) if (x) x._listeners = undefined;
+      for (const x of [studio, studio?.texture, U.uSigns.value, key.shadow.map, key.shadow.map?.texture]) if (x) x._listeners = undefined;
+      lost = false; stage(); R.info.autoReset = false; if (ready) reflections(); last = 0; ask();
+    });
+    document.fonts?.ready.then(() => { stale = true; ask(); });      // names are as wide as their letters
 
     /* ---------- every picture ---------- */
     let raf = 0, last = 0, now = 0, frames = 0, busy = 0, slow = 0, count = { fps: 0, at: 0, n: 0 }, drawn = { calls: 0, triangles: 0, lines: 0, points: 0 }, waits = 0, built = { ms: 0, longest: 0 };
-    const ask = () => { if (!raf && on && !dead && !lost) raf = requestAnimationFrame(tick); };
+    const MOVES = ['desk', 'body', 'head', 'antenna', 'lamp', ...WORN, 'left', 'right'], BENDS = ['from', 'over', 'to'], SPOT = ['x', 'y', 'z', 'yaw'];
+    // While it is not shown, it still gets built and draws one picture nobody sees. That way the first swipe to it finds everything ready.
+    const ask = () => { if (!raf && (on || !frames) && !dead && !lost) raf = requestAnimationFrame(tick); };
     function size() {
       const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return false;
       if (w === W && h === H) return true;
       W = w; H = h; zoom = H / 2 / Math.tan(LENS / 2); cam.aspect = W / H; stale = true; sharpen(dpr || min(devicePixelRatio || 1, 2)); return true;
     }
     function sharpen(d) { sharp = d; R.setPixelRatio(d); R.setSize(W, H, false); U.uDot.value = zoom * d; U.uSize.value.set(W * d, H * d); slow = 0; }
-    // New seats only when they would make a clear difference: a browser bar that slides away must not move ten desks.
     function seatAll(fresh) {
       if (!ready || !crew.length || !size()) return;
       const a = free(), w = max(60, a.right - a.left), h = max(60, a.bottom - a.top), p = plan(crew.length, w, h);
       if (focused && room && !fresh) return aim();      // the panel over a robot in focus is not a new shape of page
-      if (fresh || !room || p.key !== room.key || abs(p.half / room.half - 1) > .12 || abs(p.step - room.step) > .12) sit(p, fresh); else aim();
+      if (fresh || !room || !settled(room, p, w, h)) sit(p, fresh); else aim();
     }
     // The rest of the work after building: the graphics card prepares the shaders on the side while the page stays usable.
     const gate = gl.getExtension('KHR_parallel_shader_compile');
@@ -1290,14 +1293,14 @@
       const t1 = clock(); if (room) { cam.position.set(0, 20, 30); R.compile(scene, cam); } built.ms += clock() - t0 - ms; built.longest = max(built.longest, clock() - t1);
     }
     function tick(ms) {
-      raf = 0; if (!on || dead || lost) return;
+      raf = 0; if ((!on && frames) || dead || lost) return;
       if (!ready || (!frames && !prepared())) { if (!ready && crew.length) build(); return ready || crew.length ? ask() : undefined; }
       if (!room || !size()) return;
       const gap = last ? (ms - last) / 1000 : 1 / 60, dt = min(gap, .1), t0 = clock(); last = ms; if (!still) now += dt;
-      if (room) draw(dt, now);
+      try { draw(dt, now); } catch (e) { dead = true; return console.warn('The 3D office stopped.', e); }      // once is enough
       busy = busy ? mix(busy, clock() - t0, .08) : clock() - t0;
       count.n++; if (ms - count.at > 1000) { count.fps = round(count.n * 1000 / (ms - count.at)); count.at = ms; count.n = 0; }
-      if (still) return;
+      if (still || !on) return;
       // Too slow for a while: draw a little less sharp. Nobody notices that; everybody notices stutter.
       if (!dpr && gap < .3) { slow = ease(slow, gap > .0215 ? 1 : 0, 1.2, gap); if (slow > .8 && sharp > 1 && frames > 40) sharpen(max(1, sharp * .84)); }
       ask();
@@ -1307,18 +1310,18 @@
       if (flight < 1) {
         const was = flight; flight = min(1, flight + dt / 1.15); if (was < .42 && flight >= .42) ground(room);
         U.uFloor.value = abs(flight - .42) < .42 ? ramp(.05, .42, abs(flight - .42)) : 1;
-        crew.forEach((w, i) => { const u = ramp(.08 + i * .012, .78 + i * .012, flight); for (const k of ['x', 'y', 'z', 'yaw']) w[k] = mix(w.from[k], w.to[k], u); w.y += sin(PI * u) * .5; });
+        crew.forEach((w, i) => { const u = ramp(.08 + i * .012, .78 + i * .012, flight); for (const k of SPOT) w[k] = mix(w.from[k], w.to[k], u); w.y += sin(PI * u) * .5; });
       }
-      look(t, dt);
+      look(t, dt); let lamps = false;
       for (let i = 0; i < crew.length; i++) {
         const w = crew[i]; if (w.up !== undefined) { const u = clamp((t - w.up) / .85, 0, 1), b = u - 1; w.rise = u < 1 ? -1.7 * (1 - (1 + 2.1 * b * b * b + 1.1 * b * b)) : 0; if (u === 1) w.up = undefined; if (still) { w.rise = 0; w.up = undefined; } }
-        pose(w, i, t, dt);
+        pose(w, i, t, dt); if (w.bea > .01) lamps = true;
       }
-      for (const k of ['desk', 'body', 'head', 'antenna', 'lamp', ...WORN, 'left', 'right']) it[k].instanceMatrix.needsUpdate = true;
-      for (const k of ['from', 'over', 'to']) it.arm.geometry.attributes[k].needsUpdate = true;
-      const lamps = crew.some(w => w.bea > .01); it.beam.visible = lamps; it.lamp.visible = lamps;
+      for (const k of MOVES) it[k].instanceMatrix.needsUpdate = true;
+      for (const k of BENDS) it.arm.geometry.attributes[k].needsUpdate = true;
+      it.beam.visible = it.lamp.visible = lamps;
       if (still || frames % 2 === 0) R.shadowMap.needsUpdate = true;      // half as often is enough for shadows
-      R.info.reset(); R.render(scene, cam); const r = R.info.render; if (r.calls >= drawn.calls || frames % 2 === 0) drawn = { calls: r.calls, triangles: r.triangles, lines: r.lines, points: r.points };
+      R.info.reset(); R.render(scene, cam); const r = R.info.render; if (r.calls >= drawn.calls || frames % 2 === 0) for (const k in drawn) drawn[k] = r[k];
       frames++; names();
     }
 
@@ -1327,7 +1330,7 @@
       focus(id) { const w = crew.find(w => w.id === id) || null; if (w === focused) return; focused = w; me.home = true; me.vy = me.vt = 0; if (w) greet(w); if (ready) { aim(); if (!w) seatAll(); } ask(); },
       talk(id, level = 0) { const w = crew.find(w => w.id === id) || null; if (talker && talker !== w) talker.voiceGoal = 0; talker = w; if (w) w.voiceGoal = clamp(+level || 0, 0, 1); ask(); },
       inset(i) { const next = { ...inset, ...i }; if (['top', 'right', 'bottom', 'left'].every(k => next[k] === inset[k])) return; inset = next; if (ready) seatAll(); ask(); },
-      run(yes) { on = !!yes; last = 0; if (on) ask(); else { cancelAnimationFrame(raf); raf = 0; } },
+      run(yes) { on = !!yes; last = 0; if (on || !frames) ask(); else { cancelAnimationFrame(raf); raf = 0; } },
       resize() { if (size() && ready) seatAll(); ask(); },
       stats: () => ({ fps: still ? 0 : count.fps, dpr: sharp, ...drawn, frames, ms: +busy.toFixed(2), build: round(built.ms), longest: round(built.longest), robots: crew.length, rows: room?.rows || [] }),
       dispose() {
@@ -1337,6 +1340,6 @@
     };
   }
 
-  const Office = { mount, plan, frame, arrange, typing, blink, wave, MOST };
+  const Office = { mount, plan, settled, outline, frame, arrange, acts, typing, blink, wave, NAME, MOST };
   if (typeof module === 'object' && module.exports) module.exports = Office; else root.Office = Office;
 })(globalThis);
