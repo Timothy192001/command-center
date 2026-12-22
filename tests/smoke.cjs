@@ -187,7 +187,12 @@ class Visitor {
     const takenOver = () => this.page.evaluate(() => !!navigator.serviceWorker.controller);
     await expect.poll(takenOver, { message: 'the service worker takes over', timeout }).toBe(true);
   }
-  async goOffline() { this.world.unplug(); await this.context.setOffline(true); }
+  // Without the browser's own copies, which last ten minutes: only what the page saved for this counts.
+  async goOffline() {
+    this.world.unplug();
+    await this.context.setOffline(true);
+    await (await this.context.newCDPSession(this.page)).send('Network.clearBrowserCache');
+  }
   clipboard() { return this.page.bringToFront().then(() => this.page.evaluate(() => navigator.clipboard.readText())); }
 
   card(id) { return this.$(`.proj[data-pid="${id}"]`); }
@@ -614,6 +619,28 @@ check('an answer is kept on this device and only "done" is exported', async t =>
   assert.equal(JSON.parse(out.text).queues.chatgpt[0].status, 'done');
 });
 
+check('a finished task that is asked again stays finished for everybody, and has its new answer in the end', async t => {
+  await t.open();
+  const row = t.$('.agent[data-a=gpt] li[data-t]').nth(1), task = s => s.agents.gpt.find(q => q.sid === 'g2'), meta = t.$('#projMeta');
+  await t.change('garden', { next: 'Dig' });
+  const [tab] = await Promise.all([t.context.waitForEvent('page'), t.press(row.locator('[data-redo]'))]);
+  await tab.close();
+  await t.page.bringToFront();
+  await t.saved(s => task(s).s === 'working');
+  await expect(meta).toContainText('1 change is only on this');      // the garden: asking again is nobody else's business
+  const out = JSON.parse((await t.exported()).text);
+  assert.deepEqual([out.projects[1].next, out.queues.chatgpt[1].status], ['Dig', 'done']);
+  await t.page.evaluate(() => navigator.clipboard.writeText('The second answer'));
+  await t.press(row.locator('[data-save]'));
+  await t.saved(s => task(s).s === 'done');
+  await t.refresh(out);      // that export reaches GitHub only now, after the answer
+  await expect(row).toContainText('The second answer');
+  await expect(row).not.toContainText('another session');
+  await expect(meta).not.toContainText('only on this');
+  const { s, away } = task(await t.state());
+  assert.deepEqual([s, !!away], ['done', false]);
+});
+
 check('a deleted task stays away, and a task of my own stays, through refreshes and reloads', async t => {
   await t.open();
   const rows = t.$('.agent[data-a=grok] li[data-t]'), field = t.$('.agent[data-a=grok] [data-addq] input');
@@ -690,13 +717,14 @@ check('without internet it still opens, with the board and my changes', { board:
   await t.shows(id, { next: 'Typed in the tunnel' });
 });
 
-check('an error page from the site never replaces the copy for offline use', { trouble: OFFLINE }, async t => {
+check('an error page from the site is neither shown nor saved in place of a good copy', { trouble: OFFLINE }, async t => {
   await t.open();
   await t.installed();
   await t.open();
   for (const status of [500, 404]) {
     t.world.site = { 'app.js': status, 'index.html': status, 'board.js': status, 'projects.json': status };
-    await t.page.goto(t.world.base.href).catch(() => {});
+    await t.open(null);
+    assert.deepEqual(await t.ids(), SMALL.projects.map(p => p.id));
     await sleep(500);
   }
   await t.goOffline();
