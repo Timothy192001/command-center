@@ -183,7 +183,7 @@
 
     let state = 'idle', busy = false, gone = false, calls = 0;      // calls: goes up when something new begins, so that an older stream() knows it is over
     let ear = null, job = null, list = [], last = '';                // what he is listening with, what he is saying, the voices, and what can() said last
-    let sung = false, tells = false, settled = false, faint = false, unlocked = false, cancelled = -1e9, blank = null;      // about the voices, see "speaking"
+    let sung = false, shy = false, settled = false, faint = false, unlocked = false, cancelled = -1e9, blank = null;      // about the voices, see "speaking"
     const own = timers();
 
     /* ---------- state ---------- */
@@ -299,8 +299,9 @@
         case 'audio-capture': return close(e, '', NONE);
         case 'inert':
           if (!shut || started) return instead(e, quiet ? null : 'silent');
-          // Should it start after all, because the question about the microphone was answered late, then it does work here.
-          e.free = null; unhook(rec, EARS); rec.onstart = rec.onaudiostart = () => { unhook(rec, EARS); attempt(() => rec.abort()); jot({}); };
+          // Should it start after all within a minute, because the question about the microphone was answered late, then it does work here.
+          e.free = null; unhook(rec, EARS); own.at('late', 60e3, () => { unhook(rec, EARS); attempt(() => rec.abort()); });
+          rec.onstart = rec.onaudiostart = () => { own.off('late'); unhook(rec, EARS); attempt(() => rec.abort()); jot({}); };
           jot({ blocked: 'silent' });
           return instead(e, 'blocked');
         case 'service-not-allowed':
@@ -425,11 +426,11 @@
         onend: () => e ? close(e, e.text) : over(),
       });
       own.at('fresh', 4 * 60e3, () => attempt(() => rec.stop()));      // after a long time they go deaf
-      try { rec.start(); } catch (x) { why = 'aborted'; over(); }
+      try { rec.start(); } catch (x) { why = 'aborted'; attempt(() => rec.abort()); over(); }
     }
 
     /* ---------- speaking ----------
-       sung: a voice has been heard to start. tells: this browser says when one does. settled: by now the list of voices is there, or it never will be.
+       sung: a voice has been heard to start. shy: this browser speaks, but never says that it does. settled: by now the list of voices is there, or it never will be.
        faint: no voice wanted to speak last time. unlocked: an iPhone lets him talk. cancelled: when he was last cut off. blank: the silent word of unlock(). duds: voices that stayed silent. */
     const duds = new Set(), raw = () => attempt(() => Array.from(synth?.getVoices?.() || [])) || [];
     function refresh() {
@@ -458,7 +459,8 @@
     function ready(j, n) {
       if (j.over) return;
       if (!list.length) refresh();
-      if (list.length || settled || n > 9) next(j); else j.t.at('voices', 100, () => ready(j, n + 1));
+      j.waiting = !(list.length || settled || n > 9);
+      if (j.waiting) j.t.at('voices', 100, () => ready(j, n + 1)); else next(j);
     }
     function next(j, tries = faint ? 2 : 0) {
       if (j.over || j.u || j.waiting) return;
@@ -481,23 +483,24 @@
     }
     // One sentence. done(true) when it was said, done(false, why) when nothing came out.
     function utter(j, text, v, done) {
-      const u = j.u = new Utterance(text), map = beats(text, j.rate), limit = !v || v.local ? 3e3 : 5e3; let from = null, skew = 0, mark = -1e9, still = 0;      // j.u also keeps it from being cleared away in mid-sentence
-      const end = (ok, why) => { if (j.u !== u) return; j.u = null; unhook(u, MOUTH); j.t.off('start', 'nudge', 'end', 'level'); done(ok, why); };
-      const start = () => { if (from !== null) return; from = clock(); sung = unlocked = true; faint = false; j.t.off('start', 'nudge'); j.t.at('end', (map.long * 2 + 4) * 1e3, late); alive(); move(); };
+      const u = j.u = new Utterance(text), map = beats(text, j.rate), limit = !v || v.local ? 3e3 : 5e3; let from = null, seen = null, skew = 0, mark = -1e9, still = 0;      // j.u also keeps it from being cleared away in mid-sentence
+      const end = (ok, why) => { if (j.u !== u) return; j.u = null; unhook(u, MOUTH); j.t.off('start', 'nudge', 'end', 'look'); done(ok, why); };
+      const start = () => { if (from !== null) return; from = clock(); sung = unlocked = true; faint = false; j.t.off('start', 'nudge'); j.t.at('end', (map.long * 2 + 4) * 1e3, late); alive(); };
       const late = () => { if (clock() - mark < 3e3) j.t.at('end', 3e3, late); else end(true); };      // no word about the end, and by now it must be over
-      const move = () => {
-        still = synth.speaking || synth.pending ? 0 : still + 1; if (still > 12) return end(true);      // it is over, but nobody said so
-        tell('level', { level: loudness(map, (clock() - from) / 1e3 + skew) }); if (j.u === u) j.t.at('level', 50, move);
+      // It can be over without a word about it. And when there was no word about the beginning either: a dead voice never gets to an end, or it is there at once.
+      const look = () => {
+        if (synth.speaking || synth.pending) { seen ??= clock(); still = 0; } else if (seen !== null && ++still > 12) { const said = from !== null || clock() - seen - 600 > map.long * 400; if (said && from === null) shy = sung = true; return end(said, 'silent'); }
+        if (from !== null) tell('level', { level: loudness(map, (clock() - from) / 1e3 + skew) }); if (j.u === u) j.t.at('look', 50, look);
       };
       const voice = v && raw().find(x => (x.voiceURI || x.name) === v.uri && String(x.lang).replace(/_/g, '-') === v.lang); if (voice) u.voice = voice;
       Object.assign(u, {
         lang: v?.lang || 'en-GB', rate: j.rate, pitch: j.pitch, volume: 1,
-        onstart() { tells = true; start(); }, onend: () => end(true), onerror: ev => end(false, ev?.error || 'failed'),
+        onstart: start, onend: () => end(true), onerror: ev => end(false, ev?.error || 'failed'),
         onboundary(ev) { start(); mark = clock(); const h = map.hills.find(h => h.at >= (ev?.charIndex || 0)); if (h) skew = h.t - (clock() - from) / 1e3; },
       });
       j.t.at('nudge', limit / 2, () => attempt(() => synth.resume()));
-      j.t.at('start', limit, () => list.length && !tells && synth.speaking && !synth.pending ? start() : end(false, 'silent'));
-      try { if (synth.paused) synth.resume(); synth.speak(u); } catch (e) { end(false, 'failed'); }
+      j.t.at('start', limit, () => shy && synth.speaking ? start() : end(false, 'silent'));
+      try { if (synth.paused) synth.resume(); synth.speak(u); look(); } catch (e) { end(false, 'failed'); }
     }
     function finish(j, ok) {
       if (j.over) return;
@@ -524,7 +527,7 @@
       return {
         push(chunk) { if (!ended && fine()) add(cutter.push(chunk)); },
         end() {
-          if (!ended) { ended = true; if (fine()) { add(cutter.end()); j.open = false; if (job !== j) finish(j, true); else if (!j.t.has('voices')) next(j); } }
+          if (!ended) { ended = true; if (fine()) { add(cutter.end()); j.open = false; if (job !== j) finish(j, true); else next(j); } }
           return j.promise;
         },
         stop() { ended = true; finish(j, false); },

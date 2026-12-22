@@ -40,8 +40,8 @@ const VOICES = {
 function clock() {
   let now = 1000, id = 0; const due = new Map();
   return {
-    now: () => now, waiting: () => due.size,
-    setTimeout: (f, ms = 0) => { due.set(++id, { id, f, at: now + Math.max(0, ms) }); return id; }, clearTimeout: n => { due.delete(n); },
+    now: () => now, setTimeout: (f, ms = 0, his) => { due.set(++id, { id, f, his, at: now + Math.max(0, ms) }); return id; }, clearTimeout: n => { due.delete(n); },
+    waiting: () => [...due.values()].filter(t => t.his).length,      // his own timers, not those of the browser that is played here
     // Lets the time pass: everything that is due happens in order, with room in between for promises.
     async tick(ms) {
       const end = now + ms; await settled();
@@ -76,7 +76,7 @@ function device(kind = 'chrome', { home = false, voices = VOICES[kind] || VOICES
       c.setTimeout(() => { if (now !== u || q.never) return; now = null; u.ended = true; if (!q.noEnd) u.onend?.({ type: 'end' }); play(); }, long);
     }, q.slow ?? 30);
   };
-  const synth = Object.assign(events(), {
+  const synth = Object.defineProperties(events(), Object.getOwnPropertyDescriptors({      // not Object.assign: that copies what speaking was at the start
     get speaking() { return !!now; }, get pending() { return queue.length > 0; }, paused: false, getVoices: all, resume() { this.paused = false; }, pause() { this.paused = true; },
     speak(u) {
       if (box.tapping) box.unlocked = true;
@@ -85,7 +85,7 @@ function device(kind = 'chrome', { home = false, voices = VOICES[kind] || VOICES
       queue.push(u); play();
     },
     cancel() { const gone = [now, ...queue].filter(Boolean); now = null; queue = []; cutAt = c.now(); for (const u of gone) report(u, 'error', { error: 'canceled' }); },
-  });
+  }));
   if (late && !silentList) c.setTimeout(() => synth.fire('voiceschanged'), late);
   /* the recogniser */
   class Recogniser {
@@ -132,7 +132,7 @@ function device(kind = 'chrome', { home = false, voices = VOICES[kind] || VOICES
   };
   const document = Object.assign(events(), { visibilityState: 'visible' });
   box.env = Object.assign(events(), {
-    setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, performance: { now: c.now }, Date: { now: () => (box.day || 0) * 864e5 + c.now() }, navigator, document, localStorage: store, Blob, console: { warn: e => (box.warned ||= []).push(e) },
+    setTimeout: (f, ms) => c.setTimeout(f, ms, true), clearTimeout: c.clearTimeout, performance: { now: c.now }, Date: { now: () => (box.day || 0) * 864e5 + c.now() }, navigator, document, localStorage: store, Blob, console: { warn: e => (box.warned ||= []).push(e) },
     matchMedia: q => ({ matches: /standalone/.test(q) && home }), speechSynthesis: synth, SpeechSynthesisUtterance: class { constructor(text) { Object.assign(this, { text, volume: 1, rate: 1, pitch: 1, voice: null, lang: '' }); } },
     ...(ears && { webkitSpeechRecognition: Recogniser }), ...(tape && { MediaRecorder: Tape, AudioContext: Sound }),
   });
@@ -633,7 +633,7 @@ describe('impossible to get stuck in', () => {
   // The same series of accidents every time, so that a failure can be repeated.
   const dice = seed => () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   test('whatever happens in whatever order, he ends up idle, every promise is kept and the microphone is off', async () => {
-    for (let seed = 1; seed <= 60; seed++) {
+    for (let seed = 1; seed <= 300; seed++) {
       const r = dice(seed), any = list => list[Math.floor(r() * list.length)], maybe = p => r() < p;
       const d = device(any(['iphone', 'chrome', 'android', 'electron', 'mac']), { home: maybe(.3), late: maybe(.3) ? 700 : 0, activation: maybe(.7), quirks: { drops: maybe(.5), noEnd: maybe(.3), never: maybe(.15), noStart: maybe(.2), bounds: maybe(.4), asleep: maybe(.2), tapeStuck: maybe(.2), locked: maybe(.1), dead: maybe(.2) ? /Daniel|Google/ : null } });
       d.ears = () => any(['works', 'works', 'works', 'late', 'inert', 'network', 'service-not-allowed', 'not-allowed', 'no-speech', 'aborted', 'throws', 'audio-capture']); d.mic.loud = t => Math.floor(t / 900) % 3 ? .1 : .002; d.mic.answer = any(['yes', 'yes', 'yes', 'NotAllowedError', 'NotFoundError']);
