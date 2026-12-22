@@ -216,7 +216,8 @@ function checkBoard(file, name = file) {
       error(name, lineIn('repo'), `${who}: the app cannot open the repo ${quote(p.repo)}. Write ${m ? `"${m[1]}" or "https://github.com/${m[1]}"` : 'it as "owner/name" or as a full https:// link'}.`);
     }
     if (!empty(p.domain) && !domains.includes(p.domain)) warn(name, lineIn('domain'), `${who}: the domain ${quote(p.domain)} should be one of ${domains.join(', ')}. The front screen guesses where it belongs now.`);
-    if (typeof p.updated === 'string') checkDate(p.updated, name, lineIn('updated'), who);
+    if (empty(p.updated)) warn(name, line, `${who} has no "updated", so it always counts as current. Write the day somebody last worked on it, like ${new Date().toISOString().slice(0, 10)}.`);
+    else if (typeof p.updated === 'string') checkDate(p.updated, name, lineIn('updated'), who);
     if (p.status === 'Blocked' && (empty(p.blocker) || !String(p.blocker).trim())) warn(name, lineIn('blocker'), `${who} is Blocked, but "blocker" does not say what is in the way.`);
   });
 

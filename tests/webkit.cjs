@@ -95,7 +95,11 @@ const site = http.createServer((req, res) => {
     await check('the projects page has every project, and nothing sticks out', async () => {
       await tap('#nav [data-goto=projects]');
       await until('it is open', () => js(`return Hud.page === 'projects'`));
-      assert.equal(await js(`return document.querySelectorAll('#projGrid .proj').length`), BOARD.projects.length);
+      // It opens with the current ones. All and Completed are one press away.
+      const press = list => js(`document.querySelector('#projLists [data-pv="${list}"]').click(); return document.querySelectorAll('#projGrid .proj').length`), count = list => js(`return +document.querySelector('#projLists [data-pv="${list}"] b').textContent`);
+      assert.equal(await js(`return document.querySelector('#projLists [aria-pressed=true]').dataset.pv`), 'current');
+      for (const list of ['completed', 'current', 'all']) assert.equal(await press(list), await count(list), list);
+      assert.equal(await count('all'), BOARD.projects.length);
       assert.ok(await js(`const b = document.getElementById('board'); return b.scrollWidth <= b.clientWidth && b.scrollHeight > b.clientHeight`));
     });
 
