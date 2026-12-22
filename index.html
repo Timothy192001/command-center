@@ -127,13 +127,19 @@ ul,ol{list-style:none;margin:0;padding:0}
 .q li{border:1px solid rgba(90,220,255,.12);border-radius:10px;padding:8px;margin-bottom:6px;font-size:14px;background:rgba(4,20,30,.5)}
 .q .top{display:flex;gap:6px;align-items:center}
 .q .top span:not(.num){flex:1}
-.q .num{font:700 13px "Chakra Petch";color:var(--cy);width:20px}
+.q .num{font:700 13px "Chakra Petch",sans-serif;color:var(--cy);width:20px}
 .q .tag{font-size:11px;padding:2px 7px;border-radius:12px;border:1px solid}
 .tag.queued{color:var(--dim)}.tag.working{color:#ffc857}.tag.done{color:var(--ok)}
-.q .acts{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.q .acts,.q .acts span{display:flex;gap:4px;flex-wrap:wrap}
+.q .acts{margin-top:6px}
 .q .acts button{min-height:34px;font-size:13px;padding:0 10px}
 .q pre{white-space:pre-wrap;font:13px/1.5 Inter,sans-serif;color:var(--dim);margin:6px 0 0;max-height:160px;overflow:auto;border-top:1px dashed var(--line);padding-top:6px}
 .q li.done .top span:not(.num){color:var(--dim);text-decoration:line-through}
+.q .from{margin:2px 0 0 26px;font-size:12px;color:var(--dim)}.q .from.away{margin-top:0;color:#ffc857}
+.q details{margin:0 0 0 26px;font-size:13px}
+.q summary{padding:7px 0;color:var(--cy);cursor:pointer}
+.q details p{margin:0 0 6px;white-space:pre-wrap;color:var(--dim)}
+.q li,.now,.ptask,.pfrom{overflow-wrap:anywhere}
 .syncnote{font-size:13px;color:var(--dim);text-align:center;margin-top:28px}
 
 @container (max-width:980px){.panel,.panel.wide{grid-column:1/-1}.agents{grid-template-columns:minmax(0,1fr)}}
@@ -171,12 +177,14 @@ body.po #opener{display:none}
 .rbg{fill:none;stroke:rgba(255,255,255,.08);stroke-width:9}
 .rfg{fill:none;stroke:var(--c);stroke-width:9;stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:100;transition:stroke-dashoffset 1s;filter:drop-shadow(0 0 6px var(--c))}
 .rtxt{position:absolute;inset:0;display:grid;place-content:center;line-height:1.1}
-.rtxt b{font:700 26px "Chakra Petch";color:var(--c)}
+.rtxt b{font:700 26px "Chakra Petch",sans-serif;color:var(--c)}
 .rtxt span{font-size:12px;color:var(--dim)}
 .scene{width:100%;max-width:280px;height:auto;display:block;margin:0 auto}
 .pod h3{font-size:19px;margin-top:2px;color:var(--c)}
-.ptask{margin:4px 0 2px;font-size:14px;min-height:42px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.peta{margin:0;font-size:13px;color:var(--dim)}
+.ptask{margin:2px 0;font-size:14px;min-height:42px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pfrom{margin:0;font-size:12px;min-height:18px;color:var(--dim)}
+.peta{margin:0;font-size:13px;color:var(--dim);text-wrap:balance}
+.peta span{display:inline-block}
 .pbar{height:6px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden;margin:8px 0}
 .pbar i{display:block;height:100%;background:var(--c);transition:width 1s}
 .pbtns{display:flex;gap:6px;justify-content:center;margin-top:8px}
@@ -196,8 +204,10 @@ body.po #opener{display:none}
 .pod.working .code{animation:scroll 1.4s linear infinite}
 .pod.working .eye{animation:blink 3.5s infinite;transform-box:fill-box;transform-origin:center}
 .pod.working .ant{animation:pulse 1s infinite}
+.pod.unsure .ringwrap svg{animation:turn 2.4s linear infinite}
 .pod.done .yay{opacity:1;animation:pop .8s ease-out infinite alternate}
 .pod.done .armR{transform:rotate(-120deg);transform-box:fill-box;transform-origin:0 0}
+@keyframes turn{to{transform:rotate(270deg)}}
 @keyframes type{to{transform:translateY(3px)}}
 @keyframes bob{50%{transform:translateY(-2px) rotate(2deg)}}
 @keyframes scroll{to{transform:translateY(-16px)}}
@@ -205,6 +215,7 @@ body.po #opener{display:none}
 @keyframes zz{50%{transform:translate(4px,-6px)}}
 @keyframes pop{to{transform:scale(1.15)}}
 @container (max-width:760px){.pods{grid-template-columns:minmax(0,1fr)}}
+@container (width>760px){.pod{display:flex;flex-direction:column}.pbtns{margin-top:auto;padding-top:8px}}   /* side by side: buttons on one line */
 
 /* ---- projects ---- */
 .jump{display:flex;gap:6px}
@@ -443,7 +454,7 @@ main{padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(48px,env(
     <section class="panel full" id="office">
       <div class="ph"><h2>Agent office</h2><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="note" id="teamLine" style="margin:0"></span><button type="button" id="startAll">Start everyone</button></div></div>
       <div class="pods" id="pods"></div>
-      <p class="note">Percent and time left are estimates, based on how long each assistant has taken on your earlier tasks.</p>
+      <p class="note">Percent and time left are estimates, based on how long each assistant has taken on your earlier tasks. For work running in other sessions, the ring shows how far that project is.</p>
     </section>
 
     <section class="panel full" id="ai">

@@ -7,10 +7,11 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cc = window.cc;
 const WEB = !!cc?.web;   // phone / browser version (no side panel; prompts open the assistant's own app)
 
+// name: the app itself, used on buttons that open it. title: what Timothy calls it.
 const AGENTS = {
-  grok:   { name: 'Grok',    url: 'https://grok.com/',     color: '#ff7a5c' },
-  gpt:    { name: 'ChatGPT', url: 'https://chatgpt.com/',  color: '#5dffb0' },
-  claude: { name: 'Claude',  url: 'https://claude.ai/new', color: '#ffc46b' },
+  grok:   { name: 'Grok',    title: 'Grok / Jarvis',   url: 'https://grok.com/',     color: '#ff7a5c' },
+  gpt:    { name: 'ChatGPT', title: 'ChatGPT / Astro', url: 'https://chatgpt.com/',  color: '#5dffb0' },
+  claude: { name: 'Claude',  title: 'Claude Max',      url: 'https://claude.ai/new', color: '#ffc46b' },
 };
 const SAMPLE = () => ({
   sample: true,
@@ -20,28 +21,28 @@ const SAMPLE = () => ({
     monthly: [{id:uid(),t:'Budget check-in',done:false},{id:uid(),t:'Car maintenance',done:false}],
   },
   emails: [{id:uid(),from:'Sample sender',sub:'Delete this and add your own priority emails',p:'m'}],
-  agents: {
-    grok: [{id:uid(),t:'What are people saying about the latest tech news?',s:'queued',reply:''}],
-    gpt: [{id:uid(),t:'Brainstorm 5 weekend project ideas',s:'queued',reply:''}],
-    claude: [{id:uid(),t:'Draft a weekly meal plan with a shopping list',s:'queued',reply:''}],
-  },
+  agents: { grok: [], gpt: [], claude: [] },   // filled from projects.json
   place: null, useGPS: true, weather: null,
   panel: { open: true, tab: 'grok', full: false },
   board: { shared: null, from: '', at: 0, mine: Board.blank(), seen: {} },
 });
 let S = SAMPLE(), tab = 'daily', ready = false;
+// Earlier versions started each queue with a made-up task and saved it. One that was never used can go.
+const EXAMPLES = ['What are people saying about the latest tech news?', 'Brainstorm 5 weekend project ideas', 'Draft a weekly meal plan with a shopping list'];
+const unusedExample = t => EXAMPLES.includes(t.t) && t.s === 'queued' && !t.reply && !t.sid;
 
 /* ---------- storage (saved in the app's folder on this computer) ---------- */
 let saveT;
-function save() {
-  S.sample = false;
-  clearTimeout(saveT);
-  saveT = setTimeout(async () => {
-    if (!ready) return;
-    try { await cc.save(S); $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer'; }
-    catch (e) { $('sync').textContent = 'Couldn\u2019t save just now'; }
-  }, 400);
+function save() { S.sample = false; clearTimeout(saveT); saveT = setTimeout(saveNow, 400); }
+async function saveNow() {
+  clearTimeout(saveT); saveT = null;
+  if (!ready) return;
+  try { await cc.save(S); $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer'; }
+  catch (e) { $('sync').textContent = 'Couldn\u2019t save just now'; }
 }
+// A phone can close an app that isn't in front at any moment, and a new version reloads the page.
+addEventListener('pagehide', () => { if (saveT) saveNow(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && saveT) saveNow(); });
 
 /* ---------- shared project board (projects.json) ----------
    GitHub has the one copy everybody reads. Changes made here are kept on top of it until it has
@@ -377,33 +378,61 @@ function render() {
   renderAgents();
   const all = [...S.lists.daily, ...S.lists.weekly, ...S.lists.monthly].filter(i => !i.done).length;
   const urgent = S.emails.filter(m => m.p === 'h').length;
-  const act = Object.values(S.agents).flat().filter(t => t.s !== 'done').length;
-  $('sDay').textContent = pct(S.lists.daily) + '%'; $('sMail').textContent = urgent; $('sAi').textContent = act;
+  const ai = Object.values(S.agents).flat(), going = ai.filter(t => t.s === 'working').length, waiting = ai.filter(t => t.s === 'queued').length;
+  $('sDay').textContent = pct(S.lists.daily) + '%'; $('sMail').textContent = urgent; $('sAi').textContent = going;
   $('hudTasks').textContent = all + ' tasks open';
-  $('brief').textContent = `${open.length} left on today\u2019s list, ${urgent} urgent email${urgent===1?'':'s'}, ${act} AI task${act===1?'':'s'} in the queue.` + (S.sample ? ' Starter tasks shown \u2014 edit or delete them.' : '');
+  $('brief').textContent = `${open.length} left on today\u2019s list, ${urgent} urgent email${urgent===1?'':'s'}, ${going ? `${going} AI task${going===1?'':'s'} in progress and ${waiting} waiting` : `${waiting} AI task${waiting===1?'':'s'} waiting`}.` + (S.sample ? ' Starter tasks shown. Edit or delete them.' : '');
   renderWx();
 }
+
+/* ---------- assistants' queues ----------
+   Tasks come from projects.json or are typed here. One that is being worked on in another session
+   (t.away, see board.js) is never started from here by itself, and it doesn't keep that assistant
+   busy on this device. */
+const nextUp = k => S.agents[k].find(t => t.s === 'queued');
+const busyHere = k => S.agents[k].some(Board.runningHere);
+const elsewhere = t => t.s === 'working' && !!t.away;
+// The project a task belongs to, as the Projects panel shows it.
+const projectOf = t => t.pid && [...Board.view(S.board.shared, S.board.mine), ...(S.board.shared?.projects || [])].find(p => p.id === t.pid);
+
+// The cards are built once and only their contents change after that, so a refresh never touches a box you are typing in.
+$('agents').innerHTML = Object.entries(AGENTS).map(([k, a]) => `<div class="agent" data-a="${k}">
+  <header><h3>${a.title} <span class="st live">${WEB ? 'App' : 'Panel'}</span></h3><span class="now" data-count></span></header>
+  <div class="bar"><i style="width:0"></i></div>
+  <div class="now" data-now></div>
+  <ol class="q"></ol>
+  <div class="add"><button type="button" data-next style="flex:1">${WEB ? 'Copy & open next' : 'Send next in queue'}</button></div>
+  <form class="add" data-addq><input placeholder="Add a priority for ${a.name}" aria-label="New priority for ${a.name}" autocomplete="off"><button type="submit">Add</button></form>
+</div>`).join('');
+const drawn = {};
 function renderAgents() {
-  if (typeof office === 'function' && $('pods')?.children.length) setTimeout(office);
-  $('agents').innerHTML = Object.entries(AGENTS).map(([k, a]) => {
-    const q = S.agents[k] || []; const done = q.filter(t => t.s === 'done').length; const p = q.length ? Math.round(done / q.length * 100) : 0;
-    const cur = q.find(t => t.s === 'working') || q.find(t => t.s === 'queued');
-    return `<div class="agent" data-a="${k}">
-      <header><h3>${a.name} <span class="st live">${WEB ? 'App' : 'Panel'}</span></h3><span class="now">${done}/${q.length} done</span></header>
-      <div class="bar"><i style="width:${p}%"></i></div>
-      <div class="now">${q.some(t => t.s === 'working') ? 'Working on' : 'Up next'}: <b>${cur ? esc(cur.t) : 'Nothing queued'}</b></div>
-      <ol class="q">${q.map((t, n) => `<li class="${t.s}" data-t="${t.id}">
-        <div class="top"><span class="num">${n + 1}</span><span>${esc(t.t)}</span><em class="tag ${t.s}">${t.s === 'working' ? 'In progress' : t.s === 'done' ? 'Done' : 'Queued'}</em></div>
-        <div class="acts">
-          ${t.s === 'queued' ? `<button type="button" data-run>${WEB ? 'Copy & open ' + a.name : 'Send to ' + a.name}</button>` : ''}
-          ${t.s === 'working' ? `<button type="button" data-save>${WEB ? 'Paste answer' : 'Save copied answer'}</button><button type="button" data-done>Mark done</button>` : ''}
-          ${t.s === 'done' ? `<button type="button" data-redo>Ask again</button><button type="button" data-save>${WEB ? 'Paste answer' : 'Save copied answer'}</button>` : ''}
-          <button type="button" data-up aria-label="Move up">\u2191</button><button type="button" data-dn aria-label="Move down">\u2193</button><button type="button" data-tdel aria-label="Delete">\u00d7</button>
-        </div>${t.reply ? `<pre>${esc(t.reply)}</pre>` : ''}${t.reply && t.auto && !WEB ? '<p class="note" style="margin:4px 0 0">Saved automatically \u2014 if it looks off, copy the answer and press Save copied answer.</p>' : ''}</li>`).join('')}</ol>
-      <div class="add"><button type="button" data-next ${q.some(t => t.s === 'queued') ? '' : 'disabled'} style="flex:1">${WEB ? 'Copy & open next' : 'Send next in queue'}</button></div>
-      <form class="add" data-addq><input placeholder="Add a priority for ${a.name}" aria-label="New priority for ${a.name}" autocomplete="off"><button type="submit">Add</button></form>
-    </div>`;
-  }).join('');
+  for (const k of Object.keys(AGENTS)) {
+    const card = document.querySelector(`.agent[data-a="${k}"]`), list = card.querySelector('.q');
+    const q = S.agents[k], done = q.filter(t => t.s === 'done').length, cur = q.find(Board.runningHere), next = nextUp(k);
+    card.querySelector('[data-count]').textContent = `${done}/${q.length} done`;
+    card.querySelector('.bar i').style.width = (q.length ? Math.round(done / q.length * 100) : 0) + '%';
+    card.querySelector('[data-now]').innerHTML = `${cur ? 'Working on' : 'Up next'}: <b>${cur || next ? esc((cur || next).t) : 'Nothing queued'}</b>`;
+    card.querySelector('[data-next]').disabled = !next;
+    const html = q.map((t, n) => taskHTML(k, t, n)).join('');
+    if (html === drawn[k]) continue;
+    const open = [...list.querySelectorAll('details[open]')].map(d => d.closest('li').dataset.t);
+    list.innerHTML = drawn[k] = html;
+    for (const li of list.children) if (open.includes(li.dataset.t)) li.querySelector('details')?.setAttribute('open', '');      // a prompt you are reading stays open
+  }
+  office();
+}
+function taskHTML(k, t, n) {
+  const send = (WEB ? 'Copy & open ' : 'Send to ') + AGENTS[k].name, paste = `<button type="button" data-save>${WEB ? 'Paste answer' : 'Save copied answer'}</button>`;
+  const done = '<button type="button" data-done>Mark done</button>', project = projectOf(t);
+  return `<li class="${t.s}" data-t="${esc(t.id)}">
+    <div class="top"><span class="num">${n + 1}</span><span>${esc(t.t)}</span><em class="tag ${t.s}">${t.s === 'working' ? 'In progress' : t.s === 'done' ? 'Done' : 'Queued'}</em></div>
+    ${project ? `<p class="from">${esc(project.name)}</p>` : ''}${elsewhere(t) ? '<p class="from away">Running in another session</p>' : ''}
+    ${t.p && t.p !== t.t ? `<details><summary>Read the full prompt</summary><p>${esc(t.p)}</p></details>` : ''}
+    <div class="acts">
+      ${t.s === 'queued' ? `<button type="button" data-run>${send}</button>` : elsewhere(t) ? done : t.s === 'working' ? paste + done : '<button type="button" data-redo>Ask again</button>' + paste}
+      <span><button type="button" data-up aria-label="Move up">\u2191</button><button type="button" data-dn aria-label="Move down">\u2193</button><button type="button" data-tdel aria-label="Delete">\u00d7</button></span>
+      ${elsewhere(t) ? `<button type="button" data-run>${send} anyway</button>` : ''}
+    </div>${t.reply ? `<pre>${esc(t.reply)}</pre>` : ''}${t.reply && t.auto && !WEB ? '<p class="note" style="margin:4px 0 0">Saved automatically. If it looks off, copy the answer and press Save copied answer.</p>' : ''}</li>`;
 }
 
 /* ---------- AI side panel ---------- */
@@ -493,9 +522,10 @@ let sendLock = Promise.resolve();
 function sendTo(k, text, onAnswer) {
   // Phone: copy the prompt and open the assistant's app; you paste the answer back.
   if (WEB) {
-    try { navigator.clipboard.writeText(text); } catch (e) {}
+    let copied; try { copied = navigator.clipboard.writeText(text); } catch (e) { copied = Promise.reject(e); }
     window.open(AGENTS[k].url, '_blank', 'noopener');
-    msg('Prompt copied. Paste it into ' + AGENTS[k].name + ', then copy the answer and press Paste answer on its card.');
+    copied.then(() => msg('Prompt copied. Paste it into ' + AGENTS[k].name + ', then copy the answer and press Paste answer on its card.'),
+      () => msg('This browser didn\u2019t allow copying. Copy the prompt from its card and paste it into ' + AGENTS[k].name + '.'));
     return Promise.resolve(true);
   }
   const run = sendLock.then(() => sendNow(k, text, onAnswer));
@@ -520,11 +550,15 @@ async function sendNow(k, text, onAnswer) {
 // A task is finished: record how long it took (for time estimates) and,
 // if Auto is on, hand the agent its next task.
 function finishTask(k, t) {
-  t.s = 'done'; t.finished = Date.now(); delete live[k];
-  if (t.started) { S.stats = S.stats || {}; (S.stats[k] = S.stats[k] || []).push(t.finished - t.started); S.stats[k] = S.stats[k].slice(-8); }
-  justDone[k] = Date.now();
+  t.finished = Date.now();
+  if (Board.runningHere(t)) {      // work done in another session says nothing about how long it takes here
+    delete live[k];
+    if (t.started) { S.stats = S.stats || {}; (S.stats[k] = S.stats[k] || []).push(t.finished - t.started); S.stats[k] = S.stats[k].slice(-8); }
+  }
+  t.s = 'done'; delete t.away;
+  justDone[k] = { at: Date.now(), t };
   save(); render();
-  if (S.autoRun?.[k]) setTimeout(() => { const n = S.agents[k].find(x => x.s === 'queued'); if (n && !S.agents[k].some(x => x.s === 'working')) runTask(k, n); }, 2000);
+  if (S.autoRun?.[k]) setTimeout(() => startNext(k), 2000);
 }
 const justDone = {};
 const saveAnswer = (t, k) => ans => { t.reply = ans; t.auto = true; finishTask(k, t); };
@@ -659,23 +693,29 @@ $('wxRefresh').addEventListener('click', refreshWx);
 
 $('agents').addEventListener('submit', e => {
   e.preventDefault(); const f = e.target.closest('[data-addq]'); if (!f) return;
-  const k = f.closest('.agent').dataset.a; const t = f.querySelector('input').value.trim(); if (!t) return;
-  S.agents[k].push({ id: uid(), t, s: 'queued', reply: '' }); save(); render();
-  document.querySelector(`.agent[data-a="${k}"] [data-addq] input`).focus();
+  const k = f.closest('.agent').dataset.a, box = f.querySelector('input'), t = box.value.trim(); if (!t) return;
+  S.agents[k].push({ id: uid(), t, s: 'queued', reply: '' }); box.value = ''; save(); render();
+  box.focus();
 });
+// Sends a task from this device, which makes it this device's work even if it was running elsewhere.
 async function runTask(k, t) {
-  t.s = 'working'; t.started = Date.now(); delete live[k]; save(); render();
-  if (!(await sendTo(k, t.t, saveAnswer(t, k)))) t.s = 'queued';
+  const { s, away, reply, base } = t;
+  t.s = 'working'; t.started = Date.now(); t.reply = ''; delete t.away; delete live[k]; save(); render();
+  if (!await sendTo(k, t.p || t.t, saveAnswer(t, k)) && Board.runningHere(t)) {
+    // It didn't go out: back to how it was, or to what the shared board says if that changed meanwhile.
+    Object.assign(t, t.base && t.base !== base ? { s: t.base, away: t.base === 'working' } : { s, away }, { reply });
+    delete t.started;
+  }
   save(); render();
 }
+function startNext(k) { const t = nextUp(k); if (t && !busyHere(k)) runTask(k, t); }
 $('agents').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const k = b.closest('.agent')?.dataset.a; if (!k) return;
-  if (b.hasAttribute('data-next')) { const t = S.agents[k].find(t => t.s === 'queued'); if (t) runTask(k, t); return; }
+  if (b.hasAttribute('data-next')) { const t = nextUp(k); if (t) runTask(k, t); return; }
   const li = e.target.closest('li[data-t]'); if (!li) return;
-  const q = S.agents[k]; const n = q.findIndex(t => t.id === li.dataset.t); const t = q[n];
-  if (b.hasAttribute('data-run')) return runTask(k, t);
-  if (b.hasAttribute('data-redo')) { t.reply = ''; return runTask(k, t); }
+  const q = S.agents[k]; const n = [...li.parentNode.children].indexOf(li); const t = q[n];      // by place in the list: a finished task that comes back to the shared board has the same id
+  if (b.hasAttribute('data-run') || b.hasAttribute('data-redo')) return runTask(k, t);
   if (b.hasAttribute('data-save')) {
     let txt = (await cc.readClipboard()).trim();
     if (!txt && WEB) txt = (prompt('Paste ' + AGENTS[k].name + '\u2019s answer here:') || '').trim();
@@ -731,8 +771,9 @@ const SCENE = `<svg class="scene" viewBox="0 0 240 150" aria-hidden="true">
   <g class="yay" fill="var(--c)"><circle cx="112" cy="40" r="3"/><circle cx="40" cy="36" r="2.5"/><circle cx="104" cy="22" r="2"/><circle cx="30" cy="58" r="2"/></g>
 </svg>`;
 
-const avgMs = k => { const a = (S.stats?.[k] || []).filter(x => x > 2000 && x < 15 * 60e3); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 45e3; };
-const fmt = ms => ms < 60e3 ? `~${Math.max(5, Math.round(ms / 5e3) * 5)} sec` : `~${Math.round(ms / 60e3)} min`;
+// How long earlier answers took. 0 means there are none yet, and then no time is shown at all.
+const avgMs = k => { const a = (S.stats?.[k] || []).filter(x => x > 2000 && x < 15 * 60e3); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0; };
+const fmt = ms => ms < 57e3 ? Math.max(5, Math.round(ms / 5e3) * 5) + ' sec' : ms < 90 * 60e3 ? Math.round(ms / 60e3) + ' min' : ms < 36 * 3600e3 ? Math.round(ms / 3600e3) + ' hr' : Math.round(ms / 86400e3) + ' days';
 
 function buildOffice() {
   $('pods').innerHTML = Object.entries(AGENTS).map(([k, a]) => `
@@ -740,7 +781,8 @@ function buildOffice() {
       <div class="ringwrap"><svg viewBox="0 0 120 120"><circle class="rbg" cx="60" cy="60" r="50"/><circle class="rfg" cx="60" cy="60" r="50" pathLength="100"/></svg>
         <div class="rtxt"><b>0%</b><span>Idle</span></div></div>
       ${SCENE.replace('clipS', 'clip' + k).replace('url(#clipS)', 'url(#clip' + k + ')')}
-      <h3>${a.name}</h3>
+      <h3>${a.title}</h3>
+      <p class="pfrom"></p>
       <p class="ptask"></p>
       <div class="pbar"><i style="width:0"></i></div>
       <p class="peta"></p>
@@ -749,32 +791,40 @@ function buildOffice() {
 }
 function office() {
   let working = 0, sumP = 0, n = 0;
-  for (const [k, a] of Object.entries(AGENTS)) {
+  for (const k of Object.keys(AGENTS)) {
     const pod = document.querySelector(`.pod[data-a="${k}"]`); if (!pod) continue;
-    const q = S.agents[k] || [], cur = q.find(t => t.s === 'working'), waiting = q.filter(t => t.s === 'queued').length, done = q.filter(t => t.s === 'done').length;
+    const q = S.agents[k], cur = q.find(Board.runningHere), away = q.filter(elsewhere), waiting = q.filter(t => t.s === 'queued').length, done = q.filter(t => t.s === 'done').length;
     const avg = avgMs(k), auto = !!S.autoRun?.[k];
-    let pct = 0, state = 'idle', label = 'Idle', task = 'Nothing to do \u2014 add a priority below.', eta = '';
+    // pct null: working, but there is nothing honest to put a number on. Then the ring turns and shows `big`.
+    let pct = 0, big = '', state = 'idle', label = 'Idle', t = null, task = 'Nothing to do. Add a priority below.', eta = [];
+    const more = [away.length && `${away.length} running in ${away.length === 1 ? 'another session' : 'other sessions'}`, waiting && `${waiting} waiting`];
     if (cur) {
-      const el = Date.now() - (cur.started || Date.now());
-      pct = Math.min(95, Math.round(el / avg * 100));
+      const el = Date.now() - (cur.started || Date.now()), left = avg - el;
+      pct = avg ? Math.min(95, Math.round(el / avg * 100)) : null;
       if (live[k]) pct = Math.max(pct, Math.min(97, Math.round(55 + 42 * (1 - Math.exp(-live[k] / 900)))));   // climbs as the answer gets longer
-      state = 'working'; label = live[k] ? 'Writing' : 'Thinking'; task = cur.t; working++;
-      const left = Math.max(5e3, avg - el), more = auto ? waiting * avg : 0;
-      eta = `This task ${fmt(left)} left` + (waiting ? auto ? ` \u00b7 whole queue ${fmt(left + more)}` : ` \u00b7 ${waiting} waiting (turn on Auto)` : '');
-    } else if (justDone[k] && Date.now() - justDone[k] < 6000) {
-      pct = 100; state = 'done'; label = 'Done!'; task = (q.filter(t => t.s === 'done').at(-1) || {}).t || ''; eta = 'Answer saved to its card';
+      state = 'working'; label = live[k] ? 'Writing' : 'Thinking'; big = el < 60e3 ? Math.round(el / 1e3) + ' sec' : fmt(el); t = cur;
+      eta = [avg && (left > 0 ? `about ${fmt(left)} left` : 'taking longer than usual'), ...more];
+      if (waiting && !WEB) eta.push(!auto ? 'turn on Auto to keep going' : avg && `whole queue about ${fmt(Math.max(0, left) + waiting * avg)}`);
+    } else if (justDone[k] && Date.now() - justDone[k].at < 6000) {
+      pct = 100; state = 'done'; label = 'Done'; t = justDone[k].t; eta = [t.reply && 'answer saved to its card'];
+    } else if (away.length) {      // no timer: this device can't see how that session is doing, but the project's own progress is real
+      const p = projectOf(away[0]); pct = p ? Board.progress(p).pct : null;
+      state = 'working'; label = pct === null ? 'elsewhere' : 'of project'; big = 'Busy'; t = away[0]; eta = more;
     } else if (waiting) {
-      task = q.find(t => t.s === 'queued').t; label = 'Waiting'; eta = `${waiting} task${waiting === 1 ? '' : 's'} waiting \u00b7 about ${fmt(waiting * avg)} of work`;
+      label = 'Waiting'; t = nextUp(k); eta = [`${waiting} task${waiting === 1 ? '' : 's'} waiting`, avg && `about ${fmt(waiting * avg)} of work`];
     } else if (q.length) { pct = 100; label = 'All done'; task = 'Queue finished.'; }
-    const proj = q.length ? Math.round((done + (cur ? pct / 100 : 0)) / q.length * 100) : 0;
-    if (q.length) { sumP += proj; n++; }
-    pod.className = 'pod ' + state;
-    pod.querySelector('.rfg').style.strokeDashoffset = 100 - pct;
-    pod.querySelector('.rtxt b').textContent = pct + '%';
+    else if (!S.board.shared && !boardProblem) task = 'Loading the shared tasks\u2026';
+    if (cur || away.length) working++;
+    const proj = q.length ? Math.round((done + (cur && pct ? pct / 100 : 0)) / q.length * 100) : 0;
+    if (q.length) { sumP += proj; n++; eta.unshift(`Queue ${done}/${q.length} done (${proj}%)`); }
+    pod.className = 'pod ' + state + (pct === null ? ' unsure' : '');
+    pod.querySelector('.rfg').style.strokeDashoffset = pct === null ? 75 : 100 - pct;
+    pod.querySelector('.rtxt b').textContent = pct === null ? big : pct + '%';
     pod.querySelector('.rtxt span').textContent = label;
-    pod.querySelector('.ptask').textContent = task;
+    pod.querySelector('.ptask').textContent = t ? t.t : task;
+    pod.querySelector('.pfrom').textContent = t && projectOf(t)?.name || '';
     pod.querySelector('.pbar i').style.width = proj + '%';
-    pod.querySelector('.peta').textContent = (q.length ? `Queue ${done}/${q.length} done (${proj}%)` : '') + (eta ? (q.length ? ' \u00b7 ' : '') + eta : '');
+    eta = eta.filter(Boolean); pod.querySelector('.peta').innerHTML = eta.map((x, i) => `<span>${x}${i < eta.length - 1 ? ' \u00b7' : ''}</span>`).join(' ');      // numbers and our own words only; lines break between parts, not inside them
     const ab = pod.querySelector('[data-autorun]'); ab.setAttribute('aria-pressed', auto); ab.textContent = 'Auto: ' + (auto ? 'on' : 'off');
     pod.querySelector('[data-startq]').disabled = !!cur || !waiting;
   }
@@ -785,13 +835,13 @@ setInterval(office, 1000);
 $('pods').addEventListener('click', e => {
   const pod = e.target.closest('.pod'); if (!pod) return; const k = pod.dataset.a;
   if (e.target.closest('[data-autorun]')) { S.autoRun = S.autoRun || {}; S.autoRun[k] = !S.autoRun[k]; save(); office(); return; }
-  if (e.target.closest('[data-startq]')) { const t = S.agents[k].find(x => x.s === 'queued'); if (t) runTask(k, t); return; }
+  if (e.target.closest('[data-startq]')) return startNext(k);
   showPanel(k);
 });
 $('pods').addEventListener('keydown', e => { const pod = e.target.closest('.pod'); if (pod && e.target === pod && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showPanel(pod.dataset.a); } });
 $('startAll').addEventListener('click', () => {
   S.autoRun = { grok: true, gpt: true, claude: true }; save();
-  for (const k of Object.keys(AGENTS)) { const q = S.agents[k]; const t = q.find(x => x.s === 'queued'); if (t && !q.some(x => x.s === 'working')) runTask(k, t); }
+  Object.keys(AGENTS).forEach(startNext);
   office();
 });
 
@@ -826,8 +876,11 @@ function briefing() {
   parts.push(open.length ? `You have ${open.length} item${open.length === 1 ? '' : 's'} left today. First up: ${open[0].t}.` : 'Your daily checklist is complete. Nicely done.');
   const urgent = S.emails.filter(m => m.p === 'h');
   if (urgent.length) parts.push(`${urgent.length} urgent email${urgent.length === 1 ? '' : 's'}, including ${urgent[0].sub} from ${urgent[0].from}.`);
-  const busy = Object.entries(S.agents).map(([k, q]) => [AGENTS[k].name, q.filter(t => t.s !== 'done').length]).filter(x => x[1]);
-  if (busy.length) parts.push('In the AI queue: ' + busy.map(([n, c]) => `${n} has ${c}`).join(', ') + '.');
+  const busy = Object.entries(AGENTS).map(([k, a]) => {
+    const going = S.agents[k].filter(t => t.s === 'working').length, waiting = S.agents[k].filter(t => t.s === 'queued').length;
+    return (going || waiting) && a.title.split(' / ').pop() + ' has ' + [going && going + ' in progress', waiting && waiting + ' waiting'].filter(Boolean).join(' and ');
+  }).filter(Boolean);
+  if (busy.length) parts.push('In the AI queues: ' + busy.join(', ') + '.');
   return parts.join(' ');
 }
 function speak() {
@@ -916,6 +969,7 @@ if (window.THREE) try {
 (async () => {
   if (!cc) { $('sync').textContent = 'Open this with the Start file, not directly in a browser.'; render(); return; }
   try { const v = await cc.load(); if (v && v.lists) S = { ...SAMPLE(), ...v, sample: false, panel: v.panel || SAMPLE().panel, board: { ...SAMPLE().board, ...v.board } }; } catch (e) {}
+  S.agents = Object.fromEntries(Object.keys(AGENTS).map(k => [k, (S.agents?.[k] || []).filter(t => !unusedExample(t))]));
   ready = true; $('sync').textContent = WEB ? 'Saved on this phone' : 'Saved on this computer';
   if (WEB) {
     document.body.classList.add('web');
@@ -924,6 +978,7 @@ if (window.THREE) try {
   }
   autoReset(); setInterval(autoReset, 60e3);
   render(); panel();
+  if (!S.board.shared) cc.loadBoard().then(b => { if (!S.board.shared) takeBoard(Board.read(b), 'here'); }).catch(() => {});      // first launch: show the copy that came with the app while GitHub answers
   syncBoard();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - checkedAt > 2 * 60e3) syncBoard(); });
   addEventListener('online', () => syncBoard());
