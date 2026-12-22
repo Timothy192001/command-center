@@ -210,14 +210,17 @@
     return out;
   }
 
+  // What the file is to say about a task. Asking again about one that is finished there does not open it again for everybody.
+  const told = (t, s) => runningHere(t) && s.status === 'done' ? 'done' : t.s;
+
   // How many things here are not in the shared file yet. `queues` = { jarvis: [local tasks], ... }
   function pending(shared, mine, queues = {}) {
     if (!shared) return mine.added.length;
     const has = id => shared.projects.some(p => p.id === id);
     let n = Object.keys(mine.edits).filter(has).length + mine.added.length + mine.removed.filter(has).length;
     for (const k of QUEUES) if (queues[k]) {
-      const file = shared.queues[k], here = new Map(queues[k].filter(t => t.sid).map(t => [t.sid, t.s]));
-      n += file.filter(s => here.get(s.id) !== s.status).length;
+      const file = shared.queues[k], here = new Map(queues[k].filter(t => t.sid).map(t => [t.sid, t]));
+      n += file.filter(s => !here.has(s.id) || told(here.get(s.id), s) !== s.status).length;
       if (!same([...here.keys()], file.map(s => s.id).filter(id => here.has(id)))) n++;      // another order
     }
     return n;
@@ -242,7 +245,7 @@
     if (file.queues) out.queues = { ...file.queues };
     for (const k of QUEUES) if (queues[k] && shared.queues[k].length) {
       const tasks = new Map(shared.queues[k].map(s => [s.id, s]));
-      out.queues[k] = whole(file.queues[k], shared.queues[k], queues[k].filter(t => tasks.has(t.sid)).map(t => { const s = tasks.get(t.sid); return put(file.queues[k][s.at], s.id, t.s === s.status ? {} : { status: t.s }); }));
+      out.queues[k] = whole(file.queues[k], shared.queues[k], queues[k].filter(t => tasks.has(t.sid)).map(t => { const s = tasks.get(t.sid), status = told(t, s); return put(file.queues[k][s.at], s.id, status === s.status ? {} : { status }); }));
     }
     return JSON.stringify(out, null, 2) + '\n';
   }

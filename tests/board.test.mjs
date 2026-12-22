@@ -458,14 +458,28 @@ describe('assistants\u2019 tasks', () => {
     equal(set('queued'), 'queued');
   });
 
-  test('a finished task that is run again here is done again when that is over', () => {
-    const d = new Device(file()), f = file(), t = d.task('g1'); f.queues.chatgpt[0].status = 'done';
-    const sent = d.sync(f).send(t), out = JSON.parse(d.export());
-    equal(out.queues.chatgpt[0].status, 'working', 'shared while it runs, so the file says so');
-    d.sync(out); sent.answer('Second answer');
-    d.sync(change(out, 'forge', { next: 'x' }));
-    deepEqual([t.s, t.reply, !!t.away], ['done', 'Second answer', false]);
-    equal(JSON.parse(d.export()).queues.chatgpt[0].status, 'done');
+  test('asking again about a finished task does not open it again for everybody', () => {
+    const f = file(); f.queues.chatgpt[0].status = 'done';
+    for (const late of [false, true]) {      // the export is on GitHub before the answer is here, or only afterwards
+      const d = new Device(f).edit('forge', { next: 'Mine' }), t = d.task('g1'), sent = d.send(t), out = JSON.parse(d.export());
+      equal(d.pending, 1, 'only the project');
+      equal(out.queues.chatgpt[0].status, 'done');
+      if (!late) { d.sync(out); equal(Board.runningHere(t), true); }
+      sent.answer('Second answer');
+      d.sync(out).sync(change(out, 'forge', { next: 'x' }));
+      deepEqual([t.s, t.reply, !!t.away, d.pending], ['done', 'Second answer', false, 0]);
+    }
+  });
+
+  test('a finished task that is asked again here is done again when that is over, whatever the file says meanwhile', () => {
+    for (const status of ['working', 'queued']) {
+      const f = file(); f.queues.chatgpt[0].status = 'done';
+      const d = new Device(f), t = d.task('g1'), sent = d.send(t);
+      f.queues.chatgpt[0].status = status; d.sync(f); sent.answer('Second answer');
+      d.sync(change(f, 'forge', { next: 'x' }));
+      deepEqual([t.s, t.reply, !!t.away], ['done', 'Second answer', false], status);
+      equal(JSON.parse(d.export()).queues.chatgpt[0].status, 'done');
+    }
   });
 
   test('a task that runs somewhere else is not running here', () => {
@@ -600,6 +614,7 @@ describe('a lot of it', () => {
 
 /* Two devices, and somebody who edits the file by hand, doing random things. After every step
    everything typed on a device has to be there, and nothing of the others may be hidden.
+   An export is pasted on GitHub right away or a little later, when more has happened on the device.
    A failure prints what happened. The same number does the same things again. */
 describe('random rounds', () => {
   function rounds(play) {
@@ -650,7 +665,12 @@ describe('random rounds', () => {
         deepEqual(d.show(p.id).clash || [], [], 'the clash is settled');
       },
       restart(d) { d.restart(); },
-      share(d) { f = JSON.parse(d.export()); say(d.name + ': its export is on GitHub'); refresh(d); equal(d.pending, 0, 'its own export leaves nothing to share'); },
+      share(d) {
+        const out = d.export(), more = below(4); say(d.name + ': exports');
+        for (let i = 0; i < more; i++) { onDevice[pick(['text', 'tick', 'add', 'remove', 'undo', 'settle'])](d); settle(d); }
+        f = JSON.parse(out); say(d.name + ': that export is on GitHub'); refresh(d);
+        if (!more) equal(d.pending, 0, 'its own export leaves nothing to share');
+      },
     };
     for (let i = 0; i < 25; i++) {
       if (coin()) pick(Object.values(byHand))(); else { const d = refresh(pick(devices)); pick(Object.values(onDevice))(d); settle(d); }
@@ -710,7 +730,14 @@ describe('random rounds', () => {
       },
       done(d) { const { t, key } = anyTask(d); if (!t || t.s !== 'working' || d.sent.some(x => x.t === t)) return; t.s = 'done'; delete t.away; if (t.sid) d.did.set(key, 'done'); say(`${d.name}: ${t.id} is marked done`); },
       restart(d) { d.restart(); d.sent = []; },
-      share(d) { f = JSON.parse(d.export()); say(d.name + ': its export is on GitHub'); refresh(d); equal(d.pending, 0, 'its own export leaves nothing to share'); },
+      share(d) {
+        const out = d.export(), more = below(4); say(d.name + ': exports');
+        for (let i = 0; i < more; i++) { onDevice[pick(['own', 'order', 'remove', 'send', 'end', 'done'])](d); settle(d); }
+        const finished = Object.values(d.queues).flat().filter(t => t.sid && t.s === 'done');
+        f = JSON.parse(out); say(d.name + ': that export is on GitHub'); refresh(d);
+        if (!more) equal(d.pending, 0, 'its own export leaves nothing to share');
+        for (const t of finished) equal(t.s, 'done', `${d.name}: ${t.id} was finished here`);
+      },
     };
     for (let i = 0; i < 40; i++) {
       if (coin()) pick(Object.values(byHand))(); else { const d = refresh(pick(devices)); pick(Object.values(onDevice))(d); settle(d); }
