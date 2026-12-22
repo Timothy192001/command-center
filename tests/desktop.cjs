@@ -203,6 +203,21 @@ async function test() {
       assert.deepEqual(claude.filter(t => t.s === 'working').map(t => [t.sid, t.away]), queues.claude.filter(q => q.status === 'working').map(q => [q.id, true]));
     });
 
+    await check('the assistants\u2019 own pages can be pasted into, but cannot read the clipboard or use the microphone by themselves', async () => {
+      const tried = await inApp(async ({ clipboard, webContents }) => {
+        const site = webContents.getAllWebContents().find(w => w.getType() === 'webview' && w.getURL().includes('claude.ai')), run = code => site.executeJavaScript(code, true);
+        const how = what => run(`${what}.then(() => 'allowed', e => e.name + ': ' + e.message)`);
+        await clipboard.writeText('SECRET key'); site.focus(); await run("document.querySelector('textarea').focus()");
+        const read = await how('navigator.clipboard.readText()'), hear = await how('navigator.mediaDevices.getUserMedia({ audio: true })');
+        for (const type of ['keyDown', 'keyUp']) site.sendInputEvent({ type, keyCode: 'V', modifiers: [process.platform === 'darwin' ? 'cmd' : 'control'] });
+        await new Promise(r => setTimeout(r, 500));
+        return { read, hear, pasted: await run("document.querySelector('textarea').value") };
+      });
+      assert.match(tried.read, /^NotAllowedError: .*permission denied/i);
+      assert.match(tried.hear, /^NotAllowedError/);
+      assert.equal(tried.pasted, 'SECRET key');
+    });
+
     await check('no errors on the dashboard, and no address was asked that nobody expected', async () => {
       await noErrors();
       const known = ['api.open-meteo.com', 'api.bigdatacloud.net', 'get.geojs.io', 'api.github.com', 'raw.githubusercontent.com', 'grok.com', 'chatgpt.com', 'claude.ai'];

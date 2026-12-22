@@ -16,7 +16,7 @@
   const words = v => str(v).toLowerCase().replace(/[\s_-]+/g, ' ');      // "In-Progress" and "in_progress" are the same words
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k) ? o[k] : undefined;
-  const slug = s => str(s).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 60).replace(/-$/, '') || 'item';
+  const slug = s => (str(s).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 60).replace(/-$/, '') || 'item').replace(/^constructor$/, 'constructor-1');      // every object in JavaScript has a "constructor" already
   // An id that nothing else has yet: forge, forge-2, forge-3.
   function free(id, taken) {
     let out = id;

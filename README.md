@@ -57,7 +57,8 @@ How you talk to him depends on what the device allows a web page to do:
 | Desktop app | Type, and Jarvis answers out loud. |
 | Anywhere, with a Grok or ChatGPT key | Speak. The recording is turned into text by the company the key belongs to. |
 
-He picks the best British male voice the device has. On an iPhone you can get a better one in **Settings → Accessibility →
+He picks the best British male voice the device has. In Chrome and Edge on a computer that can be an online voice; the settings
+mark those, in case you would rather pick another. On an iPhone you can get a better one in **Settings → Accessibility →
 Spoken Content → Voices → English (UK)**: download **Daniel (Enhanced)** or **Arthur**. The voice, its speed and pitch, mute, hands-free and the wake word are under
 **SYSTEMS → Voice & AI settings**.
 
@@ -65,6 +66,15 @@ Spoken Content → Voices → English (UK)**: download **Daniel (Enhanced)** or 
 Claude with one tap. With your own API key (same settings) he answers those himself. The key stays on that device: it is never
 part of `projects.json`, an export or this repository, and it is only ever sent to the company it belongs to, who bill you for it.
 In a browser, other sites at the same web address (your own other GitHub pages) could read it too, so give the key a spending limit.
+
+**What leaves the device.** Your lists, emails, notes and own tasks stay on it, apart from this:
+
+- *What you say* may go to the maker of your browser (Apple, Google or Microsoft), who recognises it, and with a Grok or ChatGPT key to that company.
+- *What Jarvis says* goes to the maker of your browser if you use a voice that is marked "online".
+- *An open question* goes to the company of your key, with a summary of the dashboard: projects, tasks, lists, weather, and the senders and
+  subjects of your emails. What you send to an assistant from the command bar takes that summary along only if you tick the box for it.
+- *The weather* needs a place: your location if you allow it, otherwise the city your internet connection seems to be in, asked from
+  [GeoJS](https://www.geojs.io) or, if that does not answer, [ipapi](https://ipapi.co).
 
 ## The AI office
 

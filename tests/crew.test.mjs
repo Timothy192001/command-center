@@ -98,6 +98,14 @@ describe('the AI office: what each robot is doing', () => {
     ok(crew[10].color && crew[10].short);
   });
 
+  test('odd ids: an AI, a queue, a project or a domain called like something every object in JavaScript already has', () => {
+    for (const id of ['constructor', 'Constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty', '2048']) {
+      const w = world({ projects: [project('p1', { id, domain: id, owners: [id] })], agents: [{ id, status: 'working', now: 'Testing' }], queues: { [id]: [task('t1', 'working', { project: id })] } });
+      const crew = Crew.robots(w); equal(crew.length, 11, id); equal(crew[10].line, 'Title of t1', 'it is found with its own queue: ' + id); ok(Crew.howToPost(crew[10]).includes(crew[10].id));
+      equal(Crew.domains(w, crew).length, 6, id); equal(Object.values(Crew.triage(w)).flat().length >= 0, true, id);
+    }
+  });
+
   test('owners are recognised by any name they go by', () => {
     for (const [name, id] of [['Grok', 'jarvis'], ['Jarvis', 'jarvis'], ['Claude', 'claude'], ['Codex', 'chatgpt'], ['Astro', 'chatgpt'], ['Kalshi Forecaster', 'kalshi-forecaster'], ['Timothy', ''], ['Uncle Bob', '']]) equal(Crew.robotOf(name), id, name);
   });

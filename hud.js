@@ -215,6 +215,7 @@ function everything() {
    One sheet that slides up on a phone and stands at the right on a computer, where the scene next to it can still be used. */
 let shown = null, opener = null;
 function openSheet(s) {
+  if (sheet.open && shown?.kind === 'robot') quiet();      // you turned to something else: that robot stops listening and talking
   if (!sheet.open) opener = document.activeElement;
   shown = s; sheet.dataset.kind = s.kind; sheet.classList.remove('out');
   $('shBody').innerHTML = '<div class="log" aria-live="polite"></div><div class="info"></div>';
@@ -567,6 +568,7 @@ function openSettings(at) {
       <label class="check"><input type="checkbox" id="setFree"${v.handsfree ? ' checked' : ''}><span>Hands-free<small>After each answer Jarvis listens again, until you close voice mode.</small></span></label>
       <label class="check"><input type="checkbox" id="setWake"${v.wake && can.wake ? ' checked' : ''}${can.wake ? '' : ' disabled'}><span>Wake word<small>${can.wake ? 'Say \u201cJarvis\u201d while the app is open. The microphone stays on for it, and your browser may send what it hears to its maker to recognise it.' : 'Not possible here: this device doesn\u2019t let a page listen all the time.'}</small></span></label>
       <div class="chips"><button type="button" id="setTest">Hear it</button></div>
+      <p class="note" id="setGoes" hidden></p>
       <h3>Open questions, with your own AI key (optional)</h3>
       <p class="note">Jarvis already answers questions about your projects, AIs, lists, emails and weather by himself. With a key he can also talk about anything else${can.listen === 'typing' ? ', and a Grok or ChatGPT key lets this device understand your voice' : ''}.</p>
       ${mine ? `<p class="note good">Connected to ${esc(P[mine.provider].name)}. Key ending in ${esc(mine.tail)}.</p>
@@ -576,13 +578,16 @@ function openSettings(at) {
         <div class="set"><label for="aiKey">API key</label><input id="aiKey" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${esc(Object.values(P)[0].hint)}"></div>
         <div class="chips"><button type="button" id="aiSave">Check and save the key</button></div>`}
       <p class="note" id="aiNoteSet" role="status"></p>
-      <p class="note">The key stays on this device. It is never put in projects.json, in an export or on GitHub, and it is only sent to the company it belongs to.${WEB ? ' Other sites at the same web address, such as your own other GitHub pages, could read it, so give it a spending limit.' : ''} An open question goes there together with a summary of this dashboard, and they bill it to your key.</p>
+      <p class="note">The key stays on this device. It is never put in projects.json, in an export or on GitHub, and it is only sent to the company it belongs to.${WEB ? ' Other sites at the same web address, such as your own other GitHub pages, could read it, so give it a spending limit.' : ''} An open question goes there together with a summary of this dashboard: projects, tasks, lists, weather, and the senders and subjects of your emails. They bill it to your key.</p>
       <h3 id="setAbout">This app</h3>
       <p class="note">${!WEB ? 'Runs from the files on this computer.' : navigator.serviceWorker?.controller ? 'Saved on this device, so it opens without internet too. A new version loads by itself when you come back to the app.' : 'It saves itself for offline use as soon as it has loaded once over the internet.'} Version ${esc(VERSION)}.</p>`,
       ready: wire };
   }, voices() {
-    const list = voice.voices(), el = $('setVoice'); if (!el || document.activeElement === el) return;
-    el.replaceChildren(...[{ uri: '', name: list[0] ? 'Best British male voice (' + list[0].name + ')' : 'No voices on this device' }, ...list].map(x => { const o = document.createElement('option'); o.value = x.uri; o.textContent = x.name + (x.uri && x.lang ? ' \u00b7 ' + x.lang : ''); o.selected = x.uri === S().voice.uri; return o; }));
+    const list = voice.voices(), el = $('setVoice'), note = $('setGoes'), ears = voice.can().listen; if (!el) return;
+    note.textContent = [ears === 'yes' && 'What you say may go to your browser\u2019s maker to be recognised.', ears === 'recorder' && 'What you say is recorded, and the company your key belongs to turns it into text.',
+      list.some(v => !v.local) && 'A voice marked \u201conline\u201d is made by your browser\u2019s maker, who then gets the words Jarvis says.'].filter(Boolean).join(' '); note.hidden = !note.textContent;
+    if (document.activeElement === el) return;
+    el.replaceChildren(...[{ uri: '', name: list[0] ? 'Best British male voice (' + list[0].name + ')' : 'No voices on this device' }, ...list].map(x => { const o = document.createElement('option'); o.value = x.uri; o.textContent = x.name + (x.uri && x.lang ? ' \u00b7 ' + x.lang : '') + (x.uri && !x.local ? ' \u00b7 online' : ''); o.selected = x.uri === S().voice.uri; return o; }));
   } };
   openSheet(s);
   if (at === 'about') $('setAbout').scrollIntoView({ block: 'nearest' });

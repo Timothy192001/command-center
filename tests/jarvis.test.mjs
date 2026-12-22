@@ -358,7 +358,7 @@ describe('what a real AI is told', () => {
     doesNotMatch(s, /undefined|NaN|\[object|live markets/);
   });
   test('a robot is itself, and one that trades sees no live markets and gives no advice', () => {
-    match(Jarvis.system(CTX, 'sermon-builder'), /^You are Sermon Builder, one of Timothy's AI assistants\. Your job, in his words: Outlines and drafts sermons\. Speak in the first person/); doesNotMatch(Jarvis.system(CTX, 'sermon-builder'), /financial advice/);
+    match(Jarvis.system(CTX, 'sermon-builder'), /^You are Sermon Builder, one of Timothy's AI assistants\. Your job, as his dashboard describes it: Outlines and drafts sermons\. Speak in the first person/); doesNotMatch(Jarvis.system(CTX, 'sermon-builder'), /financial advice/);
     for (const id of ['quant', 'kalshi-forecaster', 'trade-research', 'marketplace-flipper']) match(Jarvis.system(CTX, id), /cannot see live markets.*do not give financial advice/); equal(Jarvis.system(CTX, 'nobody'), Jarvis.system(CTX)); equal(Jarvis.system(CTX, 'jarvis'), Jarvis.system(CTX));
   });
   test('it stays under 9,000 characters with 60 projects, and nobody can write outside the fence', () => {

@@ -167,6 +167,9 @@
       return saved();
     }
     function forget() { known = {}; try { w.localStorage.removeItem(SLOT); } catch (e) {} }
+    // An answer takes a while, and by then the key it was asked with may be removed or replaced. What it said is only written down for that same key.
+    const still = who => { const now = slot(); return now && now.provider === who.provider && now.key === who.key ? now : null; };
+    const note = (who, more) => { const now = still(who); if (now) try { keep({ ...now, ...more }); } catch (e) {} };
 
     // The page only gets a TypeError when a request fails, whether the internet is gone or the company doesn't answer web pages.
     // A look at the same company without the key tells them apart.
@@ -226,13 +229,13 @@
 
     // The models you can talk to with this key (or the saved one), the best default first.
     async function models({ provider, key } = {}) {
-      const mine = slot(), who = key != null ? checked(provider || guess(key), key) : mine;
+      const who = key != null ? checked(provider || guess(key), key) : slot();
       if (!who) throw noKey();
       const claude = who.provider === 'claude', list = headers => send(who, claude ? 'models?limit=100' : 'models', { eat: json, headers }); let data;
       try { ({ data } = await list(claude ? { 'anthropic-beta': RESCUE } : {})); }      // with this header the list also says which models have a stand-in
       catch (e) { if (!claude || e.kind !== 'other') throw e; ({ data } = await list({})); }
       known[who.provider] = { models: rank(who.provider, data), ears: ears(data) };
-      if (mine && mine.provider === who.provider && mine.key === who.key && mine.model) try { keep({ ...mine, ...facts(mine.provider, mine.model) }); } catch (e) {}
+      const now = still(who); if (now?.model) note(who, facts(now.provider, now.model));
       return known[who.provider].models.map(({ id, name }) => ({ id, name }));
     }
     const noKey = () => fault('key', 'There is no AI key on this device yet. You can add one in the settings.');
@@ -243,6 +246,7 @@
       const list = turns(messages), rules = sound(system); if (!list.length) throw fault('other', 'There is no question to ask.');
       const newest = async () => {
         const [best] = await models(); if (!best) throw fault('other', `${PROVIDERS[s.provider].name} has no model that can answer questions with this key.`);
+        if (!still(s)) throw noKey();
         save({ model: best.id, modelName: best.name }); s = slot();
       };
       if (signal?.aborted) throw fault('stopped', 'Stopped.');
@@ -261,7 +265,7 @@
           const stopped = await send(s, claude ? 'messages' : 'chat/completions', {
             body: JSON.stringify(body), signal, headers: extras && s.rescue ? { 'anthropic-beta': RESCUE } : {}, eat: (res, alive, going) => (claude ? hearClaude : hearOpen)(res, alive, c => { if (going()) more(c); }, s.provider),
           }, () => !text);
-          if (bare && s.bare !== s.model) try { keep({ ...slot(), bare: s.model }); } catch (e) {}
+          if (bare && s.bare !== s.model) note(s, { bare: s.model });
           if (!text.trim() && stopped === 'refused') throw fault('refused', `${name} declined to answer that one.`);
           if (!text.trim()) throw fault('other', stopped === 'length' ? `${name} was still thinking when it ran out of room. Ask it a bit simpler.` : `${name} gave an empty answer. Ask it again.`);
           return { text: text.trim(), stopped };
@@ -317,13 +321,13 @@
       if (!blob?.size) return '';
       const form = new FormData(), kind = /mp4|m4a|aac/.test(blob.type) ? 'mp4' : (/ogg|wav|mpeg|mp3/.exec(blob.type)?.[0] || 'webm').replace('mpeg', 'mp3');
       if (s.provider === 'gpt') {
-        if (!s.ears) { await models(); s.ears = known.gpt.ears; if (!s.ears) throw fault('other', `${name} has no model that turns speech into text with this key.`); try { keep({ ...slot(), ears: s.ears }); } catch (e) {} }
+        if (!s.ears) { await models(); if (!still(s)) throw noKey(); s.ears = known.gpt.ears; if (!s.ears) throw fault('other', `${name} has no model that turns speech into text with this key.`); note(s, { ears: s.ears }); }
         form.append('model', s.ears);
       }
       form.append('language', 'en');
       form.append('file', blob, 'speech.' + kind);      // last: Grok only looks at what comes before the recording
       try { return String((await send(s, s.provider === 'grok' ? 'stt' : 'audio/transcriptions', { body: form, signal, eat: json })).text ?? '').trim(); }
-      catch (e) { if (e.gone && s.provider === 'gpt') try { keep({ ...slot(), ears: '' }); } catch (x) {} throw e; }      // look for another one next time
+      catch (e) { if (e.gone && s.provider === 'gpt') note(s, { ears: '' }); throw e; }      // look for another one next time
     }
 
     return { PROVIDERS, saved, save, forget, models, ask, canTranscribe, transcribe, guess };

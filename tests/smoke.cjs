@@ -81,8 +81,8 @@ class World {
   // board: what GitHub has. site: files that differ from this folder, as text, or as a number for an error page.
   // github: 'on', 'off' (cannot be reached), 'silent' (never answers) or 'limited' (too many questions from this address).
   // font: 'on' or 'silent'. down: no internet at all. outside: answers that differ from OUTSIDE.
-  // ai: what the company your key belongs to answers (at KEY_HOST), or a number for an error. aiAsked: what it was sent.
-  reset(board) { Object.assign(this, { board, site: {}, github: 'on', font: 'on', down: false, outside: {}, asked: [], strangers: [], missing: [], ai: '', aiAsked: [] }); }
+  // ai: what the company your key belongs to answers (at KEY_HOST), or a number for an error. aiAsked: what it was sent. aiTakes: how long it thinks.
+  reset(board) { Object.assign(this, { board, site: {}, github: 'on', font: 'on', down: false, outside: {}, asked: [], strangers: [], missing: [], ai: '', aiAsked: [], aiTakes: 0 }); }
   unplug() { this.down = true; this.server.closeAllConnections(); }
 
   answer(req, res) {
@@ -110,8 +110,8 @@ class World {
     const open = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] || '*' };
     if (req.method === 'OPTIONS') return send(undefined, '.json', open, 204);
     let body = '';
-    req.on('data', part => { body += part; }).on('end', () => {
-      this.aiAsked.push({ at, key: req.headers['x-api-key'], body });
+    req.on('data', part => { body += part; }).on('end', async () => {
+      this.aiAsked.push({ at, key: req.headers['x-api-key'], body }); await sleep(this.aiTakes);
       if (typeof this.ai === 'number') return send('{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}', '.json', open, this.ai);
       if (req.method === 'GET') return send(JSON.stringify({ data: ['Large', 'Small'].map(n => ({ type: 'model', id: 'test-' + n.toLowerCase(), display_name: 'Test ' + n, created_at: '2026-01-01T00:00:00Z' })), has_more: false }), '.json', open);
       res.writeHead(200, { 'Content-Type': 'text/event-stream', ...open });
@@ -542,8 +542,9 @@ check('tapping a robot shows what it is doing, and it answers questions about it
 
 /* ---------- Jarvis ----------
    Stand-ins for what a browser offers for speech: voices that say nothing but write down what they were given,
-   and ears that hear the lines in `hears`, one each time. blocked: like an app on an iPhone's home screen. */
-const SPEECH = ({ hears = [], blocked = false } = {}) => {
+   and ears that hear the lines in `hears`, one each time. slow: how long you wait before you say something.
+   blocked: like an app on an iPhone's home screen. */
+const SPEECH = ({ hears = [], blocked = false, slow = 0 } = {}) => {
   const fire = (on, type, more) => { const e = Object.assign(new Event(type), more); on.dispatchEvent(e); on['on' + type]?.(e); };
   const voice = (name, lang) => ({ name, lang, voiceURI: name, localService: true, default: false });
   const voices = [voice('Samantha', 'en-US'), voice('Martha', 'en-GB'), voice('Daniel', 'en-GB'), voice('Thomas', 'fr-FR')];
@@ -566,7 +567,7 @@ const SPEECH = ({ hears = [], blocked = false } = {}) => {
         () => fire(this, 'start'), () => fire(this, 'audiostart'), () => fire(this, 'speechstart'),
         ...(line ? [() => fire(this, 'result', { resultIndex: 0, results: result(line.split(' ')[0], false) }), () => fire(this, 'result', { resultIndex: 0, results: result(line, true) })] : []),
         () => fire(this, 'speechend'), () => fire(this, 'end')];
-      this.timers = steps.map((step, i) => setTimeout(step, 60 + i * 90));
+      this.timers = steps.map((step, i) => setTimeout(step, 60 + i * 90 + (i > 1 ? slow : 0)));
     }
     stop() { this.timers?.forEach(clearTimeout); setTimeout(() => fire(this, 'end')); }
     abort() { this.stop(); }
@@ -605,6 +606,25 @@ check('Jarvis hears a question, answers it from the board, and says it with a Br
   await t.press('#vClose');
   await expect(t.$('#voice')).toBeHidden();
   assert.equal((await t.saved(s => s.voice.mute)).voice.mute, true);
+});
+
+check('a robot you turn away from stops listening, and does not answer in the next one\u2019s place', { board: POSTED }, async t => {
+  await talksWith(t, { hears: ['what are you working on', 'what are you working on'], slow: 2500 });
+  await t.open('GitHub', '#office');
+  const word = () => t.page.evaluate(() => Hud.voice.state), log = t.$('#shBody .log p');
+  await t.press('#rlabels [data-robot="quant"]');
+  await t.press('#shMic');
+  await expect.poll(word).toBe('listening');
+  await t.page.evaluate(() => Hud.act({ type: 'robot', id: 'claude' }));      // what a tap on another desk does
+  await expect(t.$('#shTitle')).toHaveText('Claude Max');
+  assert.notEqual(await word(), 'listening', 'the microphone is still on');
+  await sleep(3200);
+  await expect(log).toHaveCount(0);
+  assert.equal(await spoken(t), '');
+  // The one that is open now can be talked to as always.
+  await t.press('#shMic');
+  await expect(log.first()).toHaveText('what are you working on');
+  await expect.poll(() => spoken(t)).not.toBe('');
 });
 
 check('where speech recognition is blocked, as in an iPhone home-screen app, you type or dictate and he still talks', async t => {
@@ -729,9 +749,13 @@ check('with your own AI key he answers anything, and the key goes nowhere but to
   // The key is in none of the things that leave this device or are looked at.
   await t.go('projects');
   for (const [where, what] of [['the page', await t.page.content()], ['what is saved', JSON.stringify(await t.state())], ['the export', (await t.exported()).text], ['the addresses', t.world.asked.join()]]) assert.ok(!what.includes(AI_KEY), 'the key is in ' + where);
+  // Removed is removed, also when the company only answers after that.
+  t.world.aiTakes = 1200;
+  const answered = t.page.waitForResponse(r => r.url().includes(KEY_HOST + '/v1/models') && r.request().method() === 'GET');
   await settings();
   await t.press('#aiForget');
   await expect(t.$('#aiKey')).toBeVisible();
+  await (await answered).finished(); await sleep(300);
   assert.equal(await t.page.evaluate(() => localStorage.getItem('command-center.ai')), null);
   await t.reload();
   assert.ok(!JSON.stringify(await t.page.evaluate(() => ({ ...localStorage }))).includes(AI_KEY));

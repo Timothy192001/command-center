@@ -54,8 +54,8 @@ function createWindow() {
 app.whenReady().then(() => {
   const ai = session.fromPartition(PARTITION);
   ai.setUserAgent(cleanUA(ai.getUserAgent()));
-  // AI sites may ask for the mic or notifications; only allow clipboard + notifications quietly.
-  ai.setPermissionRequestHandler((_wc, perm, cb) => cb(["clipboard-sanitized-write", "clipboard-read", "notifications", "fullscreen"].includes(perm)));
+  // AI sites may copy to the clipboard and send notifications without asking. They get no microphone, and can't read the clipboard: pasting works without that.
+  ai.setPermissionRequestHandler((_wc, perm, cb) => cb(["clipboard-sanitized-write", "notifications", "fullscreen"].includes(perm)));
 
   // The dashboard window may use your location for the weather, and the microphone (never the camera) to hear you.
   const justSound = (types) => types?.length === 1 && types[0] === "audio";

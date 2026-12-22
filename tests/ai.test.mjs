@@ -87,6 +87,18 @@ describe('the key', () => {
     for (const [what, says] of wrong) { assert.throws(() => p.ai.save(what), e => e.kind === 'key' && says.test(e.message) && !holds(e.message + e.stack).length); if (what.key) equal((await p.come(p.ai.models(what))).error.kind, 'key'); }
     equal(p.requests.length, 0); equal(p.store.size, 0);
   });
+  test('removed or replaced while an answer is still on its way, it stays removed or replaced', async () => {
+    const list = who => said(200, { data: [{ id: MODELS[who], created: 5 }, { id: 'gpt-91-transcribe' }] }), other = { provider: 'claude', key: KEYS.claude, model: MODELS.claude, modelName: 'Mine' }, sound = () => new Blob(['abc'], { type: 'audio/webm' });
+    const CALLS = {      // everything that writes something down after a wait
+      'the list of models': [[list('gpt')], p => p.ai.models()], 'a model that is not chosen yet': [[list('gpt'), fine('gpt')], p => { p.ai.save({ provider: 'gpt', key: KEYS.gpt, model: '' }); return p.ai.ask(hello); }],
+      'a model that retired': [[said(404, { error: { code: 'model_not_found' } }), list('gpt'), fine('gpt')], p => p.ai.ask(hello)], 'a recording': [[list('gpt'), said(200, { text: 'Hello' })], p => p.ai.transcribe(sound())],
+    };
+    for (const [what, [answers, call]] of Object.entries(CALLS)) for (const change of ['removed', 'replaced']) {
+      const p = ready('gpt', [...answers]), inner = p.answers.map((a, i) => async (...x) => { if (i === (what.includes('retired') ? 1 : 0)) { if (change === 'removed') p.ai.forget(); else p.ai.save(other); } return a(...x); }); p.answers.splice(0, p.answers.length, ...inner);
+      const r = await p.come(call(p)); if (what !== 'the list of models') equal(r.error?.kind, 'key', `${what}, ${change}`);
+      if (change === 'removed') { equal(p.store.size, 0, what + ' brought the key back'); equal(p.ai.saved(), null); } else { const s = JSON.parse(p.store.get(SLOT)); deepEqual([s.provider, s.key, s.model, s.modelName], [other.provider, other.key, other.model, other.modelName], what); }
+    }
+  });
   test('broken or full storage', () => {
     for (const bad of ['{oops', 'null', '{"provider":"other","key":"x"}', '{"provider":"gpt"}']) equal(page({ store: new Map([[SLOT, bad]]) }).ai.saved(), null, bad);
     assert.throws(() => ready('gpt', [], { full: true }), e => e.kind === 'other' && !holds(e.message + e.stack).length);
