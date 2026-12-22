@@ -58,15 +58,21 @@
   const blank = () => ({ edits: {}, added: [], removed: [] });
 
   // Steps are merged one by one, so a tick here and a tick by somebody else both count.
+  // Two steps can have the same text, so a step is known by its text and which one of those it is.
+  function named(steps) {
+    const count = new Map();
+    return new Map(steps.map(s => { const n = (count.get(s.text) || 0) + 1; count.set(s.text, n); return [n + ' ' + s.text, s]; }));
+  }
   function mergeSteps(was, now, theirs) {
     if (same(was, theirs)) return now;
-    const w = new Map(was.map(s => [s.text, s.done])), n = new Map(now.map(s => [s.text, s.done]));
-    const out = theirs.filter(s => n.has(s.text) || !w.has(s.text)).map(s => {                  // drops what was removed here
-      if (!n.has(s.text)) return s;
-      if (!w.has(s.text)) return { ...s, done: s.done || n.get(s.text) };                       // added on both sides: either tick counts
-      return n.get(s.text) !== w.get(s.text) ? { ...s, done: n.get(s.text) } : s;               // ticked or unticked here
-    });
-    for (const s of now) if (!w.has(s.text) && !out.some(o => o.text === s.text)) out.push(s);  // added here
+    const w = named(was), n = named(now), t = named(theirs), out = [];
+    for (const [k, s] of t) {
+      const here = n.get(k), before = w.get(k);
+      if (!here && before) continue;                                                        // removed here
+      if (here && !before) out.push({ ...s, done: s.done || here.done });                   // added on both sides: either tick counts
+      else out.push(here && here.done !== before.done ? { ...s, done: here.done } : s);     // ticked or unticked here
+    }
+    for (const [k, s] of n) if (!w.has(k) && !t.has(k)) out.push(s);                        // added here
     return out;
   }
 
