@@ -25,8 +25,36 @@ if (!window.cc) {
       return 'saved to your downloads';
     },
   };
-  // Lets the phone install it to the home screen and open it offline.
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // Lets the phone install it to the home screen and open it offline (localhost is for testing).
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
     addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
   }
+
+  /* ---------- new versions ----------
+     On the home screen the app stays open for days and has no reload button. When it comes back
+     to the front, see if a newer version was published and switch to it. That waits while you are
+     in the middle of something, and happens once per version, so it can never reload in a loop. */
+  const VERSION = document.querySelector('meta[name="version"]')?.content;
+  const typed = new WeakSet(); let tapped = 0;
+  addEventListener('input', e => typed.add(e.target), true);
+  addEventListener('submit', e => { for (const f of e.target.elements) typed.delete(f); }, true);
+  addEventListener('pointerdown', () => { tapped = Date.now(); }, true);
+  const FIELD = 'input:not([type=checkbox],[type=radio]),textarea';
+  const inTheMiddle = since => tapped > since || !!document.querySelector('form.pform') || !!document.activeElement?.matches(FIELD + ',select')
+    || [...document.querySelectorAll(FIELD)].some(f => typed.has(f) && f.value.trim());
+  async function newVersion() {
+    const since = Date.now();
+    try {
+      const r = await fetch('sw.js', { cache: 'no-store' }), published = r.ok && /VERSION = '([^']+)'/.exec(await r.text())?.[1];
+      if (!VERSION || !published || published === VERSION || sessionStorage.getItem('cc-reloaded-for') === published) return;
+      if (inTheMiddle(since)) {
+        const el = document.getElementById('toast'); el.textContent = 'New version ready. It will load the next time you come back to this app.';
+        el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 6000);
+        return;
+      }
+      sessionStorage.setItem('cc-reloaded-for', published);
+      location.reload();
+    } catch (e) {}      // offline, or no way to remember that it reloaded: stay on this version
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) newVersion(); });
 }

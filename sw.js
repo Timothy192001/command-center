@@ -1,19 +1,65 @@
-// Keeps the phone version working offline. Bump VERSION when the app files change.
-const VERSION = 'cc-v1';
-const FILES = ['./', 'index.html', 'app.js', 'web.js', 'three.min.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+// Keeps the phone version working offline without ever leaving it on old files.
+// Publishing swaps the name below for a fingerprint of the app's files. A new name means fresh
+// saved copies here, and tells an app that was left open that there is a new version (see web.js).
+const VERSION = 'cc-dev';
+const FILES = ['./', 'index.html', 'app.js', 'board.js', 'web.js', 'projects.json', 'manifest.json', 'three.min.js', 'icon-192.png', 'icon-512.png'];
+const STEADY = /\/(three\.min\.js|icon-\d+\.png)$/;   // big and hardly ever change: saved copy first, refreshed behind it
+const PATIENCE = 4000;                                // how long the network gets before the saved copy steps in
 
-self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
-});
-self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
-});
-// App files: use the network when online (so updates arrive), the saved copy when offline.
+// One address per file: without ?anything, and the same for the page with or without index.html.
+const address = file => { const u = new URL(file, location); return u.origin + u.pathname.replace(/\/index\.html$/, '/'); };
+const HOME = address('./'), OURS = FILES.map(address);
+
+// GitHub lets browsers reuse a file for 10 minutes. "no-cache" makes them ask if it is still the newest.
+const newest = (url, redirect = 'follow') => fetch(url, { cache: 'no-cache', redirect });
+// Browsers also keep scripts in memory for those 10 minutes, and on a reload they would use them
+// without asking this worker. So what the page gets, and what is saved, says "no-cache" too.
+function label(res) {
+  if (res.status !== 200 || res.headers.get('Cache-Control') === 'no-cache') return res;
+  const r = new Response(res.body, res); r.headers.set('Cache-Control', 'no-cache');
+  return r;
+}
+const saved = async url => (await caches.open(VERSION)).match(url, { ignoreVary: true });
+// Only a normal, complete answer is worth keeping: never an error page, a redirect or another site's file.
+async function keep(url, res) {
+  if (res.status !== 200 || res.type !== 'basic' || res.redirected) return false;
+  const copy = label(res.clone());                    // taken before the page starts reading it
+  await (await caches.open(VERSION)).put(url, copy);
+  return true;
+}
+
+self.addEventListener('install', e => e.waitUntil(Promise.all(FILES.map(async f => {
+  const res = await newest(f);
+  // Some hosts send index.html on to ./, which is in the list anyway. Anything else missing: don't switch over, try again later.
+  if (!await keep(address(f), res) && !res.redirected) throw new Error(`${f}: ${res.status}`);
+})).then(() => self.skipWaiting())));
+
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  // Other sites can share this origin, so only this app's own old copies go.
+  const old = (await caches.keys()).filter(k => k.startsWith('cc-') && k !== VERSION);
+  await Promise.all(old.map(k => caches.delete(k)));
+  await self.clients.claim();
+})()));
+
 self.addEventListener('fetch', e => {
-  const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  e.respondWith(
-    fetch(e.request).then(res => { const copy = res.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); return res; })
-      .catch(() => caches.match(e.request).then(r => r || caches.match('index.html')))
-  );
+  const req = e.request, url = address(req.url), ours = OURS.includes(url);
+  const page = req.mode === 'navigate' && new URL('./', url).href === HOME && /\/[^/.]*(\.html)?$/.test(url);
+  if (req.method !== 'GET' || !(ours || page)) return;      // the browser handles the rest, sw.js included
+  const net = newest(req.url, req.redirect);
+  if (ours) e.waitUntil(net.then(res => keep(url, res)).catch(() => {}));      // the worker stays up until the copy is saved
+  else e.waitUntil(net.catch(() => {}));
+  const res = STEADY.test(url) ? saved(url).then(copy => copy || net) : answer(net, url, page);
+  e.respondWith(page ? res : res.then(label));
 });
+
+// Once the network has been too slow for one file, the files that go with it come from the saved
+// copies too. That is quicker, and it keeps an old page from getting newer scripts.
+let slowUntil = 0;
+async function answer(net, url, page) {
+  const wait = new Promise(r => setTimeout(r, Date.now() < slowUntil ? 0 : PATIENCE, 'slow'));
+  const res = await Promise.race([net, wait]).catch(() => 'offline');
+  if (res.status < 400) return res;
+  const copy = await saved(url) || (page && res === 'offline' && await saved(HOME));
+  if (copy && res === 'slow') slowUntil = Date.now() + 10e3;
+  return copy || net;                                 // no copy: whatever the network says, however long it takes
+}
