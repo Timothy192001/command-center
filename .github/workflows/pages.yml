@@ -33,9 +33,9 @@ jobs:
           node-version: 24
       - name: Check the board, the page and the desktop app
         run: node tests/validate.mjs
-      - name: Test the rules of the board
+      - name: Test the rules of the board, the robots, Jarvis and the voice
         if: ${{ !cancelled() }}   # so both lists of problems show up at once
-        run: node --test tests/board.test.mjs
+        run: node --test tests/*.test.mjs
 
   # Only the owner can turn Pages on. Until then this says how, instead of failing.
   pages:
