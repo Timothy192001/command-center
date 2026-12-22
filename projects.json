@@ -6,9 +6,9 @@
   "howToUpdate": [
     "This is the one shared project list. The phone page, the desktop app, Jarvis, ChatGPT and Claude all read it.",
     "To change something, edit projects.json on the main branch of Timothy192001/command-center and commit it. If there is a mistake in it, the \"Check and publish\" run on GitHub says what it is and on which line.",
-    "Set \"updated\" to today's date (YYYY-MM-DD) at the top and on each project you touch, and put your name in \"updatedBy\".",
+    "Set \"updated\" to today's date (YYYY-MM-DD) at the top and on each project you touch, and put your name in \"updatedBy\". The app opens with the projects that were updated in the last 4 days, so one that is worked on without a new date drops out of view.",
     "Give every new project and task an \"id\" of its own (small letters, digits and dashes) and never change it. Every device uses ids to match its own saved changes.",
-    "status is one of: In Progress, Active, Needs Review, Ready to Ship, Blocked, Automated, Queued. Needs Review means Timothy has to look at it; Ready to Ship means only putting it out is left.",
+    "status is one of: In Progress, Active, Needs Review, Ready to Ship, Blocked, Automated, Queued, Completed. Needs Review means Timothy has to look at it; Ready to Ship means only putting it out is left; Completed means it is finished, and the app then lists it under Completed.",
     "owners are any of: Claude Max, ChatGPT, Jarvis, Timothy, or the name of another assistant in agents.",
     "domain is where a project shows on the front screen: game-forge, real-estate, trading-desk, memory-cortex, content-studio or comm.",
     "agents are Timothy's AIs, shown as robots at their desks in the 3D office. Each one keeps its own entry up to date: status is working, review (waiting on Timothy) or standby, now is what it is doing in one line, and review is what it needs from Timothy. Leave status empty to let the queues and projects say it.",

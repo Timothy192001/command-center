@@ -110,7 +110,10 @@ function scenes() {
   if (office) office.set(robots);
   else if (office === null) draw($('rlabels'), robots.map(r => `<button type="button" class="rlabel" data-robot="${esc(r.id)}" data-state="${r.state}" data-go="robot:${esc(r.id)}" style="--c:${r.color}"><b>${esc(r.name)}</b><small>${STATE[r.state]}</small><em>${esc(r.line)}</em></button>`).join(''));
 }
-const gist = d => d.live ? plural(d.live, 'job') + ' running now' : d.review ? plural(d.review, 'thing') + ' to review' : d.projects.length ? plural(d.projects.length, 'project') : d.waiting ? d.waiting + ' waiting' : 'nothing posted yet';
+function gist(d) {
+  const n = d.projects.filter(Board.VIEWS.current).length;
+  return d.live ? plural(d.live, 'job') + ' running now' : d.review ? plural(d.review, 'thing') + ' to review' : n ? plural(n, 'project') : d.waiting ? d.waiting + ' waiting' : d.projects.length ? Crew.QUIET.toLowerCase() : 'nothing posted yet';
+}
 
 // The part of the scenes that nothing covers, so that they can put themselves in the middle of it.
 function frame() {
@@ -245,7 +248,7 @@ function openSheet(s) {
 function fill() {
   const { title, sub, color, html, ready } = shown.draw(), info = $('shBody').querySelector('.info');
   put($('shTitle'), title); put($('shSub'), sub || ''); sheet.style.setProperty('--c', color || 'var(--cy)');
-  if (drawn.get(info) !== html) { draw(info, html); ready?.(info); }
+  if (drawn.get(info) !== html) { const open = info.querySelector('.older')?.open; draw(info, html); if (open) info.querySelector('.older')?.setAttribute('open', ''); ready?.(info); }
 }
 function closeSheet() {
   if (!sheet.open || sheet.classList.contains('out')) return;
@@ -280,6 +283,11 @@ for (const grip of [$('grip'), sheet.querySelector('.shhead')]) {
 const chip = (go, label, color) => `<button type="button" data-go="${esc(go)}"${color ? ` style="--c:${color}"` : ''}>${esc(label)}</button>`;
 const taskItem = (t, robots, projects) => { const r = robots.find(r => r.id === t.robot), p = projects.find(p => p.id === t.project); return item(p ? 'project:' + p.id : 'robot:' + t.robot, r?.color || 'var(--cy)', t.title, r?.short || '', p?.name || ''); };
 const projectItem = p => item('project:' + p.id, colorOf(Crew.domainOf(p)), p.name, pctOf(Board.progress(p).pct), p.blocker ? 'Blocked: ' + p.blocker : p.next || p.status);
+// The projects in a sheet: the current ones, and the older ones folded up below them.
+function projectList(title, list) {
+  const rows = l => l.slice(0, 8).map(projectItem).join('') + (l.length > 8 ? `<p class="note">and ${l.length - 8} more</p>` : ''), now = list.filter(Board.VIEWS.current), old = list.filter(p => !now.includes(p));
+  return !list.length ? '' : `<h3>${title}</h3>${rows(now) || `<p class="note">${Crew.QUIET}.</p>`}${old.length ? `<details class="older"><summary>${plural(old.length, 'older project')}</summary>${rows(old)}</details>` : ''}`;
+}
 const meter = (name, n) => `<div class="meter"><span>${esc(name)}</span><div class="bar"><i style="width:${n || 0}%"></i></div><span>${n === null ? 'not set' : n + '%'}</span></div>`;
 
 function openDomain(id) {
@@ -296,7 +304,7 @@ function openDomain(id) {
       ${part('Needs you', being('review').map(t => taskItem(t, robots, projects)))}
       ${part('Running now', being('working').map(t => taskItem(t, robots, projects)))}
       ${own}
-      ${part('Projects', d.projects.map(projectItem), 8)}
+      ${projectList('Projects', d.projects)}
       ${part('Waiting its turn', being('queued').map(t => taskItem(t, robots, projects)))}
       ${d.projects.length || d.tasks.length || own ? '' : '<p class="note">Nothing is on the board for this yet. A project shows up here when its "domain" in projects.json is ' + d.id + '.</p>'}
       ${d.robots.length ? `<h3>Who works on it</h3><div class="chips">${d.robots.map(r => chip('robot:' + r.id, r.name + ' \u00b7 ' + STATE[r.state], r.color)).join('')}</div>` : ''}
@@ -322,7 +330,7 @@ function openRobot(id) {
       ${r.review.map(x => `<p class="ask">${esc(x.text)}</p>`).join('')}
       <div class="chips">${chips.filter(Boolean).join('')}</div>
       ${rows('Working on', r.live)}${rows('Next in line', r.next)}
-      ${r.projects.length ? `<h3>Its projects</h3>${r.projects.map(projectItem).join('')}` : ''}
+      ${projectList('Its projects', r.projects)}
       <h3>About</h3><p class="note">${esc(r.role || 'No description yet.')}${r.done ? ` ${plural(r.done, 'task')} finished.` : ''}${r.silent ? ' It has not posted any status yet. Copy the instructions above, paste them to it, and this desk comes to life.' : ''}</p>` };
   } });
 }
@@ -366,12 +374,12 @@ const SECTIONS = { triage: 'first', projects: 'projects', weather: 'weather', li
 function act(d) {
   const s = S();
   switch (d?.type) {
-    case 'page': closeVoice(); closeSheet(); goto(d.id); break;
+    case 'page': closeVoice(); closeSheet(); App.list(d.list); goto(d.id); break;
     case 'domain': openDomain(d.id); break;
     case 'robot': openRobot(d.id); break;
     case 'triage': openTriage(d.id); break;
     case 'project': { closeVoice(); closeSheet(); const card = App.card(d.id); if (card) bring(card); else App.toast('That project is not on the board any more.'); break; }
-    case 'section': closeVoice(); closeSheet(); bring($(SECTIONS[d.id] || 'projects')); break;
+    case 'section': closeVoice(); closeSheet(); App.list(d.list); bring($(SECTIONS[d.id] || 'projects')); break;
     case 'systems': closeVoice(); closeSheet(); drawer(true); break;
     case 'settings': closeVoice(); openSettings(); break;
     case 'about': openSettings('about'); break;

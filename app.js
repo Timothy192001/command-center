@@ -57,6 +57,7 @@ async function restore() {
     if (v && v.lists) S = { ...fresh, ...v, sample: false, panel: v.hud && v.panel || { ...v.panel, ...fresh.panel }, hud: { ...fresh.hud, ...v.hud }, voice: { ...fresh.voice, ...v.voice }, board: { ...fresh.board, ...v.board } };
   } catch (e) {}
   S.agents = Object.fromEntries(Object.keys(AGENTS).map(k => [k, (S.agents?.[k] || []).filter(t => !unusedExample(t))]));
+  for (const e of Object.values(S.board.mine.edits)) e.at ||= Date.now();      // earlier versions didn't keep when a project was changed here, so that counts from now
 }
 // The app can be open in two tabs. What was changed in the other one is taken over here, or this one would undo it with the next thing it saves.
 async function catchUp() { if (ready && !saveT && cc.behind?.()) { await restore(); render(); } }
@@ -127,14 +128,36 @@ const boardFile = () => Board.write(S.board.shared, S.board.mine, queuesHere(), 
 const projHere = WEB ? 'this phone' : 'this computer';
 const projLink = text => `<a href="https://github.com/${REPO}/edit/main/projects.json" target="_blank" rel="noopener">${text}</a>`;
 const PROJ_FIELDS = { name: 'name', status: 'status', owners: 'owners', next: 'next step', blocker: 'blocker', repo: 'link', notes: 'notes', progress: 'progress' };
-const projCards = new Map();   // project id -> its card ('' -> the text shown when there are none)
+const projCards = new Map();   // project id -> its card ('' and '+' -> see renderProjects)
 const projForms = new Map();   // project id ('' -> a new project) -> the form open on it
 const projOpen = new Set();    // cards with their details open
 let projNext = null;           // what the button in the panel's message does
 
-const projGet = id => Board.view(S.board.shared, S.board.mine).find(p => p.id === id);
+const projAll = () => Crew.projects({ ...S.board, queues: queuesHere() });
+const projGet = id => projAll().find(p => p.id === id);
 const projSet = mine => { S.board.mine = mine; save(); render(); };
-const projView = () => { const { st, ow } = S.projView || {}; return { st: Board.STATUSES.includes(st) ? st : 'All', ow: Object.keys(Board.OWNERS).includes(ow) ? ow : 'All' }; };
+// Which list is on screen: the current projects, all of them, or the completed ones (see Board.VIEWS). That isn't saved, so
+// the app always opens with the current ones. Coming back to it after a while counts as opening it: a phone only puts it away.
+let projList = 'current', projAway = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) projAway = Date.now();
+  else if (projList !== 'current' && Date.now() - projAway > 30 * 60e3) { projList = 'current'; renderProjects(); }
+});
+// The filters on top of that. Among the completed ones there is nothing to choose by status.
+const projView = () => { const { st, ow } = S.projView || {}; return { st: projList !== 'completed' && Board.STATUSES.includes(st) ? st : 'All', ow: Object.keys(Board.OWNERS).includes(ow) ? ow : 'All' }; };
+const projSeen = p => Board.VIEWS[projList](p) && Board.matches(p, projView().st, projView().ow);
+// Makes sure that a project is in the list on screen: the current ones if it is one of those, or else all of them. A filter that hides it is switched off.
+function projShow(id) {
+  const p = projGet(id); if (!p) return;
+  if (!Board.VIEWS[projList](p)) projList = p.current ? 'current' : 'all';
+  if (!projSeen(p)) { S.projView = {}; save(); }
+  renderProjects();
+}
+// What to say when a change took a project out of the list on screen. '' when it is still there.
+function projWent(id, it) {
+  const p = projGet(id); if (!p || projSeen(p)) return '';
+  return Board.VIEWS[projList](p) ? `The filter is hiding ${it || esc(p.name)}.` : `${it ? 'It' : esc(p.name)} is under ${p.current ? 'Current' : 'All'} now.`;
+}
 const projDay = d => d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 const projTime = at => { const d = new Date(at), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return Board.today(d) === Board.today() ? t : projDay(d) + ', ' + t; };
 
@@ -164,14 +187,15 @@ function projMeta(n) {
 
 function projCard(p) {
   const { pct, done, of } = Board.progress(p), link = Board.repoLink(p.repo), site = link && new URL(link).hostname.replace(/^www\./, '');
-  const name = esc(p.name), day = Board.day(p.updated);
-  const color = { Blocked: '--hot', Automated: '--ok', 'Needs Review': '--am', 'Ready to Ship': '--pu', 'In Progress': '--cy', Active: '--cy' }[p.status] || '--faint';
-  const how = pct === null ? 'Progress not set' : of ? `${pct}% \u00b7 ${done} of ${of} step${of === 1 ? '' : 's'}` : pct ? pct + '%' : 'Not started';
+  const name = esc(p.name), day = Board.day(p.updated), over = p.status === 'Completed';
+  const color = { Blocked: '--hot', Automated: '--ok', Completed: '--ok', 'Needs Review': '--am', 'Ready to Ship': '--pu', 'In Progress': '--cy', Active: '--cy' }[p.status] || '--faint';
+  const how = pct === null ? 'Progress not set' : of ? `${over && done < of ? 'Done' : pct + '%'} \u00b7 ${done} of ${of} step${of === 1 ? '' : 's'}` : pct ? pct + '%' : 'Not started';
+  const next = p.next ? `<span class="pnext">${esc(p.next)}</span>` : over ? '' : `<span class="pnext none">${p.completed ? 'All done' : 'No next step set'}</span><button type="button" class="quiet" data-pnew>${p.completed ? 'Add a next step' : 'Add one'}</button>`;
   return `<li class="proj" data-pid="${esc(p.id)}" style="--c:var(${color})">
     <div class="ptop"><h3>${name}</h3><button type="button" class="quiet" data-pedit aria-label="Edit ${name}">Edit</button></div>
-    <div class="pwho"><span class="pstat">${esc(p.status)}</span><span>${esc(p.owners.join(', '))}</span>${link ? `<a class="prepo" href="${esc(link)}" target="_blank" rel="noopener" aria-label="${name} on ${esc(site)}">${site === 'github.com' ? 'GitHub' : esc(site)}</a>` : ''}</div>
+    <div class="pwho"><span class="pstat">${esc(p.status)}</span><span>${esc(p.owners.join(', '))}</span>${p.current ? '' : `<span class="pold">last worked on ${projDay(new Date(p.worked))}</span>`}${link ? `<a class="prepo" href="${esc(link)}" target="_blank" rel="noopener" aria-label="${name} on ${esc(site)}">${site === 'github.com' ? 'GitHub' : esc(site)}</a>` : ''}</div>
     <div class="ptext">
-      <div class="pline"><b>Next</b>${p.next ? `<span class="pnext">${esc(p.next)}</span>` : '<span class="pnext none">No next step set</span><button type="button" class="quiet" data-pnew>Add one</button>'}</div>
+      ${next ? `<div class="pline"><b>Next</b>${next}</div>` : ''}
       ${p.blocker ? `<div class="pline stop"><b>Blocker</b><span class="pblock">${esc(p.blocker)}</span></div>` : ''}
     </div>
     <div class="pfoot">
@@ -210,31 +234,50 @@ function projDraw(key, html) {
   return old || now;
 }
 
+// What the panel says when there is nothing to list. all: every project there is, list: the ones on the list, before the filters.
+function projEmpty(all, list, waiting) {
+  const { st, ow } = projView(), days = Board.CURRENT_DAYS, some = n => n === 1 ? '1 project' : n + ' projects';
+  if (waiting) return '<p>Loading your projects\u2026</p>';
+  if (!S.board.shared) return '<p>Your projects couldn\u2019t be loaded. Check your internet, then try again.</p><button type="button" data-pretry>Try again</button>';
+  if (!all.length) return '<p>No projects yet. Press Add project to start one.</p>';
+  if (list.length) {      // the filters leave nothing of it
+    const what = `${st === 'All' ? '' : st + ' '}projects${ow === 'All' ? '' : ' for ' + ow}`, older = all.filter(p => Board.matches(p, st, ow)).length;
+    return projList === 'current' ? `<p>No ${what} in the last ${days} days.</p>${older ? `<button type="button" data-pv="all">Show ${some(older)} from before</button>` : '<button type="button" data-pall>Clear the filter</button>'}`
+      : `<p>No ${projList === 'completed' ? 'completed ' : ''}${what}.</p><button type="button" data-pall>Clear the filter</button>`;
+  }
+  if (projList === 'completed') return '<p>Nothing is completed yet</p><p class="note">A project shows up here once its status is Completed or all its steps are ticked.</p>';
+  const last = all.reduce((a, b) => b.worked > a.worked ? b : a);
+  return `<p>Nothing worked on in the last ${days} days</p><p class="note">Latest: ${esc(last.name)}, ${projDay(new Date(last.worked))}</p><button type="button" data-pv="all">Show all ${some(all.length)}</button>`;
+}
+
 function renderProjects() {
-  const { shared, mine } = S.board, all = Board.view(shared, mine), { st, ow } = projView(), grid = $('projGrid');
+  const { shared, mine } = S.board, all = projAll(), list = all.filter(Board.VIEWS[projList]), { st, ow } = projView(), grid = $('projGrid');
   const waiting = !shared && (syncing || !checkedAt);
   if (!shared) syncing?.then(renderProjects);      // only then is it certain that no copy could be loaded
   const n = shared && Board.pending(shared, mine, queuesHere()), M = $('projMeta'), meta = shared ? projMeta(n) : waiting ? 'Checking GitHub\u2026' : 'No copy of the board to show';
   if (M.projText !== meta) M.innerHTML = M.projText = meta;      // screen readers read this out when it is set
   M.className = 'note ' + (waiting ? '' : !shared || boardProblem ? 'warn' : S.board.from === 'GitHub' ? 'ok' : '');
-  $('projFilt').hidden = $('projAdd').disabled = $('projExport').disabled = !shared;
+  $('projAdd').disabled = $('projExport').disabled = !shared;
   $('projExport').classList.toggle('due', n > 0);
+  $('projLists').hidden = !all.length;
+  for (const b of $('projLists').children) { b.setAttribute('aria-pressed', b.dataset.pv === projList); b.querySelector('b').textContent = all.filter(Board.VIEWS[b.dataset.pv]).length; }
+  $('projFilt').hidden = !list.length; $('projStatus').hidden = projList === 'completed';
   for (const b of $('projFilt').querySelectorAll('button')) {
     const s = b.dataset.st || st, o = b.dataset.ow || ow;
-    const n = all.filter(p => Board.matches(p, s, o)).length;
-    b.setAttribute('aria-pressed', s === st && o === ow); b.querySelector('b').textContent = n;
+    const n = list.filter(p => Board.matches(p, s, o)).length;
+    b.setAttribute('aria-pressed', s === st && o === ow); b.querySelector('b').textContent = n; b.classList.toggle('none', !n);
     if ('some' in b.dataset) b.hidden = !n && s !== st;      // the two rarer statuses only take up room when there is something in them
   }
 
   for (const d of grid.querySelectorAll('.pmore')) projOpen[d.open ? 'add' : 'delete'](d.closest('.proj').dataset.pid);
   // An open form stays on screen whatever the filter says, even if its project has left the board.
   const cards = projForms.has('') ? [projForms.get('').card] : [];
-  for (const p of all) if (projForms.has(p.id)) cards.push(projForms.get(p.id).card); else if (Board.matches(p, st, ow)) cards.push(projDraw(p.id, projCard(p)));
+  for (const p of all) if (projForms.has(p.id)) cards.push(projForms.get(p.id).card); else if (projSeen(p)) cards.push(projDraw(p.id, projCard(p)));
   for (const { card } of projForms.values()) if (!cards.includes(card)) cards.splice(Math.max(0, [...grid.children].indexOf(card)), 0, card);
-  if (!cards.length) cards.push(projDraw('', `<li class="pempty">${waiting ? '<p>Loading your projects\u2026</p>'
-    : !shared ? '<p>Your projects couldn\u2019t be loaded. Check your internet, then try again.</p><button type="button" data-pretry>Try again</button>'
-    : st === 'All' && ow === 'All' ? '<p>No projects yet. Press Add project to start one.</p>'
-    : `<p>No ${st === 'All' ? '' : st + ' '}projects${ow === 'All' ? ' right now' : ' for ' + ow}.</p><button type="button" data-pall>Show all projects</button>`}</li>`));
+  const older = projList === 'current' ? all.filter(p => !p.current && !projForms.has(p.id) && Board.matches(p, st, ow)).length : 0;
+  if (!cards.length) cards.push(projDraw('', `<li class="pempty">${projEmpty(all, list, waiting)}</li>`));
+  // The two keys that are no project's id: '' for the text above, '+' for the line below the last card.
+  else if (older) cards.push(projDraw('+', `<li class="polder"><span>${older} more ${older === 1 ? 'wasn\u2019t' : 'weren\u2019t'} worked on in the last ${Board.CURRENT_DAYS} days</span><button type="button" data-pv="all">Show all</button></li>`));
   for (const c of [...grid.children]) if (!cards.includes(c)) c.remove();
   if (cards.some((c, i) => grid.children[i] !== c)) {
     // The card you are typing in is never moved: that would drop the focus and close the phone's keyboard.
@@ -309,7 +352,7 @@ function projCancel(id) {
 function projDrop(id, mine, html, label = 'Undo') {
   const was = S.board.mine;
   projForms.delete(id); projSet(mine);
-  projSay(html, label, () => { projSet(Board.settle(S.board.shared, was)); projFocus(id); });
+  projSay(html + ' ' + projWent(id, 'it'), label, () => { projSet(Board.settle(S.board.shared, was)); projFocus(id); });
   $('projNote').querySelector('button').focus();      // also scrolls to it: without its long form the panel can end above the screen
 }
 function projRemove(p) {
@@ -320,7 +363,12 @@ function projRemove(p) {
 $('projects').addEventListener('click', e => {
   const b = e.target.closest('button'), d = b?.dataset; if (!b) return;
   const id = b.closest('.proj')?.dataset.pid, { shared, mine } = S.board;
-  if (d.st || d.ow || 'pall' in d) { S.projView = 'pall' in d ? { st: 'All', ow: 'All' } : { ...projView(), ...d }; save(); renderProjects(); }
+  if (d.pv) {
+    projList = d.pv; renderProjects();
+    // The button below the last card and the one in the empty list go away with this, so you go on at the top of the list.
+    if (!b.isConnected) { const lit = $('projLists').querySelector('[aria-pressed=true]'); lit.focus({ preventScroll: true }); lit.scrollIntoView({ block: 'nearest' }); }
+  }
+  else if (d.st || d.ow || 'pall' in d) { S.projView = 'pall' in d ? {} : { ...S.projView, ...d }; save(); renderProjects(); }
   else if (b.id === 'projAdd') projEdit({ id: '', name: '', status: 'Queued', owners: [], next: '', blocker: '', repo: '', notes: '', steps: [], progress: null }, 'name');
   else if ('pedit' in d) projEdit(projGet(id));
   else if ('pnew' in d) projEdit(projGet(id), 'next');
@@ -342,7 +390,8 @@ $('projects').addEventListener('click', e => {
 $('projGrid').addEventListener('change', e => {
   const n = e.target.dataset.step; if (n === undefined) return;
   const p = projGet(e.target.closest('.proj').dataset.pid);
-  projSay(); projSet(Board.edit(S.board.shared, S.board.mine, p.id, { steps: p.steps.map((s, i) => i === +n ? { ...s, done: e.target.checked } : s) }));
+  projSay(); projSet(Board.edit(S.board.shared, S.board.mine, p.id, { steps: p.steps.map((s, i) => i === +n ? { ...s, done: e.target.checked } : s) }, Date.now()));
+  const went = projWent(p.id); if (went) projSay(went, 'Show it', () => { projShow(p.id); projFocus(p.id); });
 });
 $('projGrid').addEventListener('input', e => { if (e.target.hasAttribute('aria-invalid')) projBad(e.target); });
 $('projGrid').addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && e.target.closest('.pform')) projCancel(e.target.closest('.proj').dataset.pid); });
@@ -361,20 +410,20 @@ $('projGrid').addEventListener('submit', e => {
   const old = F.before.id, gone = old && !projGet(old);      // gone: taken off the shared board while the form was open
   if (!old || gone) B.mine = Board.add(B.shared, B.mine, gone ? { ...F.before, ...patch } : v, Board.today());
   // Edited against the board as it was when the form opened, so newer changes there still count.
-  else B.mine = Board.edit(F.shared.projects.some(p => p.id === old) ? F.shared : B.shared, B.mine, old, patch);
+  else if (Object.keys(patch).length) B.mine = Board.edit(F.shared.projects.some(p => p.id === old) ? F.shared : B.shared, B.mine, old, patch, Date.now());
   const id = old && !gone ? old : B.mine.added.at(-1).id;
   projForms.delete(old); projSay(); save(); render(); projFocus(id);
-  const p = projGet(id), name = esc(p.name), { st, ow } = projView();
+  const went = projWent(id);
   projCards.get(id)?.classList.add('flash');
-  if (!Board.matches(p, st, ow)) projSay(`Saved. The filter is hiding ${name}.`, 'Show all projects', () => { S.projView = { st: 'All', ow: 'All' }; save(); renderProjects(); projFocus(id); });
-  else if (gone) projSay(`${name} was taken off the shared board while you were editing it. It is back on ${projHere} with your changes.`);
+  if (went) projSay('Saved. ' + went, 'Show it', () => { projShow(id); projFocus(id); });
+  else if (gone) projSay(`${esc(projGet(id).name)} was taken off the shared board while you were editing it. It is back on ${projHere} with your changes.`);
 });
 $('projReload').addEventListener('click', async () => {
-  const b = $('projReload'), focused = document.activeElement === b, was = JSON.stringify(S.board.shared);
-  projSay(); b.disabled = true; b.textContent = 'Checking GitHub\u2026';
+  const b = $('projReload'), says = b.innerHTML, focused = document.activeElement === b, was = JSON.stringify(S.board.shared);
+  projSay(); b.disabled = true; b.innerHTML = 'Checking<span> GitHub</span>\u2026';
   const check = syncBoard(); renderProjects();
   const ok = await check, B = S.board;
-  b.disabled = false; b.textContent = 'Reload from GitHub'; if (focused && document.activeElement === document.body) b.focus({ preventScroll: true });
+  b.disabled = false; b.innerHTML = says; if (focused && document.activeElement === document.body) b.focus({ preventScroll: true });
   if (!B.shared) return;      // the panel already says so, with a button to try again
   if (ok) projTell((JSON.stringify(B.shared) === was ? 'Nothing new on GitHub.' : 'Got the newest board from GitHub.') + (Board.pending(B.shared, B.mine, queuesHere()) ? ' Your own changes are still on top.' : ''));
   else projTell(...(boardProblem === 'broken' ? ['GitHub answered, but projects.json has a mistake in it, so nothing changed here.', projLink('Fix it on GitHub')] : ['GitHub didn\u2019t answer, so nothing changed here. Check your internet and try again.']));
@@ -714,7 +763,7 @@ const refreshWx = () => S.useGPS || !S.place ? locate() : fetchWx(S.place, 'Set 
    The shape is described in jarvis.js. hud.js adds what only it knows, such as whether the page can speak. */
 function world() {
   if (facts) return facts;
-  const { shared, mine } = S.board, projects = Board.view(shared, mine);
+  const { shared } = S.board, projects = projAll();
   const w = { shared, projects, queues: queuesHere(), waiting: { comm: S.emails.length } }, robots = Crew.robots(w), triage = Crew.triage(w, robots);
   return facts = { projects, robots, triage, domains: Crew.domains(w, robots, triage) };
 }
@@ -917,11 +966,12 @@ const App = window.App = {
   onThinking: f => { thinking = f; },
   refresh: () => { refreshWx(); return syncBoard(); },
   project: projGet,
-  // Shows a project's card, also when a filter hides it. Returns the card, or nothing if the project is gone.
+  // Lists the current projects, all of them or the completed ones, without filters. Without one of those words nothing changes.
+  list(which) { if (!Object.hasOwn(Board.VIEWS, which)) return; projList = which; S.projView = {}; save(); renderProjects(); },
+  // Shows a project's card, also when it isn't in the list on screen. Returns the card, or nothing if the project is gone.
   card(id) {
-    const p = projGet(id); if (!p) return;
-    const { st, ow } = projView(); if (!Board.matches(p, st, ow)) { S.projView = { st: 'All', ow: 'All' }; save(); }
-    renderProjects();
+    if (!projGet(id)) return;
+    projShow(id);
     const card = (projForms.get(id)?.card) || projCards.get(id);
     card?.classList.remove('flash'); requestAnimationFrame(() => card?.classList.add('flash'));
     return card;

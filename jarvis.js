@@ -10,12 +10,13 @@
 // about: what it was about, and in about.offer what he offered to do. Hand all of it back as ctx.last with the next question, so that "open it", "why?" and "yes" work.
 // Only a real order changes something. "I have to call mom" or "should I add milk?" is answered, at most with an offer.
 // ctx: { now: Date, name, llm: true when a real AI answers open questions, last,
-//   projects, robots, triage, domains, systems: from board.js and crew.js, board: { updated, updatedBy, from, at, problem: '' | 'offline' | 'broken' },
+//   projects, robots, triage, domains, systems: from crew.js, board: { updated, updatedBy, from, at, problem: '' | 'offline' | 'broken' },
 //   lists: { daily: [{ id, t, done }], weekly, monthly }, emails: [{ id, from, sub, p: 'h' | 'm' | 'l' }], voice: { mute, rate },
 //   weather: null | { place, at, temp, feels, hum, cond, wind, windDir, rain, days: [{ date, hi, lo, cond, rain }], hours: [{ at, temp, cond, rain }], sunrise, sunset } }
 // Anything in it may be missing.
 // do and run, what a button does and what is done at once (never send or start, because a phone only opens another app from a tap):
 //   { type: 'page', id: 'neural' | 'office' | 'projects' }, { type: 'section', id: 'triage' | 'projects' | 'weather' | 'lists' | 'mail' | 'ai' }, { type: 'triage', id: 'review' | 'running' | 'ready' },
+//     the page and the section with the projects may say which ones to list, with list: 'current' | 'all' | 'completed',
 //   { type: 'project' | 'robot' | 'domain', id }, { type: 'systems' | 'settings' | 'brief' | 'refresh' | 'hush' | 'close' }, { type: 'send', to: 'grok' | 'gpt' | 'claude' | 'all', text }, { type: 'start', to },
 //   { type: 'queue', to, text }, { type: 'add', list, text }, { type: 'tick', list, id }, { type: 'voice', set: { mute, rate } }, { type: 'motion', set: { pan, pause, reverse } }
 // There is no page, storage or network code in this file, so tests/ can run it in Node as well.
@@ -255,7 +256,7 @@
         const steps = arr(p.steps).map(s => ({ text: line(s.text, 120), done: s.done === true })).filter(s => s.text), done = steps.filter(s => s.done).length, owners = (Array.isArray(p.owners) ? p.owners : []).map(o => line(o, 40)).filter(Boolean);
         out = {
           id, name: names[i], short: twice.has(shorts[i]) ? names[i] : shorts[i], status: line(p.status, 30) || 'Queued', owners, next: line(p.next, 140).replace(/[\s.]+$/, ''), blocker: line(p.blocker, 140).replace(/[\s.]+$/, ''), notes: line(p.notes, 420), steps, done, of: steps.length,
-          pct: steps.length ? Math.round(done / steps.length * 100) : num(p.progress), repo: line(p.repo, 200), updated: str(p.updated), clash: Array.isArray(p.clash) && p.clash.length > 0,
+          pct: p.status === 'Completed' ? 100 : steps.length ? Math.round(done / steps.length * 100) : num(p.progress), current: p.current !== false, completed: p.completed === true, worked: num(p.worked) ? new Date(p.worked) : null, repo: line(p.repo, 200), updated: str(p.updated), clash: Array.isArray(p.clash) && p.clash.length > 0,
         };
         out.stuck = out.status === 'Blocked' || out.status === 'Needs Review';
         out.yours = owners.some(o => mine(w, o));
@@ -431,8 +432,8 @@
     return `${lead}${low(say(w, p.next))}${!h ? '' : at ? `, which ${who(w, h.r).am} already doing` : `, which is in ${who(w, h.r).my} queue`}.`;
   }
   const stepsDone = p => p.done === p.of ? p.of === 1 ? 'its one step done' : p.of === 2 ? 'both steps done' : `all ${count(p.of)} steps done` : p.done ? `${count(p.done)} of ${count(p.of)} steps done` : p.of === 1 ? 'its one step still to do' : `none of its ${count(p.of)} steps done yet`;
-  const SAID = { 'In Progress': 'in progress', Active: 'active', 'Needs Review': 'waiting for your review', 'Ready to Ship': 'ready to ship', Blocked: 'blocked', Automated: 'running on automatic', Queued: 'in the queue' };
-  const stateOf = p => (p.status === 'Queued' && !p.done ? "hasn't started yet" : `is ${SAID[p.status] || `marked \u201c${p.status}\u201d`}${p.of ? ', with ' + stepsDone(p) : p.pct !== null ? `, at ${p.pct} percent` : ''}`);
+  const SAID = { 'In Progress': 'in progress', Active: 'active', 'Needs Review': 'waiting for your review', 'Ready to Ship': 'ready to ship', Blocked: 'blocked', Automated: 'running on automatic', Queued: 'in the queue', Completed: 'completed' };
+  const stateOf = p => (p.status === 'Queued' && !p.done ? "hasn't started yet" : `is ${SAID[p.status] || `marked \u201c${p.status}\u201d`}${p.status === 'Completed' && p.done === p.of ? '' : p.of ? ', with ' + stepsDone(p) : p.pct !== null ? `, at ${p.pct} percent` : ''}`);
   const Name = p => cap(the(p.short));
 
   // What an item that waits for Timothy needs from him, as a sentence.
@@ -457,12 +458,13 @@
       if (due) more.push(`${need(w, { kind: 'task', title: due.due[0].title, robot: due.r.id })}.`);
       if (jobs) more.push(jobs);
       if (p.next && !(p.blocker && alikeLines(p.next, p.blocker))) more.push(nextUp(w, p));
-      else if (!p.next && !p.blocker && !jobs) more.push(queued ? `No next step is set, but ${who(w, queued.r).have} one queued: ${low(say(w, queued.next[0].title))}.` : p.notes ? firstLines(say(w, p.notes)) : 'The board has no next step or notes for it.');
-      return [`${Name(p)} ${stateOf(p)}. ${more.slice(0, 2).join(' ')}`];
+      else if (!p.next && !p.blocker && !jobs && (p.notes || p.status !== 'Completed')) more.push(queued ? `No next step is set, but ${who(w, queued.r).have} one queued: ${low(say(w, queued.next[0].title))}.` : p.notes ? firstLines(say(w, p.notes)) : 'The board has no next step or notes for it.');
+      return [`${Name(p)} ${stateOf(p)}. ${more.slice(0, 2).join(' ')}${p.current || !p.worked ? '' : ` It was last worked on ${agoOrIn(daysTo(w.now, p.worked))}.`}`];
     },
     next(w, { p }) {
       const name = the(p.short), queued = hands(w, p).find(h => h.next.length), open = p.steps.find(s => !s.done);
       if (p.next) return [nextUp(w, p, `Next for ${name}: `) + (p.yours && p.stuck ? ' That one is yours.' : '') + (p.blocker && !alikeLines(p.next, p.blocker) ? ` ${obstacle('It', say(w, p.blocker))}, mind.` : '')];
+      if (p.status === 'Completed') return [`Nothing. ${Name(p)} ${stateOf(p)}.`];
       if (queued) return [`No next step is set for ${name}, but ${who(w, queued.r).have} one queued: ${low(say(w, queued.next[0].title))}.`];
       if (open) return [`No next step is set for ${name}. The first open step is ${low(say(w, open.text))}.`];
       return [p.of ? `Nothing yet. ${Name(p)} has ${stepsDone(p)}, and no next step is set.` : `The board has no next step for ${name} yet.`];
@@ -476,6 +478,7 @@
     },
     progress(w, { p, q = '' }) {
       const asks = /^(?:is|are|has|have|was|did|will|does|do)\b/.test(q), ready = w.triage.ready.some(x => x.id === p.id), left = p.steps.filter(s => !s.done).map(s => low(say(w, s.text))), name = the(p.short);
+      if (p.status === 'Completed') return [`${asks ? 'Yes. ' : ''}${Name(p)} ${stateOf(p)}.`];
       if (/\bready\b/.test(q) && ready) return [`Yes, only putting it out is left.${p.next ? ` ${cap(say(w, p.next))}.` : ''}`];
       if (p.of) {
         if (p.done === p.of) return [`${asks ? 'Yes, going by its steps' : Name(p)}${asks ? ': ' : ' has '}${asks ? `${p.of === 1 ? 'the only one is' : p.of === 2 ? 'both are' : `all ${count(p.of)} are`} done` : stepsDone(p)}. ${p.next ? nextUp(w, p) : 'No next step is set.'}`];
@@ -533,9 +536,17 @@
     return null;
   }
 
+  /* ----- current and older projects ----- */
+  const LATELY = 'in the last four days';      // what makes a project a current one (see board.js)
+  const byAge = list => [list.filter(p => p.current), list.filter(p => !p.current)];
+  // One without a date counts as current too, but then nobody knows when it was.
+  const recent = list => list.every(p => p.worked) ? `${list.length === 1 ? 'was' : 'were'} worked on ${LATELY}` : `${list.length === 1 ? 'is' : 'are'} current`;
+  // About the older ones, after the current ones were named.
+  const quietOnes = old => old.length ? ` ${cap(count(old.length))} more ${old.length === 1 ? 'has' : 'have'} been quiet for over four days.` : '';
+
   /* ----- one robot ----- */
   // Projects under way that nobody else but Timothy is on, so they are this robot's work even without a task in its queue.
-  const steady = (w, r) => r.projects.map(w.project).filter(p => ['In Progress', 'Automated'].includes(p.status) && p.owners.every(o => mine(w, o) || (robotOf(w, o) || {}).id === r.id));
+  const steady = (w, r) => r.projects.map(w.project).filter(p => ['In Progress', 'Automated'].includes(p.status) && p.current && !p.completed && p.owners.every(o => mine(w, o) || (robotOf(w, o) || {}).id === r.id));
   const placeOf = (w, tasks) => { const ids = [...new Set(tasks.map(t => t.project))], p = ids.length === 1 && ids[0] && w.project(ids[0]); return p || null; };
   function atWork(w, r) {
     const it = who(w, r), own = steady(w, r);
@@ -621,8 +632,8 @@
       return [`${far.length ? cap(and(far)) + '. ' : ''}${all ? `${cap(it.my)} queue: ${and(split)}.` : ''}`];
     },
     'robot-projects'(w, { r }) {
-      const list = r.projects.map(w.project), it = who(w, r); if (!list.length) return [`${it.am} not down for any project on the board yet.`];
-      return [`${it.am} on ${some(list.length, 'project')}: ${and(list.map(p => the(p.short)), 6)}.`];
+      const all = r.projects.map(w.project), [now, old] = byAge(all), it = who(w, r); if (!all.length) return [`${it.am} not down for any project on the board yet.`];
+      return [`${it.am} on ${some((now.length ? now : all).length, now.length && old.length ? 'current project' : 'project')}: ${and((now.length ? now : all).map(p => the(p.short)), 6)}.${old.length ? now.length ? quietOnes(old) : ` ${all.length > 1 ? 'None of them was' : 'It was not'} worked on ${LATELY}.` : ''}`];
     },
     'robot-report'(w, { r }) {
       const d = isDay(r.updated), it = who(w, r); if (d) return [`${it.I} last posted ${agoOrIn(daysTo(w.now, d))}, on ${theDate(d)}. ${atWork(w, r)}`];
@@ -644,13 +655,13 @@
   /* ----- one domain ----- */
   const DOMAIN = {
     domain(w, { d }) {
-      const list = d.projects.map(w.project), review = w.triage.review.filter(x => x.domain === d.id), ready = w.triage.ready.filter(x => x.domain === d.id).map(x => w.project(x.id)).filter(Boolean), team = d.robots.map(w.robot), away = team.filter(r => r.id !== 'jarvis'), out = [];
+      const list = d.projects.map(w.project), [now, old] = byAge(list), review = w.triage.review.filter(x => x.domain === d.id), ready = w.triage.ready.filter(x => x.domain === d.id).map(x => w.project(x.id)).filter(Boolean), team = d.robots.map(w.robot), away = team.filter(r => r.id !== 'jarvis'), out = [];
       if (d.id === 'comm' && !list.length) return [`Comms is your mail and messages. ${TELL.mail(w, { q: '' })[0]}`, { actions: [go.section('mail', 'Show the mail')] }];
       if (list.length) {
-        out.push(`${cap(the(d.name))} has ${some(list.length, 'project')}${d.live ? `, with ${some(d.live, 'job')} running now` : ', with nothing running just now'}.`);
+        out.push(now.length || d.live ? `${cap(the(d.name))} has ${some((now.length ? now : list).length, now.length && old.length ? 'current project' : 'project')}${now.length && old.length ? ` and ${some(old.length, 'older one')}` : ''}${d.live ? `, with ${some(d.live, 'job')} running now` : ', with nothing running just now'}.` : `${cap(the(d.name))} has ${list.length === 1 ? 'one project.' : `${some(list.length, 'project')}, but none of them was worked on ${LATELY}.`}`);
         if (review.length) out.push(end(need(w, review[0])) + (review.length > 1 ? ` ${cap(count(review.length - 1))} more ${review.length === 2 ? 'waits' : 'wait'} for you.` : ''));
         if (ready.length) out.push(`${cap(and(ready.map(p => the(p.short)), 3))} ${ready.length === 1 ? 'is' : 'are'} ready to go out.`);
-        if (out.length < 2) out.push(list.length === 1 ? PROJECT.status(w, { p: list[0] })[0] : `In it: ${and(list.map(p => the(p.short)))}.`);
+        if (out.length < 2) out.push(list.length === 1 ? PROJECT.status(w, { p: list[0] })[0] : `In it: ${and((now.length ? now : list).map(p => the(p.short)))}.`);
         return [out.slice(0, 3).join(' ')];
       }
       const busy = away.filter(r => r.state !== 'standby'), tasks = away.reduce((n, r) => n + r.next.length, 0);
@@ -692,7 +703,7 @@
     }
     const open = w.lists.daily.filter(i => !i.done);
     if (open.length) out.push({ kind: 'list', about: {}, button: go.section('lists', 'Show my lists'), do: `Make a start on today's list. First of ${count(open.length)}: ${end(low(open[0].text))}`.replace('First of one: ', 'One thing left: '), then: `make a start on today's list with ${quoted(open[0].text)}`, start: `start with today's list`, why: 'Because nothing else is waiting on you.' });
-    for (const p of w.having('In Progress').concat(w.having('Active'))) if (!p.next && !p.blocker && p.of && p.done === p.of) out.push({ kind: 'next', about: { project: p.id }, button: go.project(p), do: `Decide what comes next for ${the(p.short)}. It has ${stepsDone(p)}, and no next step is set.`, then: `decide what comes next for ${the(p.short)}`, start: `decide what comes next for ${the(p.short)}`, why: 'Because its steps are all done and nobody knows what is next.' });
+    for (const p of w.having('In Progress').concat(w.having('Active'))) if (p.current && !p.next && !p.blocker && p.of && p.done === p.of) out.push({ kind: 'next', about: { project: p.id }, button: go.project(p), do: `Decide what comes next for ${the(p.short)}. It has ${stepsDone(p)}, and no next step is set.`, then: `decide what comes next for ${the(p.short)}`, start: `decide what comes next for ${the(p.short)}`, why: 'Because its steps are all done and nobody knows what is next.' });
     return out;
   }
   const quoted = s => `\u201c${s}\u201d`;
@@ -706,7 +717,7 @@
   const greeting = w => { const h = w.now.getHours(); return h < 5 ? 'Working late, I see' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
   const called = w => w.name ? ', ' + w.name : '';
   // Everything with a date on the board, nearest first: [{ p, text, day }].
-  const agenda = w => w.projects().filter(p => !(p.of && p.done === p.of)).map(p => ({ p, ...datesOf(w, p) })).filter(x => x.text).sort((a, b) => a.day - b.day);
+  const agenda = w => w.projects().filter(p => !p.completed && !(p.of && p.done === p.of)).map(p => ({ p, ...datesOf(w, p) })).filter(x => x.text).sort((a, b) => a.day - b.day);
   const LISTED = { daily: "today's list", weekly: "this week's list", monthly: "this month's list" };
   const PLACES = {
     neural: ['page', 'The front screen.'], office: ['page', 'The office.'], projects: ['page', 'Your projects.'], triage: ['section', 'Triage.'], weather: ['section', 'The weather.'], lists: ['section', 'Your lists.'], mail: ['section', 'Your mail.'], ai: ['section', 'The queues.'],
@@ -826,7 +837,7 @@
       if (list.length === 1) return [`Just one: ${the(list[0].short)}. ${line(list[0])}`, { actions, about: { project: list[0].id } }];
       if (list.length && list.length < 4) return [`${cap(count(list.length))} are ready to go out. ${list.map(p => `${Name(p)}: ${line(p)}`).join(' ')}`, { actions }];
       if (list.length) return [`${cap(count(list.length))} are ready to go out: ${and(list.map(p => the(p.short)))}.`, { actions }];
-      const close = w.projects().filter(p => p.of && p.done && p.done < p.of && !p.stuck).sort((a, b) => b.pct - a.pct)[0];
+      const close = w.projects().filter(p => p.of && p.done && p.done < p.of && !p.stuck && !p.completed).sort((a, b) => b.pct - a.pct)[0];
       return [`Nothing is ready to ship yet.${close ? ` The closest is ${the(close.short)}, with ${stepsDone(close)}.` : ''}`, { actions: close ? [go.project(close)] : [], about: close ? { project: close.id } : {} }];
     },
     due(w, { days = 0 }) {
@@ -844,27 +855,38 @@
     },
 
     /* ----- lists of projects and robots ----- */
-    projects(w, { q = '', status = '', show = false }) {
+    projects(w, { q = '', status = '', show = false, list = '' }) {
       const all = w.ids.length; if (!all) return [w.empty ? 'The board has not loaded yet.' : 'There are no projects on the board.', { actions: [{ label: 'Load it again', do: { type: 'refresh' } }] }];
-      const is = (n, what) => `${n === 0 ? 'Nothing is' : n === 1 ? 'One is' : cap(count(n)) + ' are'} ${what}`, names = list => and(list.map(p => the(p.short)), /\bhow many\b/.test(q) ? 5 : 6), page = [go.page('projects', 'Open the projects')];
-      const told = (list, what, extra = '') => [`${is(list.length, what)}${list.length ? ': ' + names(list) : ' at the moment'}.${extra}`, { actions: list.length === 1 ? [go.project(list[0]), ...page] : page, about: list.length === 1 ? { project: list[0].id } : {} }];
+      const is = (n, what) => `${n === 0 ? 'Nothing is' : n === 1 ? 'One is' : cap(count(n)) + ' are'} ${what}`, names = list => and(list.map(p => the(p.short)), /\bhow many\b/.test(q) ? 5 : 6), page = [{ label: 'Open the projects', do: { type: 'page', id: 'projects', ...(list && { list }) } }], [now, old] = byAge(w.projects());
+      // where: the list on the projects page that has all of them in it.
+      const told = (list, what, extra = '', where = list.some(p => !p.current) ? 'all' : 'current') => {
+        const open = { type: 'page', id: 'projects', list: where }, button = { label: 'Open the projects', do: open };
+        return [`${is(list.length, what)}${list.length ? ': ' + names(list) : ' at the moment'}.${extra}`, { actions: list.length === 1 ? [go.project(list[0]), button] : [button], about: list.length === 1 ? { project: list[0].id } : {}, ...(show && { run: open }) }];
+      };
       if (status === 'blocked') {
         const list = w.having('Blocked'), also = w.projects().filter(p => p.blocker && p.status !== 'Blocked'), reason = list.length === 1 && list[0].blocker ? ` ${end(obstacle('It', say(w, list[0].blocker)))}` : '';
         return told(list, 'blocked', `${reason}${also.length ? ` ${end(obstacle(Name(also[0]), say(w, also[0].blocker)))}${also.length > 1 ? ` ${cap(some(also.length - 1, 'other'))} ${also.length === 2 ? 'has' : 'have'} something in the way too.` : list.length ? '' : ''}` : ''}`);
       }
-      if (status === 'going') return told([...w.having('In Progress'), ...w.having('Active')], 'under way');
-      if (status === 'done') return told(w.projects().filter(p => p.pct === 100), 'at 100 percent');
+      if (status === 'going') {
+        const [going, quiet] = byAge([...w.having('In Progress'), ...w.having('Active')].filter(p => !p.completed));
+        return told(going, 'under way', quiet.length ? ` ${cap(going.length ? some(quiet.length, 'other') : count(quiet.length))} should be, but ${quiet.length === 1 ? 'has' : 'have'} been quiet for over four days.` : '', going.length || !quiet.length ? 'current' : 'all');
+      }
+      if (status === 'done') return told(w.projects().filter(p => p.completed), 'completed', '', 'completed');
+      if (status === 'current') return now.length ? [`${cap(count(now.length))} ${recent(now)}: ${names(now)}.`, told(now, '')[1]] : [`Nothing was worked on ${LATELY}.`, told(old, '')[1]];
+      if (status === 'older') return old.length ? [`${cap(count(old.length))} ${old.length === 1 ? 'has' : 'have'} been quiet for over four days: ${names(old)}.`, told(old, '')[1]] : [`None. ${all === 1 ? 'It' : 'All of them'} ${recent(now)}.`, told(now, '')[1]];
       if (status === 'mine') { const list = w.projects().filter(p => p.yours); return [list.length ? `${cap(some(list.length, 'project'))} ${list.length === 1 ? 'has' : 'have'} your name on ${list.length === 1 ? 'it' : 'them'}: ${names(list)}.` : 'None of them has your name on it.', { actions: list.slice(0, 1).map(go.project), about: list.length === 1 ? { project: list[0].id } : {} }]; }
-      if (status === 'aimless') { const list = w.projects().filter(p => !p.next && !(p.status === 'Queued')); return [list.length ? `${cap(and(list.map(p => the(p.short))))} ${list.length === 1 ? 'has' : 'have'} no next step.` : 'Every project under way has a next step.', { actions: list.slice(0, 2).map(go.project) }]; }
+      if (status === 'aimless') { const list = w.projects().filter(p => !p.next && !['Queued', 'Completed'].includes(p.status)); return [list.length ? `${cap(and(list.map(p => the(p.short))))} ${list.length === 1 ? 'has' : 'have'} no next step.` : 'Every project under way has a next step.', { actions: list.slice(0, 2).map(go.project) }]; }
       if (status === 'closest') {
         const [top] = w.projects().filter(p => p.pct !== null && p.pct < 100).sort((a, b) => b.pct - a.pct); if (!top) return ['The board does not say how far any of them is.', { actions: page }];
         return [`${Name(top)}, at ${top.pct} percent${top.of ? ', with ' + stepsDone(top) : ''}.${top.next ? ' ' + nextUp(w, top) : ''}`, { actions: [go.project(top)], about: { project: top.id } }];
       }
       if (status) return told(w.having(status), SAID[status]);
-      const by = [['In Progress', 'in progress'], ['Active', 'active'], ['Needs Review', 'waiting for your review'], ['Ready to Ship', 'ready to ship'], ['Automated', 'automated'], ['Queued', 'queued'], ['Blocked', 'blocked']].map(([s, what]) => [w.having(s).length, what]).filter(([n]) => n), other = all - by.reduce((n, [x]) => n + x, 0);
+      const by = [['In Progress', 'in progress'], ['Active', 'active'], ['Needs Review', 'waiting for your review'], ['Ready to Ship', 'ready to ship'], ['Automated', 'automated'], ['Queued', 'queued'], ['Blocked', 'blocked'], ['Completed', 'completed']].map(([s, what]) => [w.having(s).length, what]).filter(([n]) => n), other = all - by.reduce((n, [x]) => n + x, 0);
       const split = and([...by.map(([n, what]) => `${count(n)} ${what}`), ...(other ? [`${count(other)} marked something else`] : [])], 9);
-      if (/\bhow many\b/.test(q) || show) return [`${show ? 'Your projects. ' : ''}${cap(count(all))}${show ? ' on the board' : ''}: ${split}.`, { actions: page }];
-      return [`${cap(some(all, 'project'))}: ${and(w.projects().map(p => the(p.short)), 6)}. ${cap(split)}.`, { actions: page }];
+      const lately = !old.length ? '' : now.length ? ` ${cap(count(now.length))} of them ${recent(now)}.` : ` None of them was worked on ${LATELY}.`;
+      if (/\bhow many\b/.test(q) || show) return [`${show ? 'Your projects. ' : ''}${cap(count(all))}${show ? ' on the board' : ''}: ${split}.${lately}`, { actions: page }];
+      if (old.length && now.length && !list) return [`${cap(some(now.length, 'current project'))}: ${and(now.map(p => the(p.short)), 6)}.${quietOnes(old)}`, { actions: page }];
+      return [`${cap(some(all, 'project'))}: ${and(w.projects().map(p => the(p.short)), 6)}. ${cap(split)}.${lately}`, { actions: page }];
     },
     crew(w, { q = '', idle = false }) {
       const busy = w.robots.filter(r => r.state === 'working').sort((a, b) => b.live.length - a.live.length || (a.id === w.self) - (b.id === w.self)), off = w.robots.filter(r => r.state !== 'working'), names = list => and([...list].sort((a, b) => (a.id === w.self) - (b.id === w.self)).map(r => who(w, r).I), 8), be = list => list.length > 1 ? 'are' : list[0].id === w.self ? 'am' : 'is';
@@ -1030,9 +1052,9 @@
     board: w => { const d = w.board.updated; return [`${d ? `The board was last updated ${agoOrIn(daysTo(w.now, d))}${byWhom(w)}.` : 'The board does not say when it was last updated.'} ${connection(w)}`, { actions: [{ label: 'Load it again', do: { type: 'refresh' } }] }]; },
 
     /* ----- pages and controls ----- */
-    go(w, { place }) {
-      const [type, name] = PLACES[place], extra = place === 'office' ? TELL.crew(w, { q: '' })[0].split('. ')[0] + '.' : place === 'projects' ? TELL.projects(w, { show: true })[0].replace(/^Your projects\. /, '') : place === 'triage' ? gist(w) : place === 'lists' ? TELL.list(w, {})[0] : place === 'mail' ? TELL.mail(w, {})[0] : place === 'weather' && w.weather ? TELL.weather(w, {})[0] : place === 'ai' ? TELL.queues(w)[0] : '';
-      return [`${name}${extra ? ' ' + extra : ''}`, { run: type === 'page' || type === 'section' ? { type, id: place } : { type } }];
+    go(w, { place, list }) {
+      const [type, where] = PLACES[place], name = { current: 'Your current projects.', all: 'All your projects.', completed: 'Your completed projects.' }[list] || where, extra = list === 'current' || list === 'completed' ? TELL.projects(w, { status: list === 'completed' ? 'done' : list })[0] : place === 'office' ? TELL.crew(w, { q: '' })[0].split('. ')[0] + '.' : place === 'projects' ? TELL.projects(w, { show: true })[0].replace(/^Your projects\. /, '') : place === 'triage' ? gist(w) : place === 'lists' ? TELL.list(w, {})[0] : place === 'mail' ? TELL.mail(w, {})[0] : place === 'weather' && w.weather ? TELL.weather(w, {})[0] : place === 'ai' ? TELL.queues(w)[0] : '';
+      return [`${name}${extra ? ' ' + extra : ''}`, { run: type === 'page' || type === 'section' ? { type, id: place, ...(list && { list }) } : { type } }];
     },
     voice(w, { how }) {
       const rate = w.voice.rate, at = r => Math.round(Math.min(1.6, Math.max(.6, r)) * 100) / 100;
@@ -1547,6 +1569,14 @@
     ['lists', /^(?:(?:to do|check|task|all|daily) )*(?:lists?|checklists?|to dos?|tasks|reminders)(?: (?:page|section))?$/], ['mail', /^(?:priority )?(?:mail|email|inbox|messages)(?: (?:list|section|page|inbox))?$/], ['ai', /^(?:(?:ai|agent|agents|task|assistant|assistants|robot|robots|all) )*(?:queues?|cues?)(?: (?:page|section))?$/],
     ['systems', /^systems?(?: (?:panel|status|check|page|view|monitor|screen|list))*$|^(?:status panel|diagnostics)$/], ['settings', /^(?:(?:voice|app|sound|speech) )*(?:settings?|preferences|options|configuration|setup|set up)(?: (?:page|panel|screen))?$/],
   ];
+  // "all my projects", "only the current ones", or no more than the name on the button ("show completed"): which of the three lists
+  // of projects is meant. '' when it is something else. told: it is an order, so it does not have to say what of.
+  const LIST_WORDS = { completed: set('complete completed finished done'), all: set('all every whole entire full old older'), current: set('current recent latest') };
+  function listed(w, s, told) {
+    const m = /^(?:(?:just|only|the|my|your|our|me|all|of|a|list|page) )*?(all|every|whole|entire|full|old|older|completed?|finished|done|current|recent|latest)(?: (?:of|the|my|your|our))*(?: (?:list of (?:the |my )?)?(projects?|ones|them))?(?: (?:list|page|view|cards|only|again|now|instead|on the (?:board|list)))*$/.exec(s);
+    const sure = !m ? false : /^project/.test(m[2]) ? true : m[2] ? w.last && ['projects', 'go'].includes(w.last.intent) : told && ['all', 'current', 'completed'].includes(m[1]);
+    return sure ? Object.keys(LIST_WORDS).find(k => LIST_WORDS[k].has(m[1])) : '';
+  }
   const GO = /^(?:(?:go|take me|bring me(?! up to (?:speed|date))|get me|switch|jump|head|navigate|swipe|scroll|flip|move|slide|return|get)(?: (?:back|over|down|up|on|straight|right|left|me|across))*(?: (?:to|into|onto))|(?:open|show|display|view|see|pull up|bring up|put up|get up|load|visit|expand|look at|check out|let me see|find|enter|where is|where are)(?: (?:up|me|us))*|back to|(?:go )?back$)(?: |$)(.*)$/;
   const target = s => s.replace(/^(?:(?:the|my|your|our|a|an|all|that|this|of|called|named) )+/, '').replace(/(?: (?:again|now|for me|right now|please))+$/, '').replace(/^(?:project|robot|domain|card|desk)(?: (?:of|for|called|named))? (?=\S)/, '').replace(/ (?:desk|card|project|robot|domain|node|sheet|page|inspector)$/, '');
 
@@ -1596,7 +1626,8 @@
   ];
   const SOFT = set('first ready review running due brief latest crew queues');      // these can also be asked about one project
   const STATUS = [['blocked', /\b(?:blocked|stuck|blockers?|held up|stalled|holding (?:us|me|things|everything) up|blocking (?:us|me|things|everything|progress|anything))\b/], ['Automated', /\b(?:automated|automatic|automatically|autopilot|on auto)\b/], ['aimless', /\b(?:no|without a|without|missing a) next step\b/], ['closest', /\b(?:closest|nearest|furthest|most (?:done|complete|finished|advanced)|farthest|almost (?:done|finished))\b/], ['mine', /\b(?:mine|my name|am i (?:on|working)|are my own|belong to me|assigned to me)\b/],
-    ['Queued', /\b(?:queued|not started|waiting to start|in the queue|upcoming|to start|on hold|yet to start)\b/], ['Needs Review', /\b(?:in review|under review|need(?:s|ing)? (?:a )?review)\b/], ['ready', /\bready\b/], ['done', /\b(?:done|finished|complete|completed)\b/], ['going', /\b(?:in progress|under ?way|active|going|being worked on|ongoing|started|running|current|live|open)\b/]];
+    ['Queued', /\b(?:queued|not started|waiting to start|in the queue|upcoming|to start|on hold|yet to start)\b/], ['Needs Review', /\b(?:in review|under review|need(?:s|ing)? (?:a )?review)\b/], ['ready', /\bready\b/], ['done', /\b(?:done|finish|finished|complete|completed)\b/],
+    ['older', /\b(?:old|older|oldest|stale|quiet|neglected|untouched|forgotten|dormant|abandoned|gathering dust|not (?:been )?(?:touched|updated|current|worked on|moved|changed))\b/], ['current', /\b(?:current|recent|recently|lately|(?:in|over) the last|this week|these days)\b/], ['going', /\b(?:in progress|under ?way|active|going|being worked on|ongoing|started|running|live|open)\b/]];
 
   // What was asked, as [what to answer, about what].
   function route(w, said, deep = 0) {
@@ -1617,11 +1648,14 @@
     const both = !deep && /^((?:open|go to|show me|take me to|switch to|pull up) .+?) and (?:then )?((?:tell|show|give|let|what|who|how|which|is|are|brief|read) ?.*)$/.exec(q);
     if (both) { const a = route(w, both[1], 1), b = route(w, both[2], 1); if (['go', 'open'].includes(a[0]) && !['unknown', 'which'].includes(b[0])) return [b[0], { ...b[1], first: a }]; }
     if (/^(?:(?:go|back|take me|get me|to|the) )*home(?: (?:screen|page|view|now|again))*$/.test(q)) return ['go', { place: 'neural' }];
-    const move = GO.exec(q); let show = false, ask = q;
+    if (/^(?:hide|filter out) (?:(?:all|the|my) )*(?:old|older|stale|inactive|quiet) (?:projects?|ones)$/.test(q)) return ['go', { place: 'projects', list: 'current' }];
+    const only = /^(?:just|only|now) (.+)$/.exec(q), chosen = only && listed(w, only[1], true); if (chosen) return ['go', { place: 'projects', list: chosen }];
+    const move = GO.exec(q.replace(/^only (?=(?:show|open|see|display) )/, '')); let show = false, ask = q;
     if (move) {
       const to = target(move[1]), looks = /^(?:show|see|let me see|display|view|find|look at|check out|where)/.test(q);
       if (!to) return /back/.test(q) ? ['go', { place: 'neural' }] : ['blank', {}];
       const p = exactly(w, to, /\bproject\b/.test(move[1])) || exactly(w, move[1]); if (p) return ['open', { p }];
+      const list = listed(w, move[1], true); if (list) return ['go', { place: 'projects', list }];
       const place = PLACE.find(([, re]) => re.test(to)); if (place && !(place[0] === 'lists' && /\b(?:week|month)/.test(move[1]))) return ['go', { place: place[0] }];
       const f = find(w, to);
       if (f && (f.strong || !f.left.length) && !/\S/.test(f.rest.replace(/\b(?:the|my|of|for|in|on|to|a|me|and|about|with|game|app|website|site|videos?|series)\b/g, ''))) return f.rivals.length ? ['which', { found: [f, ...f.rivals], then: 'open' }] : ['open', { [f.kind[0]]: w[f.kind](f.id) }];
@@ -1629,7 +1663,7 @@
       show = !/^where/.test(q); ask = plain(strip(move[1])).replace(TRAIL, '') || move[1];
       if (!looks && !/\b(?:of|what|who|how|which|status|list|weather|email|blocked|running|ready|next)\b/.test(ask)) return GO.test(t) ? ['nowhere', { name: to }] : ['unknown', {}];      // "I'd like to move to Texas" is no order
     }
-    const [id, x] = question(w, ask); return (id === 'unknown' && !x.missing && chore(w, told, true)) || [id, { ...x, show }];
+    const [id, x] = question(w, ask, show); return (id === 'unknown' && !x.missing && chore(w, told, true)) || [id, { ...x, show }];
   }
   const ASKED = /\?["\u201d]?$/;      // his last answer ended with a question
   // A yes or no to "Shall I ...?", in whatever words. Only ones that say nothing else count.
@@ -1651,7 +1685,7 @@
 
   // Something to be made is never a question about the board, whatever words are in it ("write a poem about rain").
   const MAKE = /^(?:write|draft|compose|translate|generate|brainstorm|come up with|design|draw|paint|sing|invent|imagine|(?:make|create|build|cook|code|program) (?:me|us|a|an|some)|teach me|(?:tell|read) (?:me|us) a (?:\w+ )?(?:story|joke|poem|fact|riddle)|(?:a |another )?(?:joke|story|poem|song|essay) about)\b/;
-  function question(w, q) {
+  function question(w, q, show) {
     if (MAKE.test(q)) return ['unknown', {}];
     const f = find(w, q), day = dayIn(q, w.now), l = w.last;
     const time = /^(?:what (?:time|hour) is it|what is the (?:current )?time|(?:the |current |the current )?time(?: check)?|(?:do you )?(?:have|got) the time|what time (?:do you have|have you got))(?: (?:now|right now|exactly))*(?: in (.+))?$/.exec(q); if (time) { const zone = time[1] && ZONES.find(([k]) => time[1].includes(k)); if (!time[1] || zone) return ['time', { zone: zone && zone[1] }]; return ['unknown', {}]; }
@@ -1671,10 +1705,12 @@
         if (!/^(?:what|how) is /.test(q) || (l && ['weather', 'rain', 'wear', 'wind', 'humidity', 'sun'].includes(l.intent))) return [l && ['rain', 'wear', 'wind'].includes(l.intent) ? l.intent : 'weather', { day, q }];
       }
       if (l && l.intent === 'list' && /^(?:(?:what|how) about |and )?(?:the |my |this )*(?:daily|weekly|monthly|week|month)(?: (?:one|1|list))?$/.test(q)) return ['list', { list: which(q), q }];
-      if (/\bprojects?\b/.test(q) && /\b(?:what|which|how many|list|show|all|any|my|name|read)\b|^projects$/.test(q) && !(f && f.kind === 'robot')) { const st = STATUS.find(([, re]) => re.test(q)); if (!st || st[0] !== 'ready') { if (!f || !f.left.length) return ['projects', { q, status: st ? st[0] : '' }]; } }
+      const list = listed(w, q); if (list) return ['projects', { q, list, status: { completed: 'done', current: 'current' }[list] || '' }];
+      if (/\bprojects?\b/.test(q) && (show || /\b(?:what|which|how many|list|show|all|any|my|name|read)\b|^projects$/.test(q)) && !(f && f.kind === 'robot')) { const st = STATUS.find(([, re]) => re.test(q)); if (!st || st[0] !== 'ready') { if (!f || !f.left.length) return ['projects', { q, status: st ? st[0] : '' }]; } }
       if (/^(?:what|which|who|is anything|anything|are any|is there anything|any|what all)(?: \w+)? (?:is |are )?(?:blocked|stuck|blockers?|held up|stalled|road ?blocks?)(?: (?:now|right now|at the moment|today|things|ones|things up))*$|^what is (?:blocking|holding|stopping)(?: (?:us|me|things|everything|progress|anything|up))*$/.test(q)) return ['projects', { q, status: 'blocked' }];
       if (/^(?:what|which)(?: ones?)? (?:is|are) (?:automated|on autopilot|running (?:by itself|on (?:its own|automatic|autopilot))|queued up|closest to (?:done|finished|finishing|being done))$/.test(q)) return ['projects', { q, status: STATUS.find(([, re]) => re.test(q))[0] }];
       if (/^(?:is|are|did|have|has|was) /.test(q) && /\b(?:done|finished|do|did|complete|completed|ticked|tick|checked|on my list)\b/.test(q)) { const hits = itemsLike(w, q.replace(/^(?:is|are|did i|have i|has|was) /, '').replace(/ (?:done|finished|complete|completed|yet|ticked off|checked off|on my list)\b/g, '').replace(/\b(?:done|finished|do|completed?|tick|ticked|checked|already)\b/g, ''), true); if (hits.length) return ['item', { i: hits[0] }]; }
+      if (/^what(?: all)? (?:(?:have|did|am) (?:i|we)|has|was) (?:been )?(?:worked|working|work) on\b/.test(q)) return ['projects', { q, status: 'current' }];
       const topic = TOPICS.find(([, re]) => re.test(q));
       if (topic && !(half && SOFT.has(topic[0]))) {
         // His weather is for one place. Any other place is an open question.
@@ -1938,7 +1974,8 @@
     out.push(`Board: ${w.empty ? 'not loaded yet' : `last updated ${day(w.board.updated) || 'on an unknown day'}${w.board.by ? ' by ' + w.board.by : ''}${w.board.problem ? '; GitHub cannot be read right now, so this is a saved copy' : ''}`}.`);
     const short = x => `${kept(x.kind === 'project' ? title(x.id) || x.title : x.title, 80)}: ${kept(say(w, x.why), cut)}`;
     put('NEEDS HIM FIRST:', w.triage.review.map(short), [20, 12, 8, 6, 4][level]); put('RUNNING NOW:', w.triage.running.map(short), [20, 10, 6, 4, 3][level]); put('READY TO SHIP:', w.triage.ready.map(short), [20, 10, 6, 4, 3][level]);
-    put(`PROJECTS (${w.ids.length}):`, w.projects().map(p => [`${kept(p.name, level > 2 ? 40 : 80)}: ${kept(p.status, 30)}`, p.of ? `${p.done} of ${p.of} steps done` : p.pct !== null ? p.pct + ' percent' : '', level < 3 && p.owners.length ? 'owners ' + kept(p.owners.join(', '), 60) : '', p.next && level < 4 ? 'next: ' + kept(say(w, p.next), cut) : '', p.blocker ? 'blocked by: ' + kept(say(w, p.blocker), cut) : '', deep > 4 && p.of > p.done ? 'open steps: ' + kept(p.steps.filter(s => !s.done).slice(0, deep).map(s => s.text).join('; '), cut * 2) : '', notes && p.notes ? 'notes: ' + kept(p.notes, notes) : ''].filter(Boolean).join('; ')));
+    const [now, old] = byAge(w.projects());
+    put(`PROJECTS (${w.ids.length}${old.length ? `, ${now.length} of them ${recent(now)}` : ''}):`, [...now, ...old].map(p => [`${kept(p.name, level > 2 ? 40 : 80)}: ${kept(p.status, 30)}`, p.current || !p.worked ? '' : `last worked on ${day(p.worked)}`, p.of ? `${p.done} of ${p.of} steps done` : p.pct !== null ? p.pct + ' percent' : '', level < 3 && p.owners.length ? 'owners ' + kept(p.owners.join(', '), 60) : '', p.next && level < 4 ? 'next: ' + kept(say(w, p.next), cut) : '', p.blocker ? 'blocked by: ' + kept(say(w, p.blocker), cut) : '', deep > 4 && p.of > p.done ? 'open steps: ' + kept(p.steps.filter(s => !s.done).slice(0, deep).map(s => s.text).join('; '), cut * 2) : '', notes && p.notes ? 'notes: ' + kept(p.notes, notes) : ''].filter(Boolean).join('; ')));
     put('ASSISTANTS:', w.robots.map(r => [`${kept(r.full, 40)}${r.runsOn ? ` (runs on ${r.runsOn})` : ''}: ${r.silent ? 'on standby, has not posted a status yet' : r.state === 'review' ? 'waiting for him' : r.state}`, r.live.length ? 'running: ' + kept(r.live.map(t => t.title).join('; '), cut * 2) : r.now && !r.silent ? 'now: ' + kept(say(w, r.now), cut) : '', r.next.length ? `${r.next.length} queued${deep ? ': ' + kept(r.next.slice(0, deep).map(t => say(w, t.title)).join('; '), cut * 2) : ''}` : '', r.done ? r.done + ' done' : ''].filter(Boolean).join('; ')), 24);
     for (const [k, name] of [['daily', "TODAY'S LIST"], ['weekly', 'WEEKLY LIST'], ['monthly', 'MONTHLY LIST']]) put(name + ':', w.lists[k].map(i => `${kept(i.text, cut)}${i.done ? ' (done)' : ''}`), [30, 14, 8, 5, 3][level]);
     put('PRIORITY EMAILS (a list he keeps by hand):', w.mail.map(m => `${{ h: 'urgent', m: 'soon', l: 'later' }[m.p]}: \u201c${kept(m.sub, cut)}\u201d from ${kept(m.from, 40) || 'somebody'}`), [20, 10, 6, 4, 3][level]);
