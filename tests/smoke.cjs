@@ -799,6 +799,8 @@ check('without 3D graphics everything is still there, as plain buttons', { board
   await CLOSED(t);
   await t.go('office');
   await expect(t.$('#rlabels [data-robot]')).toHaveCount(10);
+  const wrong = await t.page.evaluate(() => [...document.querySelectorAll('.page.flat .over > button')].filter(b => { const [name, ...rest] = [...b.children].filter(x => x.offsetHeight).map(x => x.getBoundingClientRect().top); return b.scrollHeight > b.clientHeight + 1 || rest.some(top => top <= name); }).map(b => b.innerText));
+  assert.deepEqual(wrong, [], 'the name comes first, and there is room for all of the text');
   for (const [id, name] of [['jarvis', 'Jarvis'], ['claude', 'Claude Max'], ['ai-study-coach', 'AI Study Coach']]) {
     await t.press(`#rlabels [data-robot="${id}"]`);
     await expect(t.$('#shTitle')).toHaveText(name);
