@@ -42,7 +42,7 @@ const weather = now => ({
 });
 // ctx as the page hands it over (see the top of jarvis.js). more: what is different this time.
 function world(more = {}, file = FILE) {
-  const now = more.now || NOW, shared = Board.read(file), queues = Object.fromEntries(Board.QUEUES.map(k => [k, Board.syncTasks([], shared.queues[k])])), w = { shared, projects: Board.view(shared, Board.blank()), queues };
+  const now = more.now || NOW, shared = Board.read(file), queues = Object.fromEntries(Board.QUEUES.map(k => [k, Board.syncTasks([], shared.queues[k])])), w = { shared, projects: Crew.projects({ shared, mine: Board.blank(), queues }, now), queues };
   const robots = Crew.robots(w), triage = Crew.triage(w, robots), domains = Crew.domains(w, robots, triage);
   return {
     now, name: 'Timothy', web: true, llm: false, board: { updated: shared.updated, updatedBy: shared.updatedBy, from: 'GitHub', at: +now - 24e4, problem: '' }, projects: w.projects, robots, triage, domains,
@@ -103,6 +103,9 @@ const SAID = [
   ['task', 'lantern-tales', 'how is the boss fight coming along', /still in Claude Max\u2019s queue/], ['task', 'psalm-reader', 'is the bookmark screen done', /^Not done yet/], ['weather', '', 'how\'s the weather in testville', /Testville/],
   ['open', 'lantern-tales', 'open lantern tales|open up lantern tales please|show me lantern tales|pull up lantern tales|go to lantern tales|take me to lantern tales'], ['open', 'moss-kingdom-run', 'open the roblox project'],
   ['projects', '', 'how many projects do i have|list my projects|what are my projects|how many projects are there', /^Eight/], ['projects', '', 'what projects are blocked|what\'s blocked|is anything blocked|what\'s stuck|how many projects are blocked', /^One is blocked: Moss Kingdom Run/],
+  ['projects', '', 'which projects are completed|what projects are done|how many projects have i completed|completed projects|finished projects|list my completed projects', /^One is completed: Kite\.$/],
+  ['projects', '', 'which projects are current|what are my current projects|current projects|what projects did i work on lately|which projects were worked on in the last four days|what have i been working on|what did i work on this week|what was worked on recently', /^Eight are current: /],
+  ['projects', '', 'which projects are old|which projects have not been touched|what projects are gathering dust', /^None\. All of them are current\.$/],
   ['projects', '', 'which projects are in progress', /Lantern Tales/], ['projects', '', 'what projects are automated', /Daily Psalm Clips/], ['projects', '', 'what projects are queued', /Paper War/], ['projects', '', 'which project is closest to done', /Lantern Tales|Moss Kingdom Run/],
   ['domain', 'game-forge', 'how\'s game forge|what\'s going on in game forge|how is the game forge doing', /four projects, with two jobs running/], ['domain', 'real-estate', 'real estate|what\'s happening with real estate', /one project/],
   ['domain', 'trading-desk', 'how\'s the trading desk|what\'s going on at the trading desk', /no projects yet/], ['domain', 'memory-cortex', 'memory cortex status', /one project/], ['domain', 'content-studio', 'what\'s up in the content studio', /two projects/], ['domain', 'comm', 'comms|what\'s in comm', /Ann Lee/],
@@ -191,6 +194,67 @@ describe('follow-ups', () => {
   test('"yes" does what was offered, but never by itself when that opens another app', () => {
     const offered = say('what needs my review').about; equal(say('yes', { ...CTX, last: offered }).run.type, 'triage');
     const a = say('yes please', { ...CTX, last: say('what is the capital of france').about }); equal(a.run, null); ok(kinds(a).every(k => k === 'send') && a.actions.length);
+  });
+});
+
+/* ---------- current, older and completed projects ---------- */
+describe('the three lists of projects', () => {
+  // The same board after a while: four were worked on in the last four days and four were not. Two are completed: one of each.
+  const day = n => iso(NOW, -n), DATES = { 'lantern-tales': 2, 'moss-kingdom-run': 12, 'psalm-reader': 4, 'psalm-clips': 0, 'copper-war': 5, 'paper-war': 24, 'open-house': 10, kite: 1 };
+  const aged = (dates, more = {}) => ({ ...FILE, projects: FILE.projects.map(p => ({ ...p, updated: day(dates[p.id] ?? 30), ...(p.id === 'open-house' && { status: 'Completed' }) })), ...more });
+  const LATER = world({}, aged(DATES)), STALE = world({}, aged({}, { queues: {} })), list = (text, ctx = LATER) => say(text, ctx).run?.list;
+
+  test('the board of this test has four of each, going by the rule of the whole dashboard', () => {
+    deepEqual(LATER.projects.filter(p => p.current).map(p => p.id), ['lantern-tales', 'psalm-reader', 'psalm-clips', 'kite']); deepEqual(LATER.projects.filter(p => p.completed).map(p => p.id), ['open-house', 'kite']);
+    const days = ['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'][Board.CURRENT_DAYS]; for (const text of ['which projects are current', 'show current projects', 'how many projects do i have']) match(say(text, LATER).text, new RegExp(`in the last ${days} days`), 'he says the days that the rule has');
+    match(say('which projects are old', LATER).text, new RegExp(`quiet for over ${days} days`));
+  });
+
+  test('asked for one of them he opens it, whatever it is called', () => {
+    const ALL = 'show all projects|show me all my projects|show all of my projects|show every project|open all projects|show the full project list|show all|back to all|let me see all my projects|show me the older projects', CURRENT = 'show current projects|show me only the current projects|only show current projects|go back to current projects|back to the current projects|switch to current|show current|only the current projects|hide the old projects|show my recent projects', DONE = 'show completed projects|show me my completed projects|show the finished projects|switch to completed projects|show completed|open the completed projects|only show the completed projects|show me the projects that are finished';
+    for (const [want, ways] of [['all', ALL], ['current', CURRENT], ['completed', DONE]]) for (const text of ways.split('|')) { const a = say(text, LATER); deepEqual(a.run, { type: 'page', id: 'projects', list: want }, `"${text}": ${a.text}`); }
+    for (const text of ['show me my projects', 'open the projects page', 'go to my projects']) deepEqual(say(text, LATER).run, { type: 'page', id: 'projects' }, 'without a word about which ones the page stays as it is: ' + text);
+  });
+
+  test('"the current ones" are projects only while projects are the subject', () => {
+    const last = say('show all my projects', LATER).about; for (const [text, want] of [['only the current ones', 'current'], ['show the completed ones', 'completed'], ['show all of them', 'all'], ['back to the current ones', 'current']]) equal(list(text, { ...LATER, last }), want, text);
+    for (const text of ['only the current ones', 'show the completed ones', 'show all of them']) { equal(say(text, LATER).run, null, text); equal(say(text, { ...LATER, last: say('what is the weather', LATER).about }).run, null, text); }
+    for (const [text, run] of [['show all my tasks', { type: 'section', id: 'lists' }], ['show all my emails', { type: 'section', id: 'mail' }], ['show me all robots', { type: 'page', id: 'office' }], ['show my completed tasks', null], ['show the latest weather', null]]) { const a = say(text, LATER); equal(a.run?.list, undefined, text); if (run) deepEqual(a.run, run, text); }
+  });
+
+  test('he names the current ones, and says how many others there are', () => {
+    equal(say('what are my projects', LATER).text, 'Four current projects: Lantern Tales, the Psalm Reader App, Daily Psalm Clips and Kite. Four more have been quiet for over four days.');
+    equal(say('which projects are current', LATER).text, 'Four were worked on in the last four days: Lantern Tales, the Psalm Reader App, Daily Psalm Clips and Kite.');
+    equal(say('which projects are old', LATER).text, 'Four have been quiet for over four days: Moss Kingdom Run, Copper War, Paper War and the Open House Website.');
+    match(say('all projects', LATER).text, /^Eight projects: .*Four of them were worked on in the last four days\.$/); match(say('how many projects do i have', LATER).text, /^Eight: .*Four of them were worked on in the last four days\.$/);
+    equal(say('which projects are completed', LATER).text, 'Two are completed: the Open House Website and Kite.');
+    match(say('what projects are active', LATER).text, /^Two are under way: Lantern Tales and the Psalm Reader App\. One other should be, but has been quiet for over four days\.$/);
+    // The button under each answer opens the list that has all of these in it.
+    for (const [text, want] of [['which projects are current', 'current'], ['which projects are old', 'all'], ['which projects are completed', 'completed'], ['which projects are blocked', 'all'], ['what projects are automated', 'current'], ['all projects', 'all']]) equal(say(text, LATER).actions.at(-1).do.list, want, text);
+  });
+
+  test('robots and domains: the current ones, and a word about the others', () => {
+    equal(say('which projects is claude on', LATER).text, 'Claude Max is on one current project: Lantern Tales. Two more have been quiet for over four days.');
+    match(say('how is the game forge', LATER).text, /^Game Forge has one current project and three older ones, with two jobs running now\./); equal(say('what\'s going on in real estate', LATER).text, 'Real Estate has one project. The Open House Website is completed. It was last worked on ten days ago.');
+    match(say('how is copper war', LATER).text, /^Copper War is active\. .*It was last worked on five days ago\.$/); doesNotMatch(say('how is lantern tales', LATER).text, /last worked on/);
+  });
+
+  test('a completed project is done, has nothing next and is not what to do first', () => {
+    match(say('is the open house website done', LATER).text, /^Yes\. The Open House Website is completed\.$/); match(say('what\'s next on the open house website', LATER).text, /^Nothing\. The Open House Website is completed\.$/);
+    for (const text of ['which projects have no next step', 'what should i do first', 'which project is closest to done']) doesNotMatch(say(text, LATER).text, /Open House/, text);
+  });
+
+  test('when nothing was worked on for days he says so, and opens what there is', () => {
+    for (const text of ['which projects are current', 'what have i been working on']) { const a = say(text, STALE); equal(a.text, 'Nothing was worked on in the last four days.'); equal(a.actions.at(-1).do.list, 'all'); }
+    match(say('show current projects', STALE).text, /^Your current projects\. Nothing was worked on in the last four days\.$/); match(say('what are my projects', STALE).text, /^Eight projects: .*None of them was worked on in the last four days\.$/);
+    match(say('what are you working on').text, /^I\u2019m looking after Daily Psalm Clips/); doesNotMatch(say('what are you working on', STALE).text, /looking after/);
+    match(say('how is the game forge', STALE).text, /^Game Forge has four projects, but none of them was worked on in the last four days\./); match(say('which projects is claude on', STALE).text, /None of them was worked on in the last four days\.$/);
+    const none = world({}, { ...FILE, projects: FILE.projects.slice(0, 2) }); equal(say('show completed projects', none).text, 'Your completed projects. Nothing is completed at the moment.'); ok(say('show completed projects', none).run);
+  });
+
+  test('a real AI is told which are current, first of all, and since when the others are quiet', () => {
+    const s = Jarvis.system(LATER); match(s, /PROJECTS \(8, 4 of them were worked on in the last four days\):/); match(s, /Copper War: Active; last worked on five days ago/); match(s, /Open House Website: Completed; last worked on ten days ago/);
+    ok(s.indexOf('- Kite') < s.indexOf('- Roblox: Moss Kingdom Run'), 'the current ones come first'); doesNotMatch(s, /Lantern Tales \/ Keeper V12: In Progress; last worked/); match(Jarvis.system(CTX), /PROJECTS \(8\):/);
   });
 });
 

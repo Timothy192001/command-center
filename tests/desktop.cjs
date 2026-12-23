@@ -90,7 +90,7 @@ async function test() {
     await check('the first start without internet shows the board that came with the app', async () => {
       await start();
       await until('the board is shown', state(s => s.board.from === 'here'));
-      assert.equal(await page.locator('#projGrid .proj').count(), projects.length);
+      assert.equal(await page.locator('#projLists [data-pv=all] b').textContent(), String(projects.length));
     });
 
     await check('a connection that never answers does not hold up the page, and is given up after 15 seconds', async () => {
@@ -116,6 +116,14 @@ async function test() {
       assert.equal(await page.locator('#dlabels [data-domain]').count(), 6, 'the front screen has its six domains');
       assert.equal(await page.evaluate(() => document.getElementById('neural').classList.contains('flat')), false, 'the 3D works');
       await projectsPage();
+      // It opens with what was worked on in the last 4 days. All and Completed are one press away.
+      const lit = () => page.locator('#projLists [aria-pressed=true]').getAttribute('data-pv');
+      assert.equal(await lit(), 'current');
+      for (const list of ['current', 'completed', 'all']) {
+        const button = page.locator(`#projLists [data-pv=${list}]`); await button.click();
+        assert.equal(await lit(), list);
+        assert.equal(await page.locator('#projGrid .proj').count(), +await button.locator('b').textContent(), list);
+      }
       assert.deepEqual(await page.locator('#projGrid .proj').evaluateAll(list => list.map(c => c.dataset.pid)), projects.map(p => p.id));
       for (const p of projects) assert.ok((await card(p.id).textContent()).includes(p.name), p.name);
       for (const [queue, a] of [['jarvis', 'grok'], ['chatgpt', 'gpt'], ['claude', 'claude']]) {

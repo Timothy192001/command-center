@@ -4,7 +4,8 @@
 // lost and nothing new from the other assistants is hidden.
 // There is no page or storage code in this file, so tests/ can run it in Node as well.
 (root => {
-  const STATUSES = ['In Progress', 'Active', 'Needs Review', 'Ready to Ship', 'Blocked', 'Automated', 'Queued'];
+  const STATUSES = ['In Progress', 'Active', 'Needs Review', 'Ready to Ship', 'Blocked', 'Automated', 'Queued', 'Completed'];
+  const STATUS_WORDS = { complete: 'Completed', done: 'Completed', finished: 'Completed', shipped: 'Completed' };      // what people write instead
   const OWNERS = { Claude: 'Claude Max', ChatGPT: 'ChatGPT', Jarvis: 'Jarvis', Timothy: 'Timothy' };   // filter name -> name used in the file
   const QUEUES = ['jarvis', 'chatgpt', 'claude'];      // the assistants this app can hand a task to; other queues in the file are only shown
   const TASK_STATUSES = ['queued', 'working', 'review', 'done'];      // review: finished enough for Timothy to look at
@@ -30,7 +31,7 @@
      doesn't know or can't show stays in it. */
   const CLEAN = {
     name: str,
-    status: v => STATUSES.find(x => x.toLowerCase() === words(v)) || str(v) || 'Queued',
+    status: v => STATUSES.find(x => x.toLowerCase() === words(v)) || own(STATUS_WORDS, words(v)) || str(v) || 'Queued',
     owners: v => [...new Set((Array.isArray(v) ? v : [v]).flatMap(o => str(o).split(/\s*[+/,&]\s*|\s+and\s+/i)).filter(Boolean))],
     next: str,
     blocker: str,
@@ -80,7 +81,7 @@
   }
 
   /* ---------- this device's changes ----------
-     edits: { projectId: { was: {field: shared value when edited}, now: {field: value here} } } */
+     edits: { projectId: { was: {field: shared value when edited}, now: {field: value here}, at: when, in milliseconds } } */
   const blank = () => ({ edits: {}, added: [], removed: [] });
 
   // Steps are merged one by one, so a tick here and a tick by somebody else both count.
@@ -108,12 +109,12 @@
   }
 
   // What to show: the shared projects with this device's changes on top.
-  // Each changed project gets local: 'edited' | 'added', and clash: fields that somebody else
-  // has changed in the shared file since they were edited here.
+  // Each changed project gets local: 'edited' | 'added', clash: fields that somebody else has
+  // changed in the shared file since they were edited here, and touched: when it was edited here.
   function view(shared, mine) {
     const list = (shared?.projects || []).filter(p => !mine.removed.includes(p.id)).map(p => {
       const e = own(mine.edits, p.id); if (!e) return p;
-      const out = { ...p, local: 'edited', clash: [] };
+      const out = { ...p, local: 'edited', clash: [], touched: e.at || 0 };
       for (const f of Object.keys(e.now)) {
         if (f === 'steps') { out.steps = mergeSteps(e.was.steps, e.now.steps, p.steps); continue; }
         out[f] = e.now[f];
@@ -135,7 +136,7 @@
         const v = f === 'steps' ? mergeSteps(e.was.steps, e.now.steps, p.steps) : e.now[f];
         if (!same(v, p[f])) { now[f] = v; was[f] = f === 'steps' ? p.steps : e.was[f]; }
       }
-      if (Object.keys(now).length) edits[id] = { was, now };
+      if (Object.keys(now).length) edits[id] = { ...e, was, now };
     }
     for (const a of mine.added) {
       const p = by.get(a.id); if (!p) { added.push(a); continue; }
@@ -151,15 +152,16 @@
   // Which fields differ between two versions of a project (what a form actually changed).
   const diff = (before, after) => Object.fromEntries(FIELDS.filter(f => f in after).map(f => [f, CLEAN[f](after[f])]).filter(([f, v]) => !same(v, before[f])));
 
-  function edit(shared, mine, id, patch) {
+  // at: when this is done, in milliseconds.
+  function edit(shared, mine, id, patch, at) {
     patch = clean(patch);
-    if (mine.added.some(p => p.id === id)) return { ...mine, added: mine.added.map(p => p.id === id ? { ...p, ...patch } : p) };
+    if (mine.added.some(p => p.id === id)) return { ...mine, added: mine.added.map(p => p.id === id ? { ...p, ...patch, ...(at && { updated: today(new Date(at)) }) } : p) };
     const p = shared.projects.find(p => p.id === id); if (!p) return mine;
     const e = own(mine.edits, id), was = { ...e?.was }, now = { ...e?.now };
     for (const [f, v] of Object.entries(patch)) {
       if (same(v, p[f])) { delete now[f]; delete was[f]; } else { now[f] = v; was[f] = p[f]; }
     }
-    const edits = { ...mine.edits, [id]: { was, now } };
+    const edits = { ...mine.edits, [id]: { was, now, ...(at && { at }) } };
     if (!Object.keys(now).length) delete edits[id];
     return { ...mine, edits };
   }
@@ -178,11 +180,11 @@
   function takeShared(shared, mine, id) {
     const e = own(mine.edits, id), p = shared.projects.find(p => p.id === id); if (!e || !p) return mine;
     const only = Object.keys(e.now).filter(f => f === 'steps' || same(p[f], e.was[f])), pick = o => Object.fromEntries(only.map(f => [f, o[f]]));
-    return only.length ? { ...mine, edits: { ...mine.edits, [id]: { was: pick(e.was), now: pick(e.now) } } } : undo(mine, id);
+    return only.length ? { ...mine, edits: { ...mine.edits, [id]: { ...e, was: pick(e.was), now: pick(e.now) } } } : undo(mine, id);
   }
   function keepMine(shared, mine, id) {
     const e = own(mine.edits, id), p = shared.projects.find(p => p.id === id); if (!e || !p) return mine;
-    return { ...mine, edits: { ...mine.edits, [id]: { now: e.now, was: Object.fromEntries(Object.keys(e.now).map(f => [f, f === 'steps' ? e.was.steps : p[f]])) } } };
+    return { ...mine, edits: { ...mine.edits, [id]: { ...e, was: Object.fromEntries(Object.keys(e.now).map(f => [f, f === 'steps' ? e.was.steps : p[f]])) } } };
   }
 
   /* ---------- assistants' queues ----------
@@ -265,14 +267,37 @@
   /* ---------- showing it ---------- */
   // Clearly newer, going by the "updated" line. Used only when GitHub itself can't be asked.
   const newer = (a, b) => (day(a?.updated) || 0) > (day(b?.updated) || 0);
-  // Progress comes from the steps when there are any. null means nobody has said yet.
+  // Progress comes from the steps when there are any. null means nobody has said yet. Marked Completed is all of it, also with a step left open.
   function progress(p) {
-    const done = p.steps.filter(s => s.done).length;
-    return p.steps.length ? { pct: Math.round(done / p.steps.length * 100), done, of: p.steps.length } : { pct: p.progress, done: 0, of: 0 };
+    const done = p.steps.filter(s => s.done).length, of = p.steps.length;
+    return { pct: p.status === 'Completed' ? 100 : of ? Math.round(done / of * 100) : p.progress, done, of };
   }
   const ownerGroup = name => { const s = str(name).toLowerCase(); return /claude/.test(s) ? 'Claude' : /chat\s*gpt|astro/.test(s) ? 'ChatGPT' : /jarvis|grok/.test(s) ? 'Jarvis' : /^tim/.test(s) ? 'Timothy' : ''; };
   // "Active" projects are under way too, so they show under the In Progress filter.
   const matches = (p, status, owner) => (status === 'All' || p.status === status || (status === 'In Progress' && p.status === 'Active')) && (owner === 'All' || p.owners.some(o => ownerGroup(o) === owner));
+
+  /* ---------- current and completed ----------
+     Current is what was worked on within the last four days, and that is what the app opens with. It goes by the
+     project's "updated" date, by a change made to it on this device, and by the tasks that belong to it:
+     [{ project, status, at }], at being when it was last started or finished here. A job that is running right now
+     counts too. A project that says nothing about when stays current: a missing date must not make it disappear. */
+  const CURRENT_DAYS = 4;
+  // When it was last worked on. null: nobody has said.
+  function lastWorked(p, tasks = []) {
+    const at = Math.max(+day(p.updated) || 0, p.touched || 0, ...tasks.filter(t => t.project === p.id).map(t => t.at || 0));
+    return at ? new Date(at) : null;
+  }
+  const dayNumber = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5;      // whole days, so it makes no difference what time it is or when the clocks change
+  function current(p, now = new Date(), tasks = []) {
+    if (tasks.some(t => t.project === p.id && t.status === 'working')) return true;
+    const at = lastWorked(p, tasks); return !at || dayNumber(now) - dayNumber(at) <= CURRENT_DAYS;
+  }
+  // Completed is what says so, or has every step ticked. Unless its status says that something is still to come: a look from Timothy, putting it out, or the next run.
+  const TO_COME = ['Needs Review', 'Ready to Ship', 'Blocked', 'Automated', 'Queued'];
+  const completed = p => p.status === 'Completed' || (!TO_COME.includes(p.status) && (p.steps.length ? p.steps.every(s => s.done) : p.progress === 100));
+  // The three lists to choose from. crew.js puts "current" on each project; one without it counts as current.
+  const VIEWS = { current: p => p.current !== false, all: () => true, completed };
+
   // "owner/name" or a full https link; anything else (javascript:, http:) is not turned into a link.
   function repoLink(repo) {
     const s = str(repo);
@@ -280,9 +305,10 @@
     try { const u = new URL(s); return u.protocol === 'https:' ? u.href : ''; } catch (e) { return ''; }
   }
   // Plain dates (2026-12-21) are that day wherever you are, not midnight in London.
-  function day(v) { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(str(v)), d = m ? new Date(+m[1], m[2] - 1, +m[3]) : new Date(str(v) || NaN); return isNaN(d) ? null : d; }
+  // Without a year it is no date: for "Dec 22" a browser makes one up, and that is 2001.
+  function day(v) { const s = str(v), m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s), d = m ? new Date(+m[1], m[2] - 1, +m[3]) : new Date(/\b\d{4}\b/.test(s) ? s : NaN); return isNaN(d) ? null : d; }
   const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-  const Board = { STATUSES, OWNERS, QUEUES, TASK_STATUSES, AGENT_STATUSES, FIELDS, slug, read, blank, view, settle, diff, edit, add, remove, undo, takeShared, keepMine, runningHere, syncTasks, pending, write, newer, progress, ownerGroup, matches, repoLink, day, today };
+  const Board = { STATUSES, OWNERS, QUEUES, TASK_STATUSES, AGENT_STATUSES, FIELDS, slug, read, blank, view, settle, diff, edit, add, remove, undo, takeShared, keepMine, runningHere, syncTasks, pending, write, newer, progress, ownerGroup, matches, CURRENT_DAYS, lastWorked, current, completed, VIEWS, repoLink, day, today };
   if (typeof module === 'object' && module.exports) module.exports = Board; else root.Board = Board;
 })(globalThis);

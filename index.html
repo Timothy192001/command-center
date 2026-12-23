@@ -79,14 +79,21 @@
           <section class="panel full" id="projects">
             <div class="ph">
               <h2>Projects</h2>
+              <div class="plists" id="projLists" role="group" aria-label="Which projects to show" hidden>
+                <button type="button" data-pv="current" aria-pressed="true" title="Worked on in the last 4 days">Current<b></b></button>
+                <button type="button" data-pv="all" aria-pressed="false" title="Everything on the board">All<b></b></button>
+                <button type="button" data-pv="completed" aria-pressed="false" title="Everything that is done">Completed<b></b></button>
+              </div>
               <p class="note" id="projMeta" aria-live="polite"></p>
-              <button type="button" id="projReload">Reload from GitHub</button>
-              <button type="button" id="projExport">Export projects.json</button>
-              <button type="button" id="projAdd">Add project</button>
+              <div class="pdo">
+                <button type="button" id="projReload">Reload<span> from GitHub</span></button>
+                <button type="button" id="projExport">Export<span> projects.json</span></button>
+                <button type="button" id="projAdd">Add project</button>
+              </div>
             </div>
             <div class="pfilt" id="projFilt">
               <div class="tabs" id="projStatus" role="group" aria-label="Show by status">
-                <button type="button" data-st="All" aria-pressed="false">All<b></b></button>
+                <button type="button" data-st="All" aria-pressed="false">Any<span> status</span><b></b></button>
                 <button type="button" data-st="In Progress" aria-pressed="false">In Progress<b></b></button>
                 <button type="button" data-st="Needs Review" aria-pressed="false" data-some>Needs Review<b></b></button>
                 <button type="button" data-st="Ready to Ship" aria-pressed="false" data-some>Ready to Ship<b></b></button>

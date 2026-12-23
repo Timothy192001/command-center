@@ -5,6 +5,7 @@
 //   node tests/smoke.cjs 1/3        a third of them, so that three of these can run at the same time (2/3 and 3/3 are the rest)
 // Nothing leaves this machine. A small server stands in for the site, GitHub, the weather and the AI
 // sites, and a request to any other address is a failure.
+process.env.TZ = 'America/Chicago';      // where the pages in here are as well: which projects are current depends on what day it is
 const assert = require('node:assert/strict'), crypto = require('node:crypto'), fs = require('node:fs'), https = require('node:https');
 const os = require('node:os'), path = require('node:path');
 const { execSync, spawnSync } = require('node:child_process');
@@ -31,13 +32,15 @@ const SITE = { grok: 'grok.com/', gpt: 'chatgpt.com/', claude: 'claude.ai/new' }
    REAL is the file in this repository. The checks work out what to expect from it, so it can change.
    Anything that needs a particular situation uses the small made-up board. */
 const REAL = JSON.parse(file('projects.json'));
+// Counted from today, because the page opens with the projects of the last four days.
+const daysAgo = n => { const d = new Date(); return Board.today(new Date(d.getFullYear(), d.getMonth(), d.getDate() - n)); };
 const project = (id, more) => ({
   id, name: id[0].toUpperCase() + id.slice(1), status: 'In Progress', owners: [], next: '', blocker: '', notes: '',
-  steps: [], progress: null, repo: '', updated: '2026-12-20', ...more,
+  steps: [], progress: null, repo: '', updated: daysAgo(1), ...more,
 });
 const task = (id, status = 'queued') => ({ id, project: 'rocket', title: 'Title of ' + id, prompt: `The whole prompt of ${id},\nwith a second line.`, status });
 const SMALL = {
-  schema: 1, name: 'Test board', updated: '2026-12-20', updatedBy: 'ChatGPT', howToUpdate: ['Edit this file.'],
+  schema: 1, name: 'Test board', updated: daysAgo(1), updatedBy: 'ChatGPT', howToUpdate: ['Edit this file.'],
   projects: [
     project('rocket', {
       owners: ['ChatGPT', 'Claude Max'], next: 'Paint the fins', notes: 'Second try.', repo: 'somebody/rocket',
@@ -51,9 +54,15 @@ const SMALL = {
   ],
   queues: { jarvis: [task('j1'), task('j2')], chatgpt: [task('g1'), task('g2', 'done')], claude: [task('c1', 'working'), task('c2'), task('c3')] },
 };
-const MIXED = { ...SMALL, projects: [...SMALL.projects, ...REAL.projects.filter(p => !SMALL.projects.some(s => s.id === p.id))] };
+// With two that nobody has touched for more than four days, and two that are completed. The regatta is still current.
+const AGED = { ...SMALL, projects: [...SMALL.projects,
+  project('cabin', { status: 'Automated', owners: ['Claude Max'], next: 'Fell a tree', updated: daysAgo(5) }),
+  project('museum', { status: 'Completed', owners: ['ChatGPT'], updated: daysAgo(60) }),
+  project('regatta', { status: 'Active', owners: ['Jarvis'], updated: daysAgo(4), steps: [{ text: 'Sail', done: true }, { text: 'Win', done: true }] }),
+] };
+const MIXED = { ...AGED, projects: [...AGED.projects, ...REAL.projects.filter(p => !AGED.projects.some(s => s.id === p.id))] };
 // The same world the page works out from a board, before anything is changed on the device.
-const worldOf = board => { const shared = Board.read(board); return { shared, projects: Board.view(shared, Board.blank()), queues: Object.fromEntries(Board.QUEUES.map(k => [k, Board.syncTasks([], shared.queues[k])])) }; };
+const worldOf = board => { const shared = Board.read(board), queues = Object.fromEntries(Board.QUEUES.map(k => [k, Board.syncTasks([], shared.queues[k])])); return { shared, projects: Crew.projects({ shared, mine: Board.blank(), queues }), queues }; };
 const having = (id, fields, board = SMALL) => { board = copy(board); Object.assign(board.projects.find(p => p.id === id), fields); return board; };
 
 /* ---------- the outside world ----------
@@ -182,7 +191,7 @@ class Visitor {
     this.context.on('response', r => r.status() >= 400 && lost(r, r.status()));
     this.page = await this.context.newPage(); return this;
   }
-  $(selector) { return this.page.locator(selector); }
+  $(selector, that) { return this.page.locator(selector, that); }
   press(what) { what = typeof what === 'string' ? this.$(what) : what; return this.phone ? what.tap() : what.click(); }
   // A visit from a bookmark, and a reload. Both wait for the board; `from` is where it has to come from this time.
   // at: where the bookmark leads. Most checks are about the projects page; '' is the front screen.
@@ -211,7 +220,7 @@ class Visitor {
   no3D() { return this.context.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/.test(type) ? null : get.call(this, type, ...rest); }; }); }
   async reload(from = 'GitHub') { const since = Date.now(); await this.page.reload(); await this.ready(from, since); }
   async ready(from, since) {
-    await expect(this.$('#projGrid .proj').first()).toBeVisible();
+    await expect(this.$('#projGrid .proj, #projGrid .pempty [data-pv]').first()).toBeVisible();      // the real board may have nothing from the last four days
     if (from) await this.saved(s => s.board?.from === from && s.board.at >= since);
   }
   // Somebody else changes the board, and the page notices by itself, as it does when the phone gets its signal back.
@@ -240,6 +249,9 @@ class Visitor {
   }
   clipboard() { return this.page.bringToFront().then(() => this.page.evaluate(() => navigator.clipboard.readText())); }
 
+  // The projects page opens with the current projects. Checks that are about every project ask for all of them first.
+  async list(which) { await this.press(`#projLists [data-pv="${which}"]`); await this.lists(which); }
+  async lists(which) { await expect.poll(() => this.$('#projLists [aria-pressed=true]').evaluateAll(lit => lit.map(b => b.dataset.pv)), { message: 'the list on screen' }).toEqual([which]); }
   card(id) { return this.$(`.proj[data-pid="${id}"]`); }
   ids() { return this.$('#projGrid .proj').evaluateAll(list => list.map(c => c.dataset.pid)); }
   async form(id) {
@@ -342,10 +354,11 @@ check('letters that never arrive do not keep the page blank, or without a copy f
 
 check('every project is there with its status, progress, next step, blocker and link', { board: MIXED }, async t => {
   await t.open();
+  await t.list('all');
   const { projects } = Board.read(MIXED);
   assert.deepEqual(await t.ids(), projects.map(p => p.id));
   for (const p of projects) {
-    const done = p.steps.filter(s => s.done).length, progress = p.steps.length ? Math.round(done / p.steps.length * 100) : p.progress;
+    const done = p.steps.filter(s => s.done).length, progress = p.status === 'Completed' ? 100 : p.steps.length ? Math.round(done / p.steps.length * 100) : p.progress;
     const link = p.repo && (p.repo.includes('://') ? p.repo : 'https://github.com/' + p.repo);
     await t.shows(p.id, { name: p.name, status: p.status, blocker: p.blocker, progress, link, ...(p.next && { next: p.next }) });
     for (const owner of p.owners) await expect(t.card(p.id)).toContainText(owner);
@@ -356,18 +369,170 @@ check('every project is there with its status, progress, next step, blocker and 
   }
 });
 
-check('every filter, and every pair of filters, shows exactly the right projects', { board: MIXED }, async t => {
+check('every filter, and every pair of filters, shows exactly the right projects in each of the three lists', { board: MIXED }, async t => {
   await t.open();
-  const { projects } = Board.read(MIXED), who = { All: /^/, Claude: /claude/i, ChatGPT: /chatgpt|astro/i, Jarvis: /jarvis|grok/i, Timothy: /^timothy/i };
-  for (const st of ['All', 'In Progress', 'Blocked', 'Automated', 'Queued']) {
-    await t.press(`#projStatus [data-st="${st}"]`);
-    for (const ow of Object.keys(who)) {
-      await t.press(`#projOwner [data-ow="${ow}"]`);
-      const right = p => (st === 'All' || p.status === st || (st === 'In Progress' && p.status === 'Active')) && (ow === 'All' || p.owners.some(o => who[ow].test(o)));
-      await expect.poll(() => t.ids(), { message: `${st} + ${ow}` }).toEqual(projects.filter(right).map(p => p.id));
-      const pressed = t.$('#projStatus [aria-pressed=true], #projOwner [aria-pressed=true]');
-      assert.deepEqual(await pressed.evaluateAll(list => list.map(b => b.dataset.st || b.dataset.ow)), [st, ow]);
+  const { projects } = worldOf(MIXED), who = { All: /^/, Claude: /claude/i, ChatGPT: /chatgpt|astro/i, Jarvis: /jarvis|grok/i, Timothy: /^timothy/i };
+  const ANY = ['All', 'In Progress', 'Blocked', 'Automated', 'Queued'], numbers = where => t.$(`${where} button:not([hidden]) b`).allTextContents();
+  for (const [list, of, statuses] of [['all', () => true, ANY], ['current', p => p.current, ANY], ['completed', p => p.completed, ['All']]]) {
+    await t.list(list);
+    for (const st of statuses) {
+      if (list !== 'completed') await t.press(`#projStatus [data-st="${st}"]`);
+      const fits = (p, st, ow) => of(p) && (st === 'All' || p.status === st || (st === 'In Progress' && p.status === 'Active')) && (ow === 'All' || p.owners.some(o => who[ow].test(o)));
+      for (const ow of Object.keys(who)) {
+        await t.press(`#projOwner [data-ow="${ow}"]`);
+        await expect.poll(() => t.ids(), { message: `${list}: ${st} + ${ow}` }).toEqual(projects.filter(p => fits(p, st, ow)).map(p => p.id));
+        const pressed = t.$('#projStatus:not([hidden]) [aria-pressed=true], #projOwner [aria-pressed=true]');
+        assert.deepEqual(await pressed.evaluateAll(list => list.map(b => b.dataset.st || b.dataset.ow)), list === 'completed' ? [ow] : [st, ow]);
+      }
+      // The number on a filter is what it would show, together with the other one.
+      assert.deepEqual(await numbers('#projOwner'), Object.keys(who).map(ow => String(projects.filter(p => fits(p, st, ow)).length)), `${list}: ${st}`);
+      await t.press('#projOwner [data-ow="All"]');
     }
+  }
+  assert.deepEqual(await numbers('#projLists'), [p => p.current, () => true, p => p.completed].map(of => String(projects.filter(of).length)));
+});
+
+/* ---------- the three lists of projects ---------- */
+check('the projects page opens with what was worked on in the last 4 days, and all or the completed ones are one press away', { board: AGED }, async t => {
+  const all = AGED.projects.map(p => p.id), now = all.filter(id => !['cabin', 'museum'].includes(id)), done = ['museum', 'regatta'];
+  const shows = async (list, ids) => { await t.lists(list); await expect.poll(() => t.ids()).toEqual(ids); };
+  await t.open();
+  await shows('current', now);
+  assert.deepEqual(await t.$('#projLists button').evaluateAll(list => list.map(b => [...b.childNodes].map(n => n.textContent.trim().toLowerCase()).join(' '))), ['current 7', 'all 9', 'completed 2']);
+  await expect(t.$('.polder')).toContainText('2 more weren\u2019t worked on in the last 4 days');
+  await t.list('all');
+  await shows('all', all);
+  await expect(t.$('.polder')).toHaveCount(0);
+  await expect(t.$('.pold')).toHaveText([/^last worked on \w+ \d+/, /^last worked on \w+ \d+/]);
+  await t.list('completed');
+  await shows('completed', done);
+  await expect(t.$('#projStatus')).toBeHidden();      // they all have the same one
+  await t.shows('museum', { status: 'Completed', progress: 100 });
+  await t.list('current');
+  await shows('current', now);
+  // The line below the last card leads to all of them too. It goes away with that, so you go on at the buttons.
+  await t.press('.polder [data-pv]');
+  await shows('all', all);
+  await expect(t.$('#projLists [data-pv=all]')).toBeFocused();
+  await expect(t.$('#projLists [data-pv=all]')).toBeInViewport();
+  // The app starts with the current ones, and coming back to it after a while is a start as well. A look at another app is not.
+  await t.reload();
+  await shows('current', now);
+  await t.list('completed');
+  const away = minutes => t.page.evaluate(minutes => {
+    const real = Date.now, hidden = on => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => on }); document.dispatchEvent(new Event('visibilitychange')); };
+    hidden(true); Date.now = () => real() + minutes * 60e3; hidden(false); Date.now = real; delete document.hidden;
+  }, minutes);
+  await away(5);
+  await shows('completed', done);
+  await away(31);
+  await shows('current', now);
+});
+
+check('a list with nothing in it says why, and one press leads on', { board: { ...SMALL, projects: SMALL.projects.map((p, i) => ({ ...p, updated: daysAgo(10 + i) })), queues: {} } }, async t => {
+  const ids = SMALL.projects.map(p => p.id), empty = t.$('.pempty'), day = new Date(daysAgo(10) + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  await t.open();
+  await expect(empty).toContainText('Nothing worked on in the last 4 days');
+  await expect(empty).toContainText('Latest: Rocket, ' + day);
+  await expect(t.$('#projFilt')).toBeHidden();      // there is nothing to choose from
+  await t.press(empty.locator('button', { hasText: 'Show all 6 projects' }));
+  await t.lists('all');
+  assert.deepEqual(await t.ids(), ids);
+  await t.list('completed');
+  await expect(empty).toContainText('Nothing is completed yet');
+  // The front screen and the systems say the same, and the projects are still in there.
+  await t.go('neural');
+  const area = t.$('#dlabels [data-domain="memory-cortex"]');
+  await t.press(area);
+  await expect(t.$('#shBody .note', { hasText: 'Nothing in the last 4 days.' })).toBeVisible();
+  await expect(t.$('#shBody [data-go="project:rocket"]').first()).toBeHidden();
+  await t.press(t.$('#shBody .older summary', { hasText: '5 older projects' }));
+  await t.press(t.$('#shBody [data-go="project:rocket"]').first());
+  await t.on('projects');
+  await t.lists('all');
+  await expect(t.card('rocket')).toBeInViewport();
+  // Somebody works on them again: they are back by themselves.
+  await t.list('current');
+  await expect(empty).toBeVisible();
+  await t.refresh(SMALL);
+  await expect.poll(() => t.ids()).toEqual(ids);
+  await expect(empty).toHaveCount(0);
+});
+
+check('a filter that leaves nothing says so, and offers the older ones or to clear it', { board: AGED }, async t => {
+  const empty = t.$('.pempty');
+  await t.open();
+  await t.press('#projStatus [data-st="Automated"]');
+  await t.press('#projOwner [data-ow="Claude"]');
+  await expect(empty).toContainText('No Automated projects for Claude in the last 4 days.');
+  await t.press(empty.locator('button', { hasText: 'Show 1 project from before' }));
+  await t.lists('all');
+  assert.deepEqual(await t.ids(), ['cabin']);
+  await t.press('#projStatus [data-st="Blocked"]');
+  await expect(empty).toContainText('No Blocked projects for Claude.');
+  await t.press(empty.locator('button', { hasText: 'Clear the filter' }));
+  assert.deepEqual(await t.ids(), AGED.projects.map(p => p.id));
+  await t.list('completed');
+  await t.press('#projOwner [data-ow="Timothy"]');
+  await expect(empty).toContainText('No completed projects for Timothy.');
+  await t.press(empty.locator('button', { hasText: 'Clear the filter' }));
+  assert.deepEqual(await t.ids(), ['museum', 'regatta']);
+});
+
+check('what you work on here is current at once, and a card that leaves the list is one press away', { board: AGED }, async t => {
+  const note = t.$('#projNote');
+  await t.open();
+  await t.list('all');
+  await t.change('cabin', { next: 'Pour the floor' });
+  await t.list('current');
+  await t.shows('cabin', { next: 'Pour the floor' });
+  await t.saved(s => s.board.mine.edits.cabin?.at > Date.now() - 6e4);
+  await t.reload();
+  await t.shows('cabin', { next: 'Pour the floor' });
+  // Without that change nobody has worked on it for days.
+  await t.press(t.card('cabin').locator('[data-pundo]'));
+  await expect(t.card('cabin')).toHaveCount(0);
+  await expect(note).toContainText('It is under All now.');
+  await t.press(note.locator('button', { hasText: 'Put my changes back' }));
+  await t.shows('cabin', { next: 'Pour the floor' });
+  // The last tick completes a project, and taking it back opens it again.
+  const count = t.$('#projLists [data-pv="completed"] b');
+  for (const [step, n] of [[1, '2'], [2, '3']]) { await t.press((await t.details('rocket')).locator('[data-step]').nth(step)); await expect(count).toHaveText(n); }
+  await t.shows('rocket', { progress: 100 });
+  await t.list('completed');
+  await t.press((await t.details('regatta')).locator('[data-step]').nth(1));
+  await expect(t.card('regatta')).toHaveCount(0);
+  await expect(note).toContainText('Regatta is under Current now.');
+  await t.press(note.locator('button', { hasText: 'Show it' }));
+  await t.lists('current');
+  await expect(t.card('regatta')).toBeInViewport();
+  // The same for a project that is added while another list is on screen.
+  await t.list('completed');
+  await t.change('', { name: 'Tree house' });
+  await expect(note).toContainText('Saved. Tree house is under Current now.');
+  await t.press(note.locator('button', { hasText: 'Show it' }));
+  await expect(t.card('tree-house')).toBeInViewport();
+});
+
+check('Jarvis opens each of the lists when you ask for it', { board: AGED }, async t => {
+  await t.no3D();
+  await t.open('GitHub', '');
+  const ask = async (text, list, answer) => { await t.$('#prompt').fill(text); await t.$('#prompt').press('Enter'); await t.on('projects'); await t.lists(list); await expect(t.$('#answer')).toContainText(answer); };
+  await ask('show me my completed projects', 'completed', 'Two are completed: Museum and Regatta.');
+  await ask('show all projects', 'all', 'Nine on the board');
+  await ask('only the current ones', 'current', 'Seven were worked on in the last four days');
+});
+
+check('the buttons for the three lists stay small, whole and easy to hit, however wide the screen is', { board: MIXED }, async t => {
+  await t.open();
+  for (const width of t.phone ? [320, 344, 360, 390, 430, 600, 768] : [900, 1024, 1180, 1280, 1440, 1920]) for (const systems of t.phone ? [false] : [true, false]) {
+    await t.page.setViewportSize({ width, height: 820 });
+    if (!t.phone && await t.$('#systems').isVisible() !== systems) await t.page.evaluate(() => Hud.act({ type: 'systems' }));
+    await expect.poll(() => t.page.evaluate(() => [...document.querySelectorAll('#projLists button')].map(b => {
+      b.scrollIntoView({ block: 'center' });
+      const r = b.getBoundingClientRect(), x = r.left + r.width / 2, hit = y => b.contains(document.elementFromPoint(x, y)), first = b.parentNode.firstElementChild.getBoundingClientRect();
+      return [r.height <= 36 ? '' : 'high', Math.abs(r.top - first.top) < 1 ? '' : 'not in one row', b.scrollWidth > b.clientWidth + 1 ? 'cut off' : '', r.left >= 0 && r.right <= innerWidth ? '' : 'off the screen', hit(r.top - 5) && hit(r.bottom + 5) ? '' : 'hard to hit'].filter(Boolean).join(', ');
+    })), { message: `${width} wide${systems ? ', with SYSTEMS open' : ''}` }).toEqual(['', '', '']);
   }
 });
 
@@ -384,6 +549,7 @@ check('the links at the top lead to their sections', async t => {
 });
 
 /* ---------- the three screens ---------- */
+const unfold = async t => { const older = t.$('#shBody .older summary'); if (await older.count()) await t.press(older); };      // projects that nobody has touched for days are folded up
 const CLOSED = async t => { await t.press('#shClose'); await expect(t.$('#sheet')).toBeHidden(); };
 
 check('the front screen has the six domains, and each one opens its own live projects', { board: REAL }, async t => {
@@ -398,12 +564,14 @@ check('the front screen has the six domains, and each one opens its own live pro
     await expect(label.locator('small')).toHaveText(d.sub);
     await t.press(label);
     await expect(t.$('#shTitle')).toHaveText(d.label);
+    await unfold(t);
     for (const p of REAL.projects) await expect(t.$(`#shBody [data-go="project:${p.id}"]`).first()).toBeVisible({ visible: d.projects.some(x => x.id === p.id) });
     for (const task of d.tasks.filter(x => x.status === 'working')) await expect(t.$('#shBody')).toContainText(task.title);
     await CLOSED(t);
   }
   const { id } = domains[0].projects[0];
   await t.press('#dlabels [data-domain="game-forge"]');
+  await unfold(t);
   await t.press(t.$(`#shBody [data-go="project:${id}"]`).last());
   await t.on('projects');
   await expect(t.card(id)).toBeInViewport();
@@ -902,6 +1070,7 @@ check('Cancel changes nothing, and neither does saving a form as it is', { board
   await t.press(form.locator('[data-pcancel]'));
   await expect(form).toHaveCount(0);
   await t.shows('rocket', { next: 'Paint the fins', progress: 33 });
+  await t.list('all');
   for (const id of await t.ids()) await t.submit(await t.form(id));
   await sleep(600);
   assert.deepEqual((await t.state()).board.mine, Board.blank());
@@ -1241,7 +1410,7 @@ check('a new version of the page and of the board shows at the next visit', { tr
   await t.open('here');
   await t.installed();
   Object.assign(t.world.site, changed(3));
-  t.world.board = { ...having('garden', { next: 'Water' }), updated: '2026-12-21' };
+  t.world.board = { ...having('garden', { next: 'Water' }), updated: daysAgo(0) };
   await t.open(null);
   assert.deepEqual(await version(t), ['3', '3']);
   await t.shows('garden', { next: 'Water' });
@@ -1252,13 +1421,15 @@ check('without internet it still opens, with the board and my changes', { board:
   await t.open();
   await t.installed();
   const { projects } = Board.read(REAL), { id } = projects[0];
+  await t.list('all');
   await t.change(id, { next: 'Typed before the tunnel' });
   await t.saved(s => s.board.mine.edits[id]);
   await t.goOffline();
   for (const visit of ['reload', 'open']) {
     await t[visit](null);
+    await t.shows(id, { next: 'Typed before the tunnel' });      // changed just now, so it is a current one
+    await t.list('all');
     assert.deepEqual(await t.ids(), projects.map(p => p.id));
-    await t.shows(id, { next: 'Typed before the tunnel' });
     assert.ok(await t.page.evaluate(() => !!window.THREE && document.body.classList.contains('web')), 'all scripts are there');
   }
   await t.change(id, { next: 'Typed in the tunnel' });
@@ -1542,6 +1713,11 @@ check('nothing sticks out sideways on a narrow phone', { board: REAL, only: 'pho
   await fits('in voice mode');
   await t.press('#vClose');
   await t.go('projects');
+  for (const width of [320, 360]) for (const list of ['current', 'completed', 'all']) {
+    await t.page.setViewportSize({ width, height: 740 });
+    await t.list(list);
+    await fits(`with the list "${list}", ${width} wide`);
+  }
   const ids = await t.ids();
   for (const id of ids) await t.details(id);
   await fits('with all details open');

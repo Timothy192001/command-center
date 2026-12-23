@@ -45,13 +45,21 @@
   const isTimothy = owner => Board.ownerGroup(owner) === 'Timothy';
 
   /* ---------- what the robots are doing ----------
-     world: { shared: the board as read, projects: the board as shown here (Board.view), queues: this device's
+     world: { shared: the board as read, projects: the board as shown here (see projectsOf), queues: this device's
      copy of the three queues, { jarvis: [], chatgpt: [], claude: [] }, waiting: things on this device that wait in
      a domain, such as { comm: 2 } for two emails }. Without queues, the ones in the file count. */
   function tasksOf(id, { shared, queues }) {
-    if (queues?.[id]) return queues[id].map(t => ({ id: t.sid || t.id, title: t.t, project: t.pid || '', status: t.s, here: Board.runningHere(t), robot: id }));
+    if (queues?.[id]) return queues[id].map(t => ({ id: t.sid || t.id, title: t.t, project: t.pid || '', status: t.s, here: Board.runningHere(t), robot: id, at: Math.max(t.started || 0, t.finished || 0) }));
     return (shared?.queues?.[id] || shared?.crewQueues?.[id] || []).map(t => ({ id: t.id, title: t.title, project: t.project || '', status: t.status, here: false, robot: id }));
   }
+  // Every project as it is shown here. Each says when it was last worked on (worked, 0 when nobody has said), whether it is current and whether it is completed (see board.js).
+  function projectsOf({ shared, mine, queues }, now = new Date()) {
+    const tasks = [...Board.QUEUES, ...Object.keys(shared?.crewQueues || {})].flatMap(id => tasksOf(id, { shared, queues }));
+    return Board.view(shared, mine).map(p => ({ ...p, worked: +Board.lastWorked(p, tasks), current: Board.current(p, now, tasks), completed: Board.completed(p) }));
+  }
+  const { current } = Board.VIEWS, currentFirst = list => [...list.filter(current), ...list.filter(p => !current(p))];
+  // Work goes on in these, unless nobody has touched them for days or everything is done.
+  const underWay = p => ['In Progress', 'Active', 'Automated'].includes(p.status) && current(p) && !Board.completed(p);
   const stuck = p => p.status === 'Needs Review' || p.status === 'Blocked';
   const need = p => (p.status === 'Blocked' ? p.blocker || p.next : p.next || p.blocker) || 'ready for you to look at';
 
@@ -62,9 +70,9 @@
     return [...ROBOTS, ...extra].map(r => {
       const post = posts.get(r.id), tasks = tasksOf(r.id, world), having = s => tasks.filter(t => t.status === s);
       const live = having('working'), due = having('review'), next = having('queued'), here = live.filter(t => t.here);
-      const mine = projects.filter(p => p.owners.some(o => robotOf(o) === r.id));
+      const mine = currentFirst(projects.filter(p => p.owners.some(o => robotOf(o) === r.id)));
       // A project that is under way with no other AI on it is this one's work, even without a task in its queue.
-      const steady = mine.filter(p => ['In Progress', 'Automated'].includes(p.status) && p.owners.every(o => isTimothy(o) || robotOf(o) === r.id));
+      const steady = mine.filter(p => p.status !== 'Active' && underWay(p) && p.owners.every(o => isTimothy(o) || robotOf(o) === r.id));
       const review = [
         ...(post?.review ? [{ kind: 'note', id: r.id, text: post.review }] : []),
         ...due.map(t => ({ kind: 'task', id: t.id, text: t.title })),
@@ -90,23 +98,23 @@
   /* ---------- triage: what to look at first ---------- */
   const GO_LIVE = /\b(live|posted|publish(ed)?|ship(ped)?|launch(ed)?|release(d)?|deploy(ed)?|upload(ed)?|premiered?)\b/i;
   // Everything is made and only putting it out is left.
-  const shippable = p => { const left = p.steps.filter(s => !s.done); return p.status === 'Ready to Ship' || (!p.blocker && !stuck(p) && p.status !== 'Queued' && left.length > 0 && left.length < p.steps.length && left.every(s => GO_LIVE.test(s.text))); };
-  const underWay = p => ['In Progress', 'Active', 'Automated'].includes(p.status);
+  const shippable = p => { const left = p.steps.filter(s => !s.done); return p.status === 'Ready to Ship' || (!p.blocker && !stuck(p) && !['Queued', 'Completed'].includes(p.status) && left.length > 0 && left.length < p.steps.length && left.every(s => GO_LIVE.test(s.text))); };
 
+  // What waits for Timothy stays in here however old it is, because nobody else can clear it. The current projects come first.
   function triage(world, crew = robots(world)) {
-    const projects = world.projects || world.shared?.projects || [], tasks = crew.flatMap(r => r.tasks);
+    const projects = currentFirst(world.projects || world.shared?.projects || []), tasks = crew.flatMap(r => r.tasks);
     const item = (p, why) => ({
       kind: 'project', id: p.id, title: p.name, why, domain: domainOf(p), pct: Board.progress(p).pct,
       live: tasks.filter(t => t.project === p.id && t.status === 'working').length, robots: crew.filter(r => r.projects.includes(p)).map(r => r.id),
     });
-    const clash = p => p.clash?.length > 0, asks = p => clash(p) || stuck(p);
+    const clash = p => p.clash?.length > 0, asks = p => clash(p) || stuck(p), busy = p => tasks.some(t => t.project === p.id && t.status === 'working');
     const review = [
       ...projects.filter(clash).map(p => item(p, 'Changed here and on the shared board. Pick which one counts.')),
       ...projects.filter(p => !clash(p) && stuck(p)).map(p => item(p, need(p))),
       ...crew.flatMap(r => r.review.filter(x => x.kind !== 'project').map(x => ({ kind: x.kind === 'task' ? 'task' : 'robot', id: x.id, title: x.kind === 'task' ? x.text : r.name, why: x.kind === 'task' ? r.name + ' wants you to look at this' : x.text, domain: r.home[0] || 'game-forge', pct: null, live: 0, robots: [r.id] }))),
     ];
     const ready = projects.filter(p => !asks(p) && shippable(p)).map(p => item(p, p.next || p.steps.find(s => !s.done)?.text || 'Ready to go out'));
-    const running = projects.filter(p => !asks(p) && !shippable(p) && underWay(p)).map(p => item(p, tasks.find(t => t.project === p.id && t.status === 'working')?.title || p.next || (p.blocker ? 'Held up: ' + p.blocker : 'No next step set')));
+    const running = projects.filter(p => !asks(p) && !shippable(p) && (underWay(p) || busy(p))).map(p => item(p, tasks.find(t => t.project === p.id && t.status === 'working')?.title || p.next || (p.blocker ? 'Held up: ' + p.blocker : 'No next step set')));
     // Work that belongs to no project on the board still counts as running.
     for (const t of tasks) if (t.status === 'working' && !projects.some(p => p.id === t.project)) { const r = crew.find(r => r.id === t.robot); running.push({ kind: 'task', id: t.id, title: t.title, why: r.name, domain: r.home[0] || 'game-forge', pct: null, live: 1, robots: [r.id] }); }
     return { review, running: running.sort((a, b) => b.live - a.live), ready };
@@ -116,15 +124,18 @@
   function domains(world, crew = robots(world), sorted = triage(world, crew)) {
     const projects = world.projects || world.shared?.projects || [], order = { working: 0, review: 1, queued: 2 };
     return DOMAINS.map(d => {
-      const inIt = projects.filter(p => domainOf(p) === d.id), has = new Set(inIt.map(p => p.id));
+      const inIt = currentFirst(projects.filter(p => domainOf(p) === d.id)), has = new Set(inIt.map(p => p.id));
       const team = crew.filter(r => r.home.includes(d.id) || r.projects.some(p => has.has(p.id)));
       const tasks = crew.flatMap(r => r.tasks.filter(t => t.status !== 'done' && (has.has(t.project) || (!projects.some(p => p.id === t.project) && r.home[0] === d.id)))).sort((a, b) => order[a.status] - order[b.status]);
       // Working without a task in a queue counts where that work is.
       const live = tasks.filter(t => t.status === 'working').length + team.filter(r => r.state === 'working' && !r.live.length && (r.project ? has.has(r.project.id) : r.home[0] === d.id)).length;
       const review = sorted.review.filter(x => x.domain === d.id).length, waiting = world.waiting?.[d.id] || 0;
-      return { ...d, projects: inIt, robots: team, tasks, live, review, waiting, badge: live ? 'LIVE' : review || waiting || tasks.length || inIt.some(p => p.status !== 'Active') ? 'ON CALL' : 'STANDBY' };
+      return { ...d, projects: inIt, robots: team, tasks, live, review, waiting, badge: live ? 'LIVE' : review || waiting || tasks.length || inIt.some(p => p.status !== 'Active' && current(p) && !Board.completed(p)) ? 'ON CALL' : 'STANDBY' };
     });
   }
+
+  // What it says where there are projects, but none that is current.
+  const QUIET = `Nothing in the last ${Board.CURRENT_DAYS} days`;
 
   /* ---------- the SYSTEMS panel ----------
      LIVE: at work right now. ON CALL: ready, and waiting for you. STANDBY: nothing to do, or not possible on this device.
@@ -134,7 +145,7 @@
     const claude = crew.find(r => r.id === 'claude'), busy = crew.filter(r => r.state === 'working').length, area = id => domains.find(d => d.id === id);
     const pick = (value, answers) => answers[value] || answers.no;
     const some = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
-    const work = (id, name) => { const d = area(id); return { id, name, badge: d?.badge || 'STANDBY', note: !d ? '' : d.live ? some(d.live, 'job') + ' running now' : d.tasks.length ? some(d.tasks.length, 'task') + ' waiting' : d.projects.length ? some(d.projects.length, 'project') : 'Nothing posted yet', go: { type: 'domain', id } }; };
+    const work = (id, name) => { const d = area(id), n = d?.projects.filter(current).length; return { id, name, badge: d?.badge || 'STANDBY', note: !d ? '' : d.live ? some(d.live, 'job') + ' running now' : d.tasks.length ? some(d.tasks.length, 'task') + ' waiting' : n ? some(n, 'project') : d.projects.length ? QUIET : 'Nothing posted yet', go: { type: 'domain', id } }; };
     return [
       { id: 'wake-word', name: 'wake word', ...pick(wake, { on: { badge: 'LIVE', note: 'Listening for \u201cJarvis\u201d' }, off: { badge: 'ON CALL', note: 'Off. Turn it on in the voice settings' }, no: { badge: 'STANDBY', note: 'This device doesn\u2019t let a page listen all the time' } }), go: { type: 'settings' } },
       { id: 'speech-in', name: 'speech in', ...pick(speech, { yes: { badge: 'LIVE', note: 'The microphone works here' }, recorder: { badge: 'ON CALL', note: 'Records you, then your AI key writes it out' }, typing: { badge: 'ON CALL', note: 'Use the microphone key on your keyboard' }, no: { badge: 'STANDBY', note: 'No microphone here, so type instead' } }), go: { type: 'settings' } },
@@ -170,6 +181,6 @@ Change nothing else in the file, and commit it to main. If you cannot write to G
 The repository is public. Never put names of clients or leads, addresses, phone numbers, account numbers, balances, positions, passwords or keys in it.`;
   }
 
-  const Crew = { DOMAINS, ROBOTS, domainOf, robotOf, robots, triage, domains, systems, howToPost, shippable };
+  const Crew = { DOMAINS, ROBOTS, QUIET, domainOf, robotOf, projects: projectsOf, robots, triage, domains, systems, howToPost, shippable };
   if (typeof module === 'object' && module.exports) module.exports = Crew; else root.Crew = Crew;
 })(globalThis);

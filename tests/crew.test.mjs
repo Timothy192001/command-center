@@ -10,10 +10,12 @@ const { ok, equal, deepEqual, match, doesNotMatch } = assert;
 const steps = (...names) => names.map(n => ({ text: n.replace(/^x /, ''), done: n.startsWith('x ') }));
 const project = (id, more = {}) => ({ id, name: id[0].toUpperCase() + id.slice(1), status: 'Queued', owners: [], ...more });
 const task = (id, status = 'queued', more = {}) => ({ id, title: 'Title of ' + id, prompt: 'Prompt of ' + id, status, ...more });
+// The day it is in here. A project counts as current for four days after it was worked on, so nothing in this file may ask what day it really is.
+const NOW = new Date(2026, 11, 22, 12), ago = days => Board.today(new Date(2026, 11, 22 - days));
 // The world as app.js hands it over: the board as read, as shown, and this device's own copy of the queues.
 const world = (file, change = () => {}) => {
   const shared = Board.read({ projects: [], ...file }), queues = Object.fromEntries(Board.QUEUES.map(k => [k, Board.syncTasks([], shared.queues[k])]));
-  const w = { shared, projects: Board.view(shared, Board.blank()), queues }; change(w); return w;
+  const w = { shared, projects: Crew.projects({ shared, mine: Board.blank(), queues }, NOW), queues }; change(w); return w;
 };
 const robot = (file, id, change) => Crew.robots(world(file, change)).find(r => r.id === id);
 const REAL = JSON.parse(fs.readFileSync(new URL('../projects.json', import.meta.url), 'utf8'));
@@ -114,9 +116,10 @@ describe('the AI office: what each robot is doing', () => {
 describe('triage: what to look at first', () => {
   const names = list => list.map(x => x.title);
   test('every project is in one place at most, and none that is under way is left out', () => {
-    const t = Crew.triage(world(REAL)), all = [...t.review, ...t.running, ...t.ready].filter(x => x.kind === 'project').map(x => x.id);
+    const w = world(REAL), t = Crew.triage(w), all = [...t.review, ...t.running, ...t.ready].filter(x => x.kind === 'project').map(x => x.id);
     equal(new Set(all).size, all.length);
-    for (const p of REAL.projects) if (Board.STATUSES.includes(p.status) && p.status !== 'Queued') ok(all.includes(p.id), p.id);      // "Paused" or "Done" is allowed too, and is not under way
+    // "Paused" is allowed too, and is not under way. Neither is what is completed, or what nobody has touched for days.
+    for (const p of w.projects) if (Board.STATUSES.includes(p.status) && p.status !== 'Queued' && p.current && !p.completed) ok(all.includes(p.id), p.id);
   });
 
   test('needs my review: blocked, asked for, in review, or changed on two sides', () => {
@@ -150,6 +153,59 @@ describe('triage: what to look at first', () => {
       queues: { claude: [task('c1', 'working', { project: 'c' }), task('c2', 'working')] },
     }));
     deepEqual(running.map(x => [x.title, x.why, x.live]), [['C', 'Title of c1', 1], ['Title of c2', 'Claude Max', 1], ['A', 'No next step set', 0], ['B', 'Paint', 0]]);
+  });
+});
+
+describe('current, older and completed projects', () => {
+  const byId = (file, id, change) => world(file, change).projects.find(p => p.id === id);
+
+  test('each project says when it was last worked on, whether that is current, and whether it is completed', () => {
+    const p = project('x', { updated: ago(4), status: 'Done' });
+    deepEqual(['worked', 'current', 'completed'].map(k => byId({ projects: [p] }, 'x')[k]), [+new Date(2026, 11, 18), true, true]);
+    deepEqual(['worked', 'current', 'completed'].map(k => byId({ projects: [project('x', { updated: ago(5) })] }, 'x')[k]), [+new Date(2026, 11, 17), false, false]);
+    deepEqual(['worked', 'current'].map(k => byId({ projects: [project('x')] }, 'x')[k]), [0, true], 'nobody has said when');
+    ok(byId({ projects: [project('x', { updated: ago(30) })], queues: { 'sermon-builder': [task('s1', 'working', { project: 'x' })] } }, 'x').current, 'also when it is a robot of its own that works on it');
+  });
+
+  test('a task sent or finished on this device counts for its project, and only here', () => {
+    const file = { projects: [project('x', { updated: ago(9) }), project('y', { updated: ago(9) })], queues: { claude: [task('c1', 'done', { project: 'x' })], jarvis: [task('j1', 'done', { project: 'y' })] } };
+    const shared = Board.read(file), queues = Object.fromEntries(Board.QUEUES.map(k => [k, Board.syncTasks([], shared.queues[k])]));
+    const seen = () => Crew.projects({ shared, mine: Board.blank(), queues }, NOW).map(p => p.current);
+    deepEqual(seen(), [false, false]);
+    Object.assign(queues.claude[0], { started: +NOW - 3 * 864e5, finished: +NOW - 2 * 864e5 }); deepEqual(seen(), [true, false]);
+  });
+
+  test('what nobody has touched for days is not running, and lights no badge', () => {
+    const old = { projects: [project('forge', { status: 'In Progress', owners: ['Claude'], next: 'Paint', updated: ago(5), domain: 'game-forge' })] }, fresh = { projects: [{ ...old.projects[0], updated: ago(4) }] };
+    const seen = file => { const w = world(file), crew = Crew.robots(w), t = Crew.triage(w, crew), d = Crew.domains(w, crew, t).find(d => d.id === 'game-forge'); return [crew.find(r => r.id === 'claude').state, t.running.length, d.live, d.badge]; };
+    deepEqual(seen(fresh), ['working', 1, 1, 'LIVE']); deepEqual(seen(old), ['standby', 0, 0, 'STANDBY']);
+    // A job on it changes that at once: it is under way again.
+    deepEqual(seen({ ...old, queues: { claude: [task('c1', 'working', { project: 'forge' })] } }), ['working', 1, 1, 'LIVE']);
+    const w = world(old), panel = Crew.systems({ crew: Crew.robots(w), domains: Crew.domains(w) }).find(s => s.name === 'game forge');
+    deepEqual([panel.badge, panel.note], ['STANDBY', Crew.QUIET]); equal(Crew.QUIET, `Nothing in the last ${Board.CURRENT_DAYS} days`);
+  });
+
+  test('what waits for Timothy or is ready stays in view however old it is, below what is current', () => {
+    const t = Crew.triage(world({ projects: [
+      project('a', { status: 'Blocked', blocker: 'Playtest', updated: ago(40) }), project('b', { status: 'Needs Review', next: 'Look', updated: ago(1) }),
+      project('c', { status: 'Ready to Ship', updated: ago(40) }), project('d', { status: 'Ready to Ship', updated: ago(1) }), project('e', { status: 'Active', updated: ago(40) }),
+    ] }));
+    deepEqual([t.review, t.ready, t.running].map(list => list.map(x => x.id).join('')), ['ba', 'dc', '']);
+  });
+
+  test('a completed project is nobody\u2019s work any more, unless a job is still running on it', () => {
+    const done = { status: 'In Progress', owners: ['Claude'], updated: ago(0), steps: steps('x Built', 'x Released'), domain: 'game-forge' };
+    for (const more of [done, { ...done, status: 'Done', steps: steps('x Built', 'Released') }]) {
+      const w = world({ projects: [project('forge', more)] }), crew = Crew.robots(w), t = Crew.triage(w, crew);
+      equal(crew.find(r => r.id === 'claude').state, 'standby'); deepEqual([t.review, t.running, t.ready], [[], [], []]); equal(Crew.domains(w, crew, t)[0].badge, 'STANDBY');
+    }
+    const busy = Crew.triage(world({ projects: [project('forge', done)], queues: { claude: [task('c1', 'working', { project: 'forge' })] } })); deepEqual(busy.running.map(x => [x.id, x.why]), [['forge', 'Title of c1']]);
+  });
+
+  test('robots and domains name the current ones first', () => {
+    const w = world({ projects: ['a', 'b', 'c', 'd'].map((id, i) => project(id, { owners: ['Claude'], updated: ago(i % 2 ? 1 : 9), domain: 'comm' })) }), ids = list => list.map(p => p.id).join('');
+    equal(ids(Crew.robots(w).find(r => r.id === 'claude').projects), 'bdac'); equal(ids(Crew.domains(w).find(d => d.id === 'comm').projects), 'bdac');
+    equal(ids(w.projects), 'abcd', 'the board itself keeps its order');
   });
 });
 

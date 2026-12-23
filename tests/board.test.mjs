@@ -54,7 +54,7 @@ class Device {
 
   get all() { return Board.view(this.shared, this.mine); }
   show(id) { return this.all.find(p => p.id === id); }
-  edit(id, fields) { this.mine = Board.edit(this.shared, this.mine, id, fields); return this; }
+  edit(id, fields, at) { this.mine = Board.edit(this.shared, this.mine, id, fields, at); return this; }
   tick(id, step, done = true) { return this.edit(id, { steps: this.show(id).steps.map(s => s.text === step ? { ...s, done } : s) }); }
   add(fields) { this.mine = Board.add(this.shared, this.mine, fields, '2026-12-22'); return this.mine.added.at(-1).id; }
   remove(id) { this.mine = Board.remove(this.shared, this.mine, id); return this; }
@@ -568,6 +568,8 @@ describe('showing it', () => {
     equal(pct([], 80), 80);
     equal(pct([], 0), 0);
     equal(pct([]), null);
+    deepEqual(Board.progress(project('x', { status: 'Completed', steps: steps('x a', 'b') })), { pct: 100, done: 1, of: 2 }, 'marked Completed is all of it, and the step left open is still told');
+    equal(Board.progress(project('x', { status: 'Completed', progress: 40 })).pct, 100);
   });
 
   test('filters', () => {
@@ -598,7 +600,8 @@ describe('showing it', () => {
         equal(Board.today(new Date(2026, 0, 5, 23, 59)), '2026-01-05', zone);
       }
     } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
-    for (const bad of ['', null, 'soon', {}, undefined]) equal(Board.day(bad), null);
+    for (const bad of ['', null, 'soon', {}, undefined, 7, 'Dec 22', 'Phase 6']) equal(Board.day(bad), null, String(bad));
+    equal(+Board.day('Dec 22, 2026'), +new Date(2026, 11, 22)); equal(+Board.day('2026-12-22T09:00:00.000Z'), Date.UTC(2026, 11, 22, 9));
   });
 
   test('which copy is newer', () => {
@@ -606,6 +609,122 @@ describe('showing it', () => {
     ok(!Board.newer({ updated: '2026-12-21' }, { updated: '2026-12-21' }));
     ok(!Board.newer({}, { updated: '2026-12-21' }));
     ok(Board.newer({ updated: '2026-12-21' }, null));
+  });
+});
+
+// Every test in here says itself what day it is, so none of them can turn red with time.
+describe('current: worked on within the last four days', () => {
+  const NOW = new Date(2026, 11, 22, 9, 30), at = (day, h = 12, m = 0) => +new Date(2026, 11, day, h, m);
+  const current = (more, now = NOW, tasks = []) => Board.current(Board.read({ projects: [{ id: 'x', name: 'X', ...more }] }).projects[0], now, tasks);
+
+  test('by whole days: four days ago is in at any hour, five days ago is out', () => {
+    equal(Board.CURRENT_DAYS, 4);
+    for (const [h, m] of [[0, 0], [9, 30], [23, 59]]) {
+      const now = new Date(2026, 11, 22, h, m), seen = day => current({ updated: `2026-12-${day}` }, now);
+      deepEqual([22, 21, 20, 19, 18, 17, 16].map(seen), [true, true, true, true, true, false, false], `at ${h}:${m}`);
+      ok(!seen('01'));
+    }
+    ok(current({ updated: new Date(at(18, 0, 5)).toISOString() }), 'a time counts for the day it is on here');
+    ok(!current({ updated: new Date(at(17, 23, 55)).toISOString() }));
+  });
+
+  test('over New Year, and when the clocks change', () => {
+    ok(current({ updated: '2026-12-29' }, new Date(2027, 0, 2, 8))); ok(!current({ updated: '2026-12-28' }, new Date(2027, 0, 2, 8)));
+    const tz = process.env.TZ;
+    try {
+      for (const zone of ['America/Chicago', 'Pacific/Auckland', 'UTC']) {
+        process.env.TZ = zone;
+        // Every day of a year, so every change of the clocks in every zone is in it: just after midnight and just before it.
+        for (let d = 0; d < 365; d++) for (const [h, m] of [[0, 1], [23, 59]]) {
+          const now = new Date(2026, 5, 1 + d, h, m), days = n => Board.today(new Date(2026, 5, 1 + d - n));
+          ok(current({ updated: days(4) }, now), `${zone} ${now}`); ok(!current({ updated: days(5) }, now), `${zone} ${now}`);
+        }
+      }
+    } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+  });
+
+  test('a project without a date, or with one that nobody can read, does not disappear', () => {
+    for (const updated of ['', null, undefined, 'soon', 'Dec 2', 7, {}]) { ok(current({ updated }), String(updated)); equal(Board.lastWorked(Board.read({ projects: [{ id: 'x', updated }] }).projects[0]), null); }
+    ok(current({ updated: '2027-03-01' }), 'neither does one that is dated ahead');
+  });
+
+  test('a change made here counts from the moment it is made', () => {
+    const f = change(file(), 'reels', { updated: '2026-12-02' }), d = new Device(f), is = (now = NOW) => Board.current(d.show('reels'), now);
+    ok(!is());
+    d.edit('reels', { next: 'Gen 13' }, at(22, 8)); ok(is()); equal(+Board.lastWorked(d.show('reels')), at(22, 8));
+    ok(is(new Date(2026, 11, 26, 23, 0))); ok(!is(new Date(2026, 11, 27, 1, 0)), 'and is over four days later');
+    // Other changes to it on the board, a decision about a clash, or closing the app say nothing about when it was made.
+    d.edit('reels', { notes: 'Mine' }, at(20)); equal(+Board.lastWorked(d.show('reels')), at(20));
+    const theirs = change(copy(f), 'reels', { next: 'Gen 14', notes: 'Theirs' });
+    for (const step of [() => d.sync(theirs), () => d.keepMine('reels'), () => d.restart(), () => d.sync(change(copy(theirs), 'reels', { next: 'Gen 15' })), () => d.sync(change(copy(theirs), 'reels', { notes: 'Mine', next: 'Gen 15' }))]) { step(); equal(+Board.lastWorked(d.show('reels')), at(20)); }
+    d.undo('reels'); equal(+Board.lastWorked(d.show('reels')), +new Date(2026, 11, 2), 'without the change it is as old as before');
+    ok(!is());
+  });
+
+  test('taking theirs for one field leaves the time of the others', () => {
+    const f = file(), d = new Device(f).edit('forge', { next: 'Mine', notes: 'Mine too' }, at(21));
+    d.sync(change(copy(f), 'forge', { next: 'Theirs' })).takeTheirs('forge');
+    deepEqual([d.show('forge').next, d.show('forge').notes, d.show('forge').touched], ['Theirs', 'Mine too', at(21)]);
+    d.edit('forge', { notes: 'Fit 1.4' }, at(22)); equal(d.show('forge').touched, undefined, 'typing the old text again is no change any more');
+  });
+
+  test('a change saved before there was a time for it has none, and does not count as new', () => {
+    const d = new Device(change(file(), 'reels', { updated: '2026-12-02' })).edit('reels', { next: 'Gen 13' });
+    equal(d.show('reels').touched, 0); ok(!Board.current(d.show('reels'), NOW));
+  });
+
+  test('a project added here is from the day it was added, and newer after every change', () => {
+    const d = new Device(file()), id = d.add({ name: 'Podcast' }); equal(d.show(id).updated, '2026-12-22');
+    ok(!Board.current(d.show(id), new Date(2026, 11, 28)));
+    d.edit(id, { next: 'Record it' }, at(28)); deepEqual([d.show(id).updated, d.show(id).next], ['2026-12-28', 'Record it']);
+    ok(Board.current(d.show(id), new Date(2026, 11, 28)));
+  });
+
+  test('a job that is running makes it current, and so does one started or finished here in these days', () => {
+    const old = { updated: '2026-12-01' }, job = (status, more) => [{ project: 'x', status, ...more }];
+    ok(!current(old, NOW, job('queued'))); ok(!current(old, NOW, job('done'))); ok(!current(old, NOW, job('review')));
+    ok(current(old, NOW, job('working')), 'whoever is running it, and however long');
+    ok(current(old, NOW, job('done', { at: at(18, 1) }))); ok(!current(old, NOW, job('done', { at: at(17, 23) })));
+    ok(!current(old, NOW, [{ project: 'y', status: 'working' }, { project: 'y', status: 'done', at: at(22) }]), 'the jobs of another project say nothing');
+    const p = Board.read({ projects: [{ id: 'x', updated: '2026-12-20' }] }).projects[0];
+    equal(+Board.lastWorked(p, job('done', { at: at(21) })), at(21)); equal(+Board.lastWorked(p, job('done', { at: at(3) })), +new Date(2026, 11, 20), 'the latest of them counts');
+  });
+
+  test('when it was worked on here is for this device only', () => {
+    const d = new Device(file()).edit('forge', { next: 'Mine' }, at(21)); d.add({ name: 'Podcast' });
+    const out = d.export(); doesNotMatch(out, /touched|"at"|"current"|"worked"|"completed"/); ok(!out.includes(String(at(21))));
+    equal(JSON.parse(out).projects[0].updated, '2026-12-22');
+  });
+});
+
+describe('completed', () => {
+  const p = more => Board.read({ projects: [{ id: 'x', name: 'X', status: 'In Progress', ...more }] }).projects[0], completed = more => Board.completed(p(more));
+
+  test('it says so, in whatever word, or every step is ticked', () => {
+    for (const status of ['Completed', 'completed', 'COMPLETE', 'Done', ' done ', 'finished', 'Shipped']) { equal(p({ status }).status, 'Completed', status); ok(completed({ status }), status); }
+    ok(completed({ status: 'Completed', steps: steps('x a', 'b') }), 'also with a step left open');
+    for (const status of ['In Progress', 'Active', 'Paused']) {
+      ok(completed({ status, steps: steps('x a', 'x b') }), status); ok(completed({ status, progress: 100 }), status);
+      ok(!completed({ status, steps: steps('x a', 'b') }), status); ok(!completed({ status, progress: 99 }), status); ok(!completed({ status }), status);
+    }
+    ok(!completed({ progress: 100, steps: steps('x a', 'b') }), 'the steps count, not the number next to them');
+  });
+
+  test('not while its status says that something is still to come', () => {
+    for (const status of ['Needs Review', 'Ready to Ship', 'Blocked', 'Automated', 'Queued']) ok(!completed({ status, steps: steps('x a'), progress: 100 }), status);
+  });
+
+  test('ticking the last step here completes it, and taking the tick back opens it again', () => {
+    const f = file(); f.projects[0].steps = steps('x Model', 'Rig'); const d = new Device(f), is = () => Board.completed(d.show('forge'));
+    ok(!is()); d.tick('forge', 'Rig'); ok(is()); d.tick('forge', 'Rig', false); ok(!is());
+    d.edit('forge', { status: 'done' }); ok(is()); equal(JSON.parse(d.export()).projects[0].status, 'Completed', 'the file gets the one word for it');
+  });
+
+  test('the three lists: a completed project stays in Current for its four days', () => {
+    deepEqual(Object.keys(Board.VIEWS), ['current', 'all', 'completed']);
+    const list = [{ ...p({ id: 'a' }), current: true }, { ...p({ id: 'b', status: 'Done' }), current: true }, { ...p({ id: 'c', status: 'Done' }), current: false }, { ...p({ id: 'd' }), current: false }, p({ id: 'e' })];
+    const ids = Object.fromEntries(Object.entries(Board.VIEWS).map(([k, fits]) => [k, list.filter(fits).map(x => x.id).join('')]));
+    deepEqual(ids, { current: 'abe', all: 'abcde', completed: 'bc' }, 'one that nobody has looked at yet is shown');
   });
 });
 

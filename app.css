@@ -313,20 +313,35 @@ main[data-page=projects] .tri{display:none}
 .syncnote{font-size:12px;color:var(--faint);text-align:center;margin-top:22px}
 
 /* ---- project cards ---- */
-#projMeta{flex:1 1 300px;overflow-wrap:anywhere}
+#projects .ph{container:ph/inline-size}      /* it is laid out by its own width, which also depends on whether SYSTEMS is open */
+#projMeta{flex:1 1 190px;overflow-wrap:anywhere;text-wrap:balance}
 #projMeta::before{content:"";display:inline-block;width:7px;height:7px;margin-right:8px;border-radius:50%;background:var(--faint)}
 #projMeta button{min-height:0;margin:-12px -4px;padding:12px 6px;background:none;border-color:transparent;font-size:12.5px;color:var(--cy);text-decoration:underline}
 #projMeta.ok::before{background:var(--ok);box-shadow:0 0 8px var(--ok)}#projMeta.warn::before{background:var(--am)}
 #projects .ph button{min-height:44px}
 #projMeta button{min-height:0!important}
+.pdo{display:flex;gap:8px;margin-left:auto}
 #projReload{min-width:158px}
+/* current, all or completed: slim to look at, easy to hit */
+.plists{display:flex;margin-left:6px;border:1px solid var(--line);border-radius:3px;background:rgba(4,8,18,.45)}
+#projects .plists button{--c:var(--cy);position:relative;flex:1 1 auto;min-height:32px;padding:0 10px;border:0;border-radius:2px;background:none;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;color:var(--dim)}
+.plists button::after{content:"";position:absolute;inset:-7px 0}
+.plists button+button{margin-left:1px}
+.plists button:not(:last-child)::before{content:"";position:absolute;right:-1px;top:8px;bottom:8px;width:1px;background:var(--line)}
+.plists b{margin-left:.55em;font-weight:600;color:var(--faint)}
+#projects .plists [data-pv=completed]{--c:var(--ok)}
+#projects .plists [aria-pressed=true]{color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 62%,transparent),0 0 13px color-mix(in srgb,var(--c) 26%,transparent)}
+.plists [aria-pressed=true] b{color:inherit}
 #projAdd,#projExport.due{color:var(--cy);border-color:color-mix(in srgb,var(--cy) 60%,transparent)}
 .pfilt{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 18px;margin-bottom:14px}
 .pfilt button{min-height:42px;padding:0 11px}
 .pfilt b{margin-left:6px;font-weight:600;color:var(--cy)}
+.pfilt .none:not([aria-pressed=true]){color:var(--faint);background:none}.pfilt .none b{color:inherit}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));grid-auto-flow:dense;gap:12px}
-.pempty{grid-column:1/-1;padding:26px 12px;text-align:center;color:var(--dim)}
-.pempty p{margin:0 0 12px}.pempty button{color:var(--ink)}
+.pempty{grid-column:1/-1;padding:26px 12px;text-align:center;text-wrap:balance;color:var(--dim)}
+.pempty p{margin:0 0 12px}.pempty .note{margin-top:-6px}.pempty button{color:var(--ink)}
+.polder{grid-column:1/-1;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0 10px;font-size:12px;color:var(--faint)}
+.polder button{min-height:44px;margin:-6px 0;padding:0 6px;border-color:transparent;background:none;font-size:12px;color:var(--cy)}
 .proj{--c:var(--faint);position:relative;display:flex;flex-direction:column;gap:11px;border:1px solid var(--line);border-radius:4px;padding:14px;background:rgba(2,4,10,.42);overflow-wrap:anywhere}
 .proj::before{content:"";position:absolute;left:-1px;top:14px;bottom:14px;width:2px;background:var(--c);box-shadow:0 0 10px var(--c)}
 .proj.flash{animation:pflash 1.8s ease-out}
@@ -348,9 +363,10 @@ main[data-page=projects] .tri{display:none}
 .pfoot>span{min-width:9.6em;margin-right:78px;line-height:24px}
 .pmore{grid-column:1/-1;color:var(--ink)}
 .pmore summary{position:absolute;top:-10px;right:-10px;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px 0 10px;font-size:12px;color:var(--dim);cursor:pointer;list-style:none}
-.pmore summary::-webkit-details-marker{display:none}
-.pmore summary::after{content:"";width:6px;height:6px;margin-top:-3px;border:solid;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);transition:transform .2s}
-.pmore[open] summary::after{margin-top:3px;transform:rotate(-135deg)}
+.older summary{display:flex;align-items:center;gap:9px;min-height:44px;font-size:12px;color:var(--dim);cursor:pointer;list-style:none}
+.pmore summary::-webkit-details-marker,.older summary::-webkit-details-marker{display:none}
+.pmore summary::after,.older summary::after{content:"";width:6px;height:6px;margin-top:-3px;border:solid;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);transition:transform .2s}
+.pmore[open] summary::after,.older[open] summary::after{margin-top:3px;transform:rotate(-135deg)}
 .pgrid:has(.pmore[open],.pclash){align-items:start}
 .pmore p{margin:10px 0 0;font:400 14px/1.55 var(--sans)}
 .pmore .note{font:400 11.5px/1.5 var(--mono)}
@@ -536,11 +552,11 @@ dialog>#toast{bottom:calc(86px + var(--sb))}
 }
 @container (min-width:560px){#greet{font-size:30px}.lead{font-size:16.5px}}
 @container (max-width:1180px){.panel,.panel.wide{grid-column:1/-1}.agents{grid-template-columns:minmax(0,1fr)}}
-@container (max-width:980px){#projects .ph h2{flex:1 0 auto}#projMeta{order:3;flex-basis:100%}.pf{grid-column:span 6}.pf-owners{grid-column:1/-1}.first{grid-template-columns:minmax(0,1fr);gap:10px}}
+@container (max-width:980px){.pf{grid-column:span 6}.pf-owners{grid-column:1/-1}.first{grid-template-columns:minmax(0,1fr);gap:10px}}
 @container (max-width:760px){.mailadd{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.listwrap{grid-template-columns:minmax(0,1fr)}.ring{margin:0 auto}}
 @container (max-width:560px){
   .panel{padding:14px 13px}
-  #projAdd{order:1}#projReload,#projExport{order:2;flex:1 0 calc(50% - 4px);min-width:0;padding:0 4px}
+  .pfilt button>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .pfilt>.tabs{flex:1 1 100%;flex-wrap:nowrap;gap:4px}
   .pfilt button{flex:1 1 auto;min-width:36px;display:flex;flex-direction:column-reverse;align-items:center;justify-content:center;padding:4px 2px;font-size:10px;line-height:1.3}.pfilt b{margin:0;font-size:14px}
   .proj{padding:13px 12px}
@@ -548,6 +564,15 @@ dialog>#toast{bottom:calc(86px + var(--sb))}
   .mailadd{grid-template-columns:minmax(0,1fr)}
   .stat{padding:8px 9px}.stat b{font-size:19px}
 }
+/* the projects' header: short names on the buttons (a screen reader still says all of it), then the lists next to the title and the rest below */
+@container ph (max-width:1059px){.pdo span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}#projReload{min-width:92px}}
+@container ph (max-width:839px){#projects .ph h2{flex:1 0 calc(100% - 300px)}.plists{margin:0}}
+@container ph (max-width:559px){
+  #projects .ph h2{flex:99 0 auto}.plists{flex:1 0 auto}#projMeta{order:1;flex-basis:100%}
+  .pdo{flex:1 0 100%}#projects .pdo button{flex:1 1 0;min-width:0;padding:0 4px}
+}
+@container ph (max-width:350px){#projects .plists button{padding:0 8px;font-size:10px;letter-spacing:.03em}}
+@container ph (max-width:320px){#projects .plists button{padding:0 6px}}
 /* a phone on its side: the header and the dock give their room to the scene */
 @media(max-height:480px){
   #tele{padding-bottom:12px}.tline,.tri,.dots{display:none!important}

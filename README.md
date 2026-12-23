@@ -7,8 +7,8 @@ A personal "Jarvis" for your phone and computer. Swipe between three screens:
    to change page, or use **PAN**, **PAUSE** and **REVERSE**. The green **SYSTEMS** panel says what is live, on call or on standby.
 2. **AI office.** A miniature 3D office where every one of your AIs is a little robot at its own desk: typing away when it is
    working, a beacon when it needs you, calm when it is on standby. Tap one to see what it is doing, and ask it.
-3. **Projects.** What needs you first, your brief, the shared projects board, the task queues of your assistants, the weather,
-   checklists and priority emails.
+3. **Projects.** What needs you first, your brief, the shared projects board (what you worked on in the last 4 days, with buttons
+   for all and for completed projects), the task queues of your assistants, the weather, checklists and priority emails.
 
 And everywhere: **Jarvis**, who listens and answers out loud in a British accent.
 
@@ -104,13 +104,22 @@ Tips: **Ctrl+G** opens or closes the AI panel, **Expand** makes it full screen, 
 [`projects.json`](projects.json) on the `main` branch is the one list of projects and assistant
 tasks. The phone, the desktop app and every assistant read the same file.
 
+**Current, All and Completed.** The board opens with your **Current** projects: the ones worked on
+within the last 4 days. **All** shows every project and **Completed** the finished ones. Press
+**Current** to go back. The app also starts there by itself, and returns to it when you come back
+after half an hour. A project was worked on when its `updated` date in `projects.json` says so, when
+you change it or hand one of its tasks to an assistant on this device, or while a job is running on
+it. A project without a date stays in Current, so nothing disappears by accident. Completed means
+that its status says so or all its steps are ticked. **Needs my review** and **Ready to ship** also
+show older projects, because those are waiting for you.
+
 **Reading it.** The dashboard checks GitHub when it opens, when you come back to it, and every
-ten minutes. **Reload from GitHub** checks right away. Assistants can read it at
+ten minutes. **Reload from GitHub** (on a phone just **Reload**) checks right away. Assistants can read it at
 `https://raw.githubusercontent.com/Timothy192001/command-center/main/projects.json`.
 
 **Changing it from the dashboard.** Edit a project, tick a step or add a project, and it is
-saved on that device straight away. To share it, press **Export projects.json**: the file is
-saved and copied, then paste it over
+saved on that device straight away. To share it, press **Export projects.json** (on a phone just
+**Export**): the file is saved and copied, then paste it over
 [`projects.json` on GitHub](https://github.com/Timothy192001/command-center/edit/main/projects.json)
 and commit.
 
