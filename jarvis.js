@@ -15,7 +15,7 @@
 //   weather: null | { place, at, temp, feels, hum, cond, wind, windDir, rain, days: [{ date, hi, lo, cond, rain }], hours: [{ at, temp, cond, rain }], sunrise, sunset } }
 // Anything in it may be missing.
 // do and run, what a button does and what is done at once (never send or start, because a phone only opens another app from a tap):
-//   { type: 'page', id: 'home' | 'office' (the AI City) | 'projects' | 'neural' }, { type: 'office', id: 'chatgpt' | 'claude' | 'grok' } (a headquarters), { type: 'place', id: 'game-studio' | 'content-studio' | 'real-estate-hub' | 'code-lab' }, { type: 'section', id: 'triage' | 'projects' | 'weather' | 'lists' | 'mail' | 'ai' }, { type: 'triage', id: 'review' | 'running' | 'ready' },
+//   { type: 'page', id: 'home' (the neural map) | 'projects' | 'office' (the AI City) }, { type: 'office', id: 'chatgpt' | 'claude' | 'grok' } (a headquarters), { type: 'place', id: 'game-studio' | 'content-studio' | 'real-estate-hub' | 'code-lab' }, { type: 'section', id: 'triage' | 'projects' | 'weather' | 'lists' | 'mail' | 'ai' }, { type: 'triage', id: 'review' | 'running' | 'ready' },
 //     the page and the section with the projects may say which ones to list, with list: 'current' | 'all' | 'completed',
 //   { type: 'project' | 'robot' | 'domain', id }, { type: 'systems' | 'settings' | 'brief' | 'refresh' | 'hush' | 'close' }, { type: 'send', to: 'grok' | 'gpt' | 'claude' | 'all', text }, { type: 'start', to },
 //   { type: 'queue', to, text }, { type: 'add', list, text }, { type: 'tick', list, id }, { type: 'voice', set: { mute, rate } }, { type: 'motion', set: { pan, pause, reverse } }
@@ -1070,7 +1070,7 @@
     },
     go(w, { place, list }) {
       const [type, where] = PLACES[place], name = { current: 'Your current projects.', all: 'All your projects.', completed: 'Your completed projects.' }[list] || where, extra = list === 'current' || list === 'completed' ? TELL.projects(w, { status: list === 'completed' ? 'done' : list })[0] : place === 'office' ? TELL.crew(w, { q: '' })[0].split('. ')[0] + '.' : place === 'projects' ? TELL.projects(w, { show: true })[0].replace(/^Your projects\. /, '') : place === 'triage' ? gist(w) : place === 'lists' ? TELL.list(w, {})[0] : place === 'mail' ? TELL.mail(w, {})[0] : place === 'weather' && w.weather ? TELL.weather(w, {})[0] : place === 'ai' ? TELL.queues(w)[0] : '';
-      return [`${name}${extra ? ' ' + extra : ''}`, { run: type === 'page' || type === 'section' ? { type, id: place, ...(list && { list }) } : { type } }];
+      return [`${name}${extra ? ' ' + extra : ''}`, { run: type === 'page' || type === 'section' ? { type, id: place === 'neural' ? 'home' : place, ...(list && { list }) } : { type } }];
     },
     voice(w, { how }) {
       const rate = w.voice.rate, at = r => Math.round(Math.min(1.6, Math.max(.6, r)) * 100) / 100;
@@ -1580,9 +1580,9 @@
     ['refresh', {}, /^(?:refresh|reload|re ?sync|sync)(?: (?:the|my|board|page|app|data|dashboard|projects?|everything|it|this|again|with|from|github|git|hub|now))*$|^(?:update|fetch|pull|get|load|check)(?: (?:down|in|for|me|the|my|a|new|newest|fresh|copy|version|of|from|any|changes|it|again))*(?: (?:board|latest|github|dashboard|data))(?: (?:board|version|copy|data|projects?|from|github|the|again|changes|now))*$/],
   ];
   const PLACE = [
-    ['home', /^(?:home|front|main|start|starting|first|beginning|priorities|top priorities)(?: (?:screen|page|view|dashboard))*$/], ['neural', /^(?:neural|constellation|hud|brain|mesh|globe)(?: (?:screen|page|view|map|net|network|mesh|constellation|hud))*$/],
+    ['home', /^(?:home|front|main|start|starting|first|beginning)(?: (?:screen|page|view|dashboard))*$/], ['neural', /^(?:neural|constellation|hud|brain|mesh|globe)(?: (?:screen|page|view|map|net|network|mesh|constellation|hud))*$/],
     ['office', /^(?:(?:ai|robot|robots|3d|whole|virtual|living|mini|miniature|little) )*(?:city|town|plaza|office|offices|robots|crew|desks|workshop)(?: (?:page|view|floor|screen|map))?$/],
-    ['projects', /^(?:(?:all|project|projects) )*(?:projects?|board|dashboard)(?: (?:page|board|list|screen|view|cards))*$/], ['triage', /^(?:triage|(?:needs )?review(?: (?:list|queue))?)(?: (?:page|list|section))?$/], ['weather', /^(?:weather|forecast)(?: (?:panel|section|forecast|page|card))*$/],
+    ['projects', /^(?:(?:all|top|project|projects) )*(?:projects?|board|dashboard|priorities)(?: (?:page|board|list|screen|view|cards))*$/], ['triage', /^(?:triage|(?:needs )?review(?: (?:list|queue))?)(?: (?:page|list|section))?$/], ['weather', /^(?:weather|forecast)(?: (?:panel|section|forecast|page|card))*$/],
     ['lists', /^(?:(?:to do|check|task|all|daily) )*(?:lists?|checklists?|to dos?|tasks|reminders)(?: (?:page|section))?$/], ['mail', /^(?:priority )?(?:mail|email|inbox|messages)(?: (?:list|section|page|inbox))?$/], ['ai', /^(?:(?:ai|agent|agents|task|assistant|assistants|robot|robots|all) )*(?:queues?|cues?)(?: (?:page|section))?$/],
     ['systems', /^systems?(?: (?:panel|status|check|page|view|monitor|screen|list))*$|^(?:status panel|diagnostics)$/], ['settings', /^(?:(?:voice|app|sound|speech) )*(?:settings?|preferences|options|configuration|setup|set up)(?: (?:page|panel|screen))?$/],
   ];

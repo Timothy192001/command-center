@@ -360,7 +360,7 @@ function projRemove(p) {
   projDrop(p.id, Board.remove(S.board.shared, S.board.mine, p.id), `Removed ${esc(p.name)} from ${projHere}.` + (shared ? ' Export to remove it for everyone.' : ''));
 }
 
-$('projects').addEventListener('click', e => {
+$('manage').addEventListener('click', e => {
   const b = e.target.closest('button'), d = b?.dataset; if (!b) return;
   const id = b.closest('.proj')?.dataset.pid, { shared, mine } = S.board;
   if (d.pv) {

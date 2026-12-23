@@ -1,7 +1,8 @@
 // The front screen: a constellation of light that turns slowly in deep space. Its six brightest hubs are Timothy's domains (see Crew.domains),
 // and Jarvis lives in the web of small nodes between them: the whole mesh answers when he listens, thinks and speaks.
 // Every place is worked out once and stays in the graphics chip. All movement happens in the shaders, so a frame is a handful of numbers
-// and nine draw calls, and a phone stays cool.
+// and a dozen draw calls, and a phone stays cool.
+// One finger turns the whole thing, two zoom and move it, and a quick flick to the side leads to the next page.
 // The labels are real buttons on top of the picture, so they are always sharp, can be tapped, and a screen reader finds them.
 (root => {
   const TAU = Math.PI * 2, AMBER = '#ffc24a', WAVES = 6;
@@ -254,7 +255,7 @@ uniform float uFlow; varying vec3 vCol; varying vec4 vLine; varying vec2 vRun;
 void main() {
   float d = abs(vLine.x), w = vLine.y, line = min(clamp((w + .5 + vLine.z - d) / (1. + vLine.z), 0., 1.), 2. * w), run;
   if (vRun.y >= 0.) {      // light runs along the nerves
-    float f = fract(vRun.y * 1.6 - uFlow * ${often(.09)}); run = .55 + 1.6 * f * f * f * f * f * f * smoothstep(1., .97, f);
+    float f = fract(vRun.y * 1.6 - uFlow * ${often(.13)}), f2 = f * f; run = .55 + 2.5 * f2 * f2 * f2 * f2 * smoothstep(1., .97, f);
     line += .2 * exp(-d * d / (vLine.w * vLine.w * .16)) * run;
   } else run = 1. - .62 * sin(3.14159 * vRun.x) * sin(3.14159 * vRun.x);      // and gathers at the ends of all the others
   gl_FragColor = vec4(vCol * line * run, 1.);
@@ -326,6 +327,49 @@ void main() {
   }
   gl_FragColor = vec4(vCol * (line + mote), 1.);
 }`];
+  // Stars that are really there, near and far on all sides, so that space turns along with the mesh.
+  const DEEP = [`
+uniform float uFocus, uDpr, uTime, uBorn; attribute vec4 aC, aX; varying vec3 vCol;      // aX: size, speed and start of its twinkle
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.); float d = -mv.z;
+  vCol = aC.rgb * aC.a * (.7 + .3 * sin(uTime * aX.y + aX.z)) * smoothstep(1.2, 2.6, d) * smoothstep(16., 7., d) * smoothstep(0., .8, uBorn);
+  gl_Position = d < .3 ? vec4(2., 2., 2., 1.) : projectionMatrix * mv; gl_PointSize = clamp(aX.x * uDpr * uFocus / max(d, .3), 1.2, 9. * uDpr);
+}`, `
+varying vec3 vCol;
+void main() { float d = length(gl_PointCoord * 2. - 1.); if (d > 1.) discard; float h = 1. - d; gl_FragColor = vec4(vCol * (smoothstep(.5, .12, d) + h * h * .45), 1.); }`];
+  // The floor: a grid of light far below, with rings that run outward over it. It ends in the dark on all sides.
+  const FLOOR = [`
+uniform vec2 uForm; varying vec2 vP;
+void main() { vP = position.xy * 7.; gl_Position = projectionMatrix * modelViewMatrix * vec4(vP.x, -1.34 * uForm.y, vP.y, 1.); }`, `
+uniform float uFlow, uBorn, uThink, uGlow; varying vec2 vP;
+float mesh(vec2 p, float wide) { vec2 px = max(fwidth(p), 1e-5), d = abs(fract(p - .5) - .5) / px, l = clamp(wide + .5 - d, 0., 1.) * clamp(1.4 - px * 2.2, 0., 1.); return max(l.x, l.y); }
+void main() {
+  float r = length(vP), dim = exp(-r * .52) * smoothstep(0., 1.2, uBorn); if (dim < .012) discard;
+  float f = fract(r * .34 - uFlow * ${often(.11)}), run = pow(f, 9.) * smoothstep(1., .98, f), fine = mesh(vP * 2.5, .1), wide = mesh(vP * .5, .35);
+  vec3 c = mix(vec3(.12, .62, 1.), vec3(.62, .25, 1.), smoothstep(1., 5., r) + uThink * .4);
+  gl_FragColor = vec4(c * dim * uGlow * (fine * (.2 + 1.3 * run) + wide * (.42 + 1.1 * run) + run * .05), 1.);
+}`];
+  // Holograms: large rings in several layers around the whole mesh and around every hub, each slowly turning on an axis of its own.
+  // A ring is a thin band, not a card with a circle on it, so it costs next to nothing to draw.
+  const HALOS = [`
+attribute vec3 aB, aU, aV; attribute vec4 aC, aX, aY;      // aX: radius, how wide the band is, pattern (0 marks, 1 dashes, 2 sweep), turns a second. aY: hub (or none), how fast its axis turns, a number of its own, how much of it follows the shape of the screen
+varying vec2 vP; varying vec3 vCol; varying float vKind;
+void main() {
+  float a = position.x * 6.2831853, t = uTime * aY.y + aY.z * 6.2831853, c = cos(t), s = sin(t), hub = step(aY.x, float(HUBS) - .5), heat = uHeat[int(min(aY.x, float(HUBS)) + .5)];
+  vec3 u = vec3(aU.x * c - aU.z * s, aU.y, aU.x * s + aU.z * c), v = vec3(aV.x * c - aV.z * s, aV.y, aV.x * s + aV.z * c);
+  float r = aX.x * mix(uForm.x, uSize, hub) * mix(.6, 1., smoothstep(.1, 1.1, uBorn)) + position.y * aX.y * .5; vec3 way = u * cos(a) + v * sin(a); way.y *= mix(1., uForm.y / uForm.x, aY.w);
+  vec4 mv = modelViewMatrix * vec4(place(aB, vec3(0.)) + way * r, 1.); float d = -mv.z;
+  vP = vec2(position.x - uTime * aX.w, position.y); vKind = aX.z;
+  vCol = mind(aC.rgb, way) * aC.a * mix(1.5, .28, smoothstep(-1.2, 1.2, (d - uFocus) / uDeep)) * (1. + heat * .7 * hub) * uGlow * smoothstep(.5, 1.3, d) * smoothstep(.1, 1., uBorn); gl_Position = projectionMatrix * mv;
+}`, `
+varying vec2 vP; varying vec3 vCol; varying float vKind;
+void main() {
+  float y = abs(vP.y), px = max(fwidth(vP.y), 1e-4), line = clamp(1.2 - (1. - y) / px, 0., 1.), x = fract(vP.x), l;
+  if (vKind < .5) { float t = fract(x * 120.), big = step(fract(x * 24.), .2); l = line * step(0., vP.y) * .9 + step(t, .3) * step(vP.y, mix(-.1, .75, big)) * (.35 + .5 * big) + .05; }
+  else if (vKind < 1.5) { float t = fract(x * 18.); l = (smoothstep(0., .04, t) * smoothstep(.66, .62, t)) * (.32 + line * .6) * (.35 + .65 * step(.42, fract(x * 3.))); }
+  else { float f = fract(x * 2.), g = f * f * f; l = line * .3 + g * (.35 + line * .8) + smoothstep(.985, 1., f) * 1.6; }
+  gl_FragColor = vec4(vCol * l, 1.);
+}`];
   // From a hub to its label, when the label had to make room.
   const LEADS = [`
 uniform vec4 uLead[HUBS]; uniform float uLeadLight[HUBS], uDpr; uniform vec2 uHalf; attribute vec4 aC; attribute float aHub; varying vec3 vCol; varying float vX;
@@ -337,7 +381,7 @@ uniform float uDpr; varying vec3 vCol; varying float vX;
 void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.), 1.); }`];
 
   /* ---------- on the page ---------- */
-  const SIZE = .5, SPAN = [.72, 2.6];      // how large a cluster is, and how far you can zoom
+  const SIZE = .5, SPAN = [.72, 3], RISE = 1.05;      // how large a cluster is, how far you can zoom, and how far up or down you can look
   const NEON = ['#ff6fb5', '#ff2bf0', '#ff8a1f', '#2ee6ff', '#a6ff3d', '#9d6bff'];      // until set() brings the real ones
   const OPENING = .35;      // which way the mesh faces when the page opens
   // Which height the first, second, third domain gets: warm and cool colours take turns from top to bottom.
@@ -359,7 +403,8 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
     let home = false, swipe = false, homeX = 0, homeY = 0, flat = false, side = 1, phase = 0;
     const free = { top: 0, right: 0, bottom: 0, left: 0 }, edge = { top: spring(0), right: spring(0), bottom: spring(0), left: spring(0) };
     const goal = { unit: 100, fx: 1, fy: 1, cx: 0, cy: 0, near: 1.5 }, view = { unit: spring(100), fx: spring(1), fy: spring(1), cx: spring(0), cy: spring(0), near: spring(1.5) };
-    const play = spring(reduce ? 0 : 1), rate = spring(reduce ? 0 : 1), drift = spring(reduce ? 0 : 1), turn = spring(OPENING), panX = spring(0), panY = spring(0), zoom = spring(1), close = spring(0), eyeX = spring(0), eyeY = spring(0), ear = spring(0), brain = spring(0), mouth = spring(0);
+    const play = spring(reduce ? 0 : 1), rate = spring(reduce ? 0 : 1), drift = spring(reduce ? 0 : 1), turn = spring(OPENING), panX = spring(0), panY = spring(0), zoom = spring(1), close = spring(0), spin = spring(0), lift = spring(0), eyeX = spring(0), eyeY = spring(0), ear = spring(0), brain = spring(0), mouth = spring(0);
+    let whirl = 0, owed = 0, liftHome = 0;      // how fast it still turns after a finger let go, and what a flick to the next page has to give back
     let zoomTo = 1, glide = 0, time = 0, flow = 0, bornAt = reduce ? 1.4 : 0, nextThought = 1.2, nextRing = 0, sent = 0;
     const rings = Array.from({ length: WAVES }, () => ({ age: 9, life: 1, power: 0, speed: 1, x: 0, y: 0, z: 0 }));
     const hx = new Float64Array(16), hy = new Float64Array(16), hd = new Float64Array(16), warm = new Float64Array(16), warmTo = new Float64Array(16), asks = new Float64Array(16);      // for every hub: where on the screen, how far away, how busy, whether something waits
@@ -374,7 +419,7 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
     function show(geometry, [vertexShader, fragmentShader], points) {
       const sky = vertexShader === SKY[0];
       const material = new THREE.ShaderMaterial({
-        uniforms: U, vertexShader: /place\(/.test(vertexShader) ? COMMON + vertexShader : vertexShader, fragmentShader, defines: { WAVES, HUBS: n }, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: !sky, extensions: { derivatives: true },
+        uniforms: U, vertexShader: /place\(|mind\(/.test(vertexShader) ? COMMON + vertexShader : vertexShader, fragmentShader, defines: { WAVES, HUBS: n }, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: !sky, extensions: { derivatives: true },
         ...(sky ? { blending: THREE.NoBlending } : { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
       });
       const o = points ? new THREE.Points(geometry, material) : new THREE.Mesh(geometry, material);
@@ -405,7 +450,7 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
 
       show(cloud([['position', new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3]]), SKY);
 
-      const far = big ? 1250 : 560, dust = big ? 20 : 11, sp = new Float32Array((far + dust) * 3), sc = new Uint8Array((far + dust) * 4), sx = new Float32Array((far + dust) * 4), star = random(3);
+      const far = big ? 1000 : 420, dust = big ? 20 : 11, sp = new Float32Array((far + dust) * 3), sc = new Uint8Array((far + dust) * 4), sx = new Float32Array((far + dust) * 4), star = random(3);
       for (let i = 0; i < far + dust; i++) {
         const near = i >= far, layer = near ? 3 : i % 10 < 6 ? 0 : i % 10 < 9 ? 1 : 2, u = star();
         sp.set([star(), star(), [.05, .11, .22, .8][layer] * (.85 + .3 * star())], i * 3);
@@ -414,15 +459,36 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
         sx.set([near ? 5 + 9 * star() : [.45, .6, .8][layer] * (.8 + .5 * u ** 6), near ? 1 : 0, .4 + star() * 1.3, star() * TAU], i * 4);
       }
       show(cloud([['position', sp, 3], ['aC', sc, 4], ['aX', sx, 4]]), STARS, true);
+      const D = big ? 1500 : 760, dp = new Float32Array(D * 3), dc = new Uint8Array(D * 4), dx = new Float32Array(D * 4);
+      for (let i = 0; i < D; i++) {
+        const u = star() * 2 - 1, a = star() * TAU, r = 1.9 + 9 * star() ** 1.3, q = Math.sqrt(1 - u * u), bright = star(); dp.set([Math.cos(a) * q * r, u * r * .8, Math.sin(a) * q * r], i * 3);
+        tone.paint(star() * n, dc, i * 4, 255); for (let k = 0; k < 3; k++) dc[i * 4 + k] = mix(dc[i * 4 + k], [190, 220, 255][k], .35 + .5 * star()); dc[i * 4 + 3] = 255 * (.22 + .5 * bright * bright + (bright > .97 ? .28 : 0)); dx.set([1.5 + 1.6 * star() + (bright > .97 ? 2.6 : 0), .4 + star() * 1.5, star() * TAU, 0], i * 4);
+      }
+      show(cloud([['position', dp, 3], ['aC', dc, 4], ['aX', dx, 4]]), DEEP, true);
+      show(cloud([['position', new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), 3]]), FLOOR);
+
+      const halo = [], lean = (x, z) => [new THREE.Vector3(1, x, 0).normalize(), new THREE.Vector3(0, z, 1).normalize()];
+      const ring = (b, r, wide, kind, spin, [u, v], t, l, hub = n, axis = 0, own = 0, tall = 0) => halo.push({ b, u: u.toArray(), v: v.toArray(), x: [r, wide, kind, Math.round(spin * ROUND) / ROUND], y: [hub, Math.round(axis * ROUND / TAU) * TAU / ROUND, own, tall], t, l });
+      ring([0, 0, 0], 1.3, .055, 0, .008, lean(.1, .06), tone.at[3 % n], .5, n, .02); ring([0, 0, 0], 1.42, .03, 2, -.05, lean(-.16, .12), tone.at[1 % n], .75, n, -.03, .3); ring([0, 0, 0], 1.54, .07, 1, .02, lean(.06, -.14), tone.at[5 % n], .34, n, .025, .6);
+      ring([0, .8, 0], .74, .035, 1, -.03, lean(.12, 0), tone.at[0], .42, n, .05, .1); ring([0, -.8, 0], .82, .035, 0, .02, lean(-.1, .05), tone.at[4 % n], .42, n, -.04, .5);
+      ring([0, 0, 0], 1.12, .02, 2, .07, [new THREE.Vector3(.5, 0, .87).normalize(), new THREE.Vector3(0, 1, 0)], tone.at[2 % n], .5, n, .045, .2, 1);      // one that stands upright, as tall as the mesh
+      hubs.forEach((h, k) => { const a = k * 1.7; ring(h, .37, .022, 2, .11 + k * .01, lean(Math.sin(a) * .9, Math.cos(a) * .7), tone.at[k], .8, k, .16, k * .17); ring(h, .46, .03, 1, -.05, lean(Math.cos(a) * .7, -Math.sin(a) * .8), tone.at[k] + .3, .42, k, -.11, k * .31); });
+      const seg = 144, strip = new THREE.InstancedBufferGeometry(), at = new Float32Array((seg + 1) * 6), tri = []; for (let j = 0; j <= seg; j++) { at.set([j / seg, -1, 0, j / seg, 1, 0], j * 6); if (j < seg) tri.push(j * 2, j * 2 + 1, j * 2 + 2, j * 2 + 1, j * 2 + 3, j * 2 + 2); }
+      strip.setAttribute('position', new THREE.BufferAttribute(at, 3)); strip.setIndex(tri); strip.instanceCount = halo.length; const hk = new Uint8Array(halo.length * 4); halo.forEach((o, k) => ink(hk, k, o.t, o.l));
+      for (const [name, key, k] of [['aB', 'b', 3], ['aU', 'u', 3], ['aV', 'v', 3], ['aX', 'x', 4], ['aY', 'y', 4]]) strip.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(halo.flatMap(o => o[key])), k)); strip.setAttribute('aC', new THREE.InstancedBufferAttribute(hk, 4, true));
+      show(strip, HALOS);
 
       // All lines in one go: the web, the nerves (a straight strand with others winding around it) and the wire shapes.
-      const bits = big ? 30 : 24, strands = 3, shapes = hubs.map((_, i) => edges(SOLIDS[[0, 3, 1, 4, 2, 5][i % 6]])), total = ties.length + nerves.length * bits * strands + shapes.reduce((s, e) => s + e.length, 0);
+      const bits = big ? 30 : 24, strands = 3, shapes = hubs.map((_, i) => edges(SOLIDS[[0, 3, 1, 4, 2, 5][i % 6]])), beams = hubs.length, total = beams + ties.length + nerves.length * bits * strands + shapes.reduce((s, e) => s + e.length, 0);
       const b0 = new Float32Array(total * 3), o0 = new Float32Array(total * 3), b1 = new Float32Array(total * 3), o1 = new Float32Array(total * 3), c0 = new Uint8Array(total * 4), c1 = new Uint8Array(total * 4), x = new Float32Array(total * 4), y = new Float32Array(total * 4); let i = 0;
       for (const t of ties) {
         const p = dots[t.i], q = dots[t.j], split = p.tone < q.tone ? -.3 : .3;      // the two ends always differ a little
         b0.set(p.b, i * 3); o0.set(p.o, i * 3); b1.set(q.b, i * 3); o1.set(q.o, i * 3); ink(c0, i, p.tone + split, t.light * (.45 + .55 * p.light)); ink(c1, i, q.tone - split, t.light * (.45 + .55 * q.light));
         x.set([p.hub, q.hub, t.wide, 0], i * 4); y.set([Math.min(p.at, q.at), Math.max(p.at, q.at), 0, 0], i * 4); i++;
       }
+      hubs.forEach((h, k) => {      // a faint beam from every hub down to the floor shows how far away it is
+        b0.set(h, i * 3); b1.set([h[0], -1.34, h[2]], i * 3); ink(c0, i, tone.at[k], .34); ink(c1, i, tone.at[k], .2); x.set([k, k, .8, 0], i * 4); y.set([.2, .8, 0, 0], i * 4); i++;
+      });
       nerves.forEach((v, k) => {
         const [A, , , B] = v.p, d = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], q = Math.hypot(d[0], d[2]) || 1, side = [-d[2] / q, 0, d[0] / q], up = [0, 1, 0];
         const wind = (s, t) => { if (!s) return [0, 0, 0]; const r = .1 * Math.sin(Math.PI * t) ** .8, a = t * TAU * (1.4 + k % 3 * .4) + s * Math.PI + k; return side.map((e, j) => (e * Math.cos(a) + up[j] * Math.sin(a)) * r); };
@@ -450,9 +516,11 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
       // Sparks: most run along the nerves, some hop along the lines inside a cluster.
       const runs = [], spark = random(77), hops = ties.filter(t => dots[t.i].hub < n && dots[t.i].hub === dots[t.j].hub);
       nerves.forEach((v, k) => { for (let j = 0; j < (big ? 9 : 7); j++) { const back = (j + k) % 2; runs.push({ p: back ? [...v.p].reverse() : v.p, o0: [0, 0, 0], o1: [0, 0, 0], t0: back ? v.tone + v.way : v.tone, t1: back ? v.tone : v.tone + v.way, a: back ? v.b : v.a, b: back ? v.a : v.b, speed: .055 + spark() * .05, gate: j < 3 ? .1 : .3 + .7 * spark(), r: 1.1 + spark() * .7, tail: .035 + spark() * .05 }); } });
+      // The packets: larger, always under way, evenly spaced, and with a long tail. Both ways on every nerve.
+      nerves.forEach((v, k) => { const lanes = big ? 6 : 5; for (let j = 0; j < lanes; j++) { const back = j % 2, speed = .075 + (k % 3) * .012; runs.push({ p: back ? [...v.p].reverse() : v.p, o0: [0, 0, 0], o1: [0, 0, 0], t0: back ? v.tone + v.way : v.tone, t1: back ? v.tone : v.tone + v.way, a: back ? v.b : v.a, b: back ? v.a : v.b, speed, start: j / lanes + k * .13, gate: -1, r: 2.1 + (j % 3) * .45, tail: .1 + (j % 2) * .05 }); } });
       for (let k = 0; k < (big ? 110 : 70) && hops.length; k++) { const t = hops[Math.floor(spark() * hops.length)], a = dots[t.i], b = dots[t.j]; runs.push({ p: [a.b, a.b, a.b, b.b], o0: a.o, o1: b.o, t0: a.tone, t1: b.tone, a: a.hub, b: b.hub, speed: .22 + spark() * .3, gate: .2 + .8 * spark(), r: .75 + spark() * .5, tail: .4 }); }
       const S = runs.length, part = k => new Float32Array(S * k), P = [part(3), part(3), part(3), part(3)], Q0 = part(3), Q1 = part(3), K0 = new Uint8Array(S * 4), K1 = new Uint8Array(S * 4), X = part(4), Y = part(4);
-      runs.forEach((r, k) => { P.forEach((a, q) => a.set(r.p[q], k * 3)); Q0.set(r.o0, k * 3); Q1.set(r.o1, k * 3); ink(K0, k, r.t0, 1); ink(K1, k, r.t1, 1); X.set([Math.round(r.speed * ROUND) / ROUND, spark(), r.gate, r.r], k * 4); Y.set([r.a, r.b, r.tail, 0], k * 4); });
+      runs.forEach((r, k) => { P.forEach((a, q) => a.set(r.p[q], k * 3)); Q0.set(r.o0, k * 3); Q1.set(r.o1, k * 3); ink(K0, k, r.t0, 1); ink(K1, k, r.t1, 1); X.set([Math.round(r.speed * ROUND) / ROUND, r.start ?? spark(), r.gate, r.r], k * 4); Y.set([r.a, r.b, r.tail, 0], k * 4); });
       show(slab(0, S, [...P.map((a, q) => ['aP' + q, a, 3]), ['aO0', Q0, 3], ['aO1', Q1, 3], ['aC0', K0, 4], ['aC1', K1, 4], ['aX', X, 4], ['aY', Y, 4]]), SPARKS);
 
       const hb = new Float32Array(hubs.flat()), hc = new Uint8Array(n * 4), hi = Float32Array.from({ length: n }, (_, k) => k); hubs.forEach((_, k) => ink(hc, k, tone.at[k], 1));
@@ -578,9 +646,11 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
       if (Math.abs(s.x) > limit) { ease(s, Math.sign(s.x) * limit, .5, dt); return; }
       s.x += s.v * dt; s.v *= Math.exp(-dt / .32); if (Math.abs(s.v) < .0005) s.v = 0;
     }
+    // Turns the whole mesh. On a very low screen it only sways, so there the finger's part is kept apart, and goes back by itself.
+    const nudge = by => { if (flat) spin.x += by; else turn.x += by; };
     function send(slot, power, speed, life, from) { const r = rings[slot]; r.x = r.y = r.z = r.age = 0; r.power = power; r.speed = speed; r.life = life; if (from) { r.x = from[0]; r.y = from[1]; r.z = from[2]; } }
     // Where a hub is right now, with the same slow swell as in the shader. Into at3, because a frame should leave nothing behind to clean up.
-    const at3 = [0, 0, 0];
+    const at3 = [0, 0, 0], facing = { yaw: OPENING, pitch: TILT, scale: 1 };
     function swell(i) {
       const b = hubs[i], x = b[0] * view.fx.x, y = b[1] * view.fy.x, z = b[2] * view.fx.x;
       at3[0] = x + SWELL * Math.sin(y * 2.3 + time * SWAY[0]); at3[1] = y + SWELL * Math.sin(z * 1.9 + x * 1.3 + time * SWAY[1]); at3[2] = z + SWELL * Math.sin(x * 2.1 + time * SWAY[2]);
@@ -602,10 +672,15 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
       if (hub >= 0) { lookAt = hub; const at = -Math.atan2(hubs[hub][0], hubs[hub][2]); ease(turn, at + TAU * Math.round((turn.x - at) / TAU), 1.3, dt); if (!flat) rate.x = turn.v / TURN; }
       else if (flat) { phase += TURN * 2 * rate.x * dt; ease(turn, swayed(), 1.3, dt); }
       else { turn.x += TURN * rate.x * dt; turn.v = TURN * rate.x; }
+      if (spin.x && !flat) { turn.x += spin.x; spin.x = 0; }
       if (!held) {
+        if (Math.abs(whirl) > 1e-3) { nudge(whirl * dt); whirl *= Math.exp(-dt / .55); } else whirl = 0;
+        if (owed) { const part = Math.abs(owed) < .002 ? owed : owed * (1 - Math.exp(-dt * 8)); nudge(-part); owed -= part; ease(lift, liftHome, .35, dt); }
+        else if (home || (autoPan && going && !rest)) { ease(lift, 0, home ? .8 : 6, dt); if (flat) ease(spin, 0, home ? .8 : 4, dt); }
+        else if (Math.abs(lift.x) > RISE) ease(lift, Math.sign(lift.x) * RISE, .4, dt); else { lift.x += lift.v * dt; lift.v *= Math.exp(-dt / .4); }
         const back = home ? .8 : autoPan && going && !rest ? 5 : 0;
         if (swipe) { ease(panX, homeX, .45, dt); ease(panY, homeY, .45, dt); if (Math.abs(panX.x - homeX) + Math.abs(panY.x - homeY) < .002) swipe = false; }      // that was for the next page: back to where it was
-        else if (back) { ease(panX, 0, back, dt); ease(panY, 0, back, dt); if (home && Math.abs(panX.x) + Math.abs(panY.x) < .001) home = false; }
+        else if (back) { ease(panX, 0, back, dt); ease(panY, 0, back, dt); if (home && Math.abs(panX.x) + Math.abs(panY.x) + Math.abs(lift.x) < .001) home = false; }
         else { coast(panX, view.fx.x * .8, dt); coast(panY, view.fy.x * .75, dt); }
         ease(zoom, zoomTo, .28, dt);
       }
@@ -614,7 +689,7 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
       // The camera: a long smooth path that does not repeat for a very long time, plus where the finger pushed it, or right up to a hub.
       const f = close.x, g = 1 - f, s = glide, fx = view.fx.x, fy = view.fy.x, open = soft(0, 1.35, bornAt), low = clamp((H - edge.top.x - edge.bottom.x) / 480, .4, 1);
       const gx = (.62 * Math.sin(s * .19) + .38 * Math.sin(s * .083)) * .17 * fx, gy = (.6 * Math.sin(s * .131) + .4 * Math.sin(s * .071)) * .1 * fy * low, push = .06 - .06 * Math.cos(s * .097);
-      const yaw = turn.x + g * (.16 * Math.sin(s * .117) + panX.x * .22), pitch = TILT + g * (.05 * Math.sin(s * .089) * low - panY.x * .16), roll = g * .035 * Math.sin(s * .073);
+      const yaw = turn.x + g * (.16 * Math.sin(s * .117) + spin.x), pitch = TILT + g * (.05 * Math.sin(s * .089) * low + lift.x), roll = g * .035 * Math.sin(s * .073);
       const scale = mix(zoom.x * (1 + push), view.near.x, f) * (.7 + .3 * open), far = FAR / Math.sqrt(scale), lens = view.unit.x * FAR * Math.sqrt(scale);
       const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
       swell(lookAt);
@@ -652,6 +727,7 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
         haze[i * 3] = hx[i] * dpr; haze[i * 3 + 1] = (H - hy[i]) * dpr; haze[i * 3 + 2] = SIZE * 1.9 * lens / d * dpr;
         const mist = .058 * soft(0, .8, bornAt) * mix(1.2, .5, soft(-1, 1, (d - far) / fx)) * (1 + .5 * u.uHeat.value[i]) * (1 + .8 * loud * mouth.x); for (let c = 0; c < 3; c++) tint[i * 3 + c] = mesh.paint[i * 3 + c] * mist;
       }
+      facing.yaw = yaw; facing.pitch = pitch; facing.scale = scale;
       u.uTime.value = time; u.uFlow.value = flow; u.uLens.value = lens * dpr; u.uDpr.value = dpr; u.uFocus.value = far; u.uDeep.value = fx + .3; u.uBorn.value = bornAt; u.uThink.value = brain.x; u.uGlow.value = 1 + (still ? .4 : .1 + 1.2 * loud) * mouth.x - .22 * ear.x; u.uRoll.value = -roll;
       u.uForm.value.set(fx, fy); u.uHalf.value.set(W * dpr / 2, H * dpr / 2); u.uStray.value.set(ox * .35 - yaw * .06, oy * .35);
       place(dt);
@@ -671,9 +747,9 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
       if (to !== dpr) { dpr = to; skip = 12; size(); }
     }
     // Paused, and everything has come to rest: then there is no need to draw the same picture again.
-    const turning = [turn, panX, panY, zoom, close, eyeX, eyeY, ear, brain, mouth, view.fx, view.fy, view.near], sliding = [view.unit, view.cx, view.cy, edge.top, edge.right, edge.bottom, edge.left];
+    const turning = [turn, spin, lift, panX, panY, zoom, close, eyeX, eyeY, ear, brain, mouth, view.fx, view.fy, view.near], sliding = [view.unit, view.cx, view.cy, edge.top, edge.right, edge.bottom, edge.left];
     function settled() {
-      if (!paused || mood !== 'idle' || fingers.size || bornAt < 1.4 || play.x || loud > .002 || shuffle || Math.abs(rate.x) + Math.abs(drift.x) > .008 || Math.abs(zoom.x - zoomTo) > 1e-3) return false;
+      if (!paused || mood !== 'idle' || fingers.size || bornAt < 1.4 || play.x || whirl || owed || loud > .002 || shuffle || Math.abs(rate.x) + Math.abs(drift.x) > .008 || Math.abs(zoom.x - zoomTo) > 1e-3) return false;
       for (const r of rings) if (r.age < r.life) return false;
       for (const s of turning) if (Math.abs(s.v) > 5e-4) return false;
       for (const s of sliding) if (Math.abs(s.v) > .1) return false;
@@ -700,12 +776,13 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
     const farX = () => view.fx.x * .8, farY = () => view.fy.x * .75;
     const band = (v, limit) => { const past = Math.abs(v) - limit; return past <= 0 ? v : Math.sign(v) * (limit + (1 - 1 / (past * .9 / limit + 1)) * limit * .6); };
     const loose = (v, limit) => { const past = Math.abs(v) - limit; return past <= 0 ? v : Math.sign(v) * (limit + (1 / (1 - Math.min(past / limit / .6, .98)) - 1) * limit / .9); };
-    const grab = e => Object.assign(hold, { sx: e.x, sy: e.y, px: loose(panX.x, farX()), py: loose(panY.x, farY()), trail: [] });
+    const grab = e => Object.assign(hold, { sx: e.x, sy: e.y, ox: e.x, oy: e.y, px: loose(panX.x, farX()), py: loose(panY.x, farY()), trail: [] });
+    const SWING = () => 3.4 / clamp(Math.min(W, H), 320, 760) / Math.sqrt(Math.max(1, zoom.x));      // radians for every pixel: once across a phone is a little more than half a turn
     const stir = () => { home = swipe = false; if (!paused && !reduce) rest = 4; };
     function down(e) {
       if (e.pointerType === 'mouse' && e.button || fingers.size > 1 || !mesh) return;
-      const box = canvas.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top; touchedAt = performance.now();
-      if (!fingers.size) hold = { box, on: slotAt(e), x0: x, y0: y, t0: e.timeStamp, moved: false, pinched: false, mouse: e.pointerType === 'mouse', homeX: panX.x, homeY: panY.x, rest, said: false };
+      const box = canvas.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top; touchedAt = performance.now(); whirl = 0; if (owed) { nudge(-owed); owed = 0; lift.x = liftHome; } lift.v = 0;
+      if (!fingers.size) hold = { box, turned: 0, lift: lift.x, drag: e.pointerType === 'mouse' && e.shiftKey, on: slotAt(e), x0: x, y0: y, t0: e.timeStamp, moved: false, pinched: false, mouse: e.pointerType === 'mouse', homeX: panX.x, homeY: panY.x, rest, said: false };
       fingers.set(e.pointerId, { x, y }); try { (e.target.closest('.dlabel') || e.target).setPointerCapture(e.pointerId); } catch (err) { /* it has already gone up */ }
       if (fingers.size === 2) { hold.pinched = hold.moved = true; stir(); const s = spread(); hold.gap = s.d; hold.zoom = zoom.x; grab(s); } else grab({ x, y });
       hold.trail.push({ x, y, t: e.timeStamp }); wake();
@@ -717,6 +794,10 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
       if (!hold.said && e.timeStamp - hold.t0 > 200) { hold.said = true; tell(); }      // a flick to the next page is over by now
       const at = fingers.size === 2 ? spread() : f;
       if (fingers.size === 2) { const z = hold.zoom * at.d / hold.gap; zoom.x = zoomTo = z < SPAN[0] ? SPAN[0] * (z / SPAN[0]) ** .35 : z > SPAN[1] ? SPAN[1] * (z / SPAN[1]) ** .35 : z; zoom.v = 0; }
+      if (fingers.size < 2 && !hold.drag) {      // one finger turns it, as if it were a globe in your hand
+        const by = (at.x - hold.ox) * SWING(); nudge(by); hold.turned += by; lift.x = clamp(lift.x + (at.y - hold.oy) * SWING() * .8, -RISE * 1.15, RISE * 1.15); lift.v = 0; hold.ox = at.x; hold.oy = at.y;
+        hold.trail.push({ x: at.x, y: at.y, t: e.timeStamp }); if (hold.trail.length > 12) hold.trail.shift(); wake(); return;
+      }
       const per = 1 / (view.unit.x * zoom.x); hold.wantX = hold.px + (at.x - hold.sx) * per; hold.wantY = hold.py - (at.y - hold.sy) * per;
       panX.x = band(hold.wantX, farX()); panY.x = band(hold.wantY, farY()); panX.v = panY.v = 0;
       hold.trail.push({ x: at.x, y: at.y, t: e.timeStamp }); if (hold.trail.length > 12) hold.trail.shift(); wake();
@@ -728,9 +809,11 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
       if (!g.moved) { if (!cancelled) tap(g, f, e.timeStamp); return; }
       if (!cancelled) {
         const dx = f.x - g.x0, dy = f.y - g.y0, now = e.timeStamp, from = g.trail[Math.max(0, Math.min(g.trail.length - 2, g.trail.findIndex(p => now - p.t < 100)))], ms = Math.max(8, now - from.t), vx = (f.x - from.x) / ms, vy = (f.y - from.y) / ms, per = 1000 / (view.unit.x * zoom.x);
-        const quick = Math.abs(dx) >= 48 && Math.abs(dx) > 1.6 * Math.abs(dy) && (now - g.t0 < 350 || vx * Math.sign(dx) >= .55), past = (Math.abs(g.wantX) - farX()) * view.unit.x * zoom.x > 90 && Math.abs(dx) > 1.2 * Math.abs(dy) && Math.sign(g.wantX) === Math.sign(dx);
-        if (!g.mouse && !g.pinched && (quick || past)) { swipe = true; homeX = g.homeX; homeY = g.homeY; rest = g.rest; tell(); onFlick?.(dx < 0 ? 1 : -1); return; }
-        if (!reduce && now - g.trail[g.trail.length - 1].t < 60) { panX.v = clamp(vx * per, -4, 4); panY.v = clamp(-vy * per, -4, 4); }
+        // Only a short, quick flick to the side is for the next page. Whoever turns the mesh takes longer than that.
+        if (!g.mouse && !g.pinched && Math.abs(dx) >= 48 && Math.abs(dx) > 1.6 * Math.abs(dy) && now - g.t0 < 300) { owed = g.turned; liftHome = g.lift; swipe = true; homeX = g.homeX; homeY = g.homeY; rest = g.rest; tell(); onFlick?.(dx < 0 ? 1 : -1); return; }
+        if (!reduce && now - g.trail[g.trail.length - 1].t < 60) {
+          if (g.pinched || g.drag) { panX.v = clamp(vx * per, -4, 4); panY.v = clamp(-vy * per, -4, 4); } else { whirl = clamp(vx * 1000 * SWING(), -6, 6); lift.v = clamp(vy * 1000 * SWING() * .8, -3, 3); }
+        }
       }
       tell();
     }
@@ -744,7 +827,7 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
       if (tapped) { open(tapped.slot); return; }
       const slot = slotAt(e); if (slot >= 0 && performance.now() - touchedAt > 700) open(slot);      // from the keyboard or a screen reader. After a finger, the tap has already done it
     }
-    function recentre() { home = true; swipe = false; zoomTo = 1; panX.v = panY.v = 0; wake(); }
+    function recentre() { home = true; swipe = false; whirl = owed = 0; zoomTo = 1; panX.v = panY.v = 0; wake(); }
     function hover(e) { if (e.pointerType !== 'mouse') return; const box = canvas.getBoundingClientRect(), was = over; over = slotAt(e); if (over < 0) over = nearest(e.clientX - box.left, e.clientY - box.top); if (over !== was) { canvas.style.cursor = over >= 0 ? 'pointer' : 'grab'; wake(); } }
     function wheel(e) {
       if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;      // sideways on a trackpad turns the page
@@ -783,6 +866,8 @@ void main() { gl_FragColor = vec4(vCol * clamp(.4 * uDpr + .5 - abs(vX), 0., 1.)
       level(v) { loudTo = clamp(+v || 0, 0, 1); if (!reduce) wake(); },
       run(v) { on = !!v; if (on) { skip = 20; if (W) size(); wake(); } else { cancelAnimationFrame(raf); raf = 0; } },
       resize() { if (!size()) return; if (on && !lost) { advance(0); draw(); } wake(); },      // at once, or the page would show an empty canvas for a moment
+      // What the instruments around it show: which way it faces and from how far up, how close it is, and how fast it is drawn.
+      gauges: () => ({ az: ((Math.round(facing.yaw * 360 / TAU) % 360) + 360) % 360, el: Math.round(facing.pitch * 360 / TAU), zoom: facing.scale, fps: Math.min(120, Math.round(1000 / span)), nodes: mesh ? mesh.dots.length : 0, running: !!raf }),
       stats: () => ({ fps: Math.round(1000 / span), dpr, calls: R.info.render.calls, triangles: R.info.render.triangles, points: R.info.render.points, lines: links, nodes: mesh ? mesh.dots.length : 0, frames, ms: +cost.toFixed(3), running: !!raf }),
       dispose() { off.abort(); cancelAnimationFrame(raf); raf = 0; tags.forEach(t => t.el.remove()); tags = []; clear(); R.dispose(); },
       // For tests: moves the clock by hand, one frame at a time, draws the last one unless told not to, and says where the hubs and their labels are.

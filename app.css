@@ -71,7 +71,7 @@ main{position:fixed;top:var(--vt);left:0;right:0;bottom:var(--kb);container-type
 .tline{font-size:11px;letter-spacing:.02em;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tline b{font-weight:600;color:var(--c,var(--ink))}
 .crow{display:flex;align-items:center;justify-content:space-between;gap:10px}
-main:not([data-page=office]) .crow,main:is([data-page=office],[data-page=home]) #hudLine{display:none}
+main:not([data-page=office]) .crow,main:not([data-page=home]) #hudLine{display:none}
 .cctl{display:flex;gap:2px;flex:none;border:1px solid rgba(200,220,255,.2);border-radius:18px;background:rgba(6,11,24,.62);padding:0 4px}
 .cctl button{position:relative;display:grid;place-items:center;width:38px;min-height:34px;padding:0;border:0;background:none;border-radius:16px;font-size:18px;line-height:1;color:var(--ink)}
 .cctl button::after{content:"";position:absolute;inset:-5px 0}
@@ -85,7 +85,8 @@ main:not([data-page=office]) .crow,main:is([data-page=office],[data-page=home]) 
 .ctl .hot{margin-left:auto;color:#ffd0fb;border-color:color-mix(in srgb,var(--mg) 75%,transparent);box-shadow:0 0 14px rgba(255,43,240,.24),inset 0 0 12px rgba(255,43,240,.1)}
 .ctl .sys{display:none}
 .pill{display:none}
-main:not([data-page=neural]) #ctl{display:none}
+main:not([data-page=home]) #ctl{display:none}
+@container (max-width:899.98px){#ctl .hot{display:none}}      /* on a phone Jarvis himself is right below */
 
 /* ---- systems: a thin green frame, on the right of a computer screen and a drawer on a phone ---- */
 #systems{position:absolute;top:0;right:0;bottom:0;z-index:7;width:min(320px,86%);display:flex;flex-direction:column;padding:calc(12px + var(--st)) calc(14px + var(--sr)) calc(14px + var(--sb)) 14px;overflow-y:auto;overscroll-behavior:contain;background:rgba(3,10,10,.94);border:0 solid color-mix(in srgb,var(--ok) 62%,transparent);border-left-width:1px;box-shadow:-8px 0 40px rgba(57,255,156,.1);transform:translateX(102%);visibility:hidden;transition:transform .32s cubic-bezier(.2,.8,.2,1),visibility 0s .32s;font-size:12.5px}
@@ -103,10 +104,44 @@ main.sys #systems{transform:none;visibility:visible;transition-delay:0s}
 #shade{position:absolute;inset:0;z-index:6;background:rgba(2,4,10,.6);opacity:0;pointer-events:none;transition:opacity .3s}
 main.sys #shade{opacity:1;pointer-events:auto}
 
-/* ---- home: calm, and only what matters most ---- */
-#home{height:calc(100% - var(--kb) - var(--vt));overflow-y:auto;overscroll-behavior-y:contain;background:radial-gradient(ellipse 90% 42% at 50% -4%,rgba(46,230,255,.085),transparent 72%)}
-#home:focus{outline:0}
-.hwrap{max-width:660px;min-height:100%;margin:0 auto;padding:calc(var(--tele,60px) + 6px) calc(18px + var(--sr)) calc(var(--dock,110px) + 10px) calc(18px + var(--sl));font-family:var(--sans)}
+/* ---- home: the neural map with its instruments, and Jarvis under your thumb ---- */
+#hudfx{--c:rgba(120,215,255,.5);position:absolute;inset:90px 8px 230px;pointer-events:none;transition:opacity .35s}
+.cnr{position:absolute;width:20px;height:20px;border:solid var(--c);border-width:0;filter:drop-shadow(0 0 4px rgba(46,230,255,.55))}
+.cnr.tl{left:0;top:0;border-width:1.5px 0 0 1.5px}.cnr.tr{right:0;top:0;border-width:1.5px 1.5px 0 0}
+.cnr.bl{left:0;bottom:0;border-width:0 0 1.5px 1.5px}.cnr.br{right:0;bottom:0;border-width:0 1.5px 1.5px 0}
+.gauge{position:absolute;display:flex;align-items:center;gap:5px;height:20px;padding:0 8px;border:1px solid rgba(130,215,255,.2);border-radius:4px;background:linear-gradient(135deg,rgba(150,225,255,.13),rgba(20,40,80,.16) 45%,rgba(120,90,255,.1));box-shadow:inset 0 1px 0 rgba(255,255,255,.1);font-size:9px;letter-spacing:.09em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.gauge b{font-weight:500;color:#7f9cc0}.gauge span{color:#c9f4ff}.gauge span+b{margin-left:4px}
+.gauge.tl{left:5px;top:5px}.gauge.tr{right:5px;top:5px}.gauge.bl{left:5px;bottom:5px}.gauge.br{right:5px;bottom:5px}
+#hudfx.slim .gauge,.page.flat #hudfx{display:none}
+.deck{display:none}
+main[data-page=home] .deck{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);grid-template-rows:1fr 1fr;gap:7px 10px;align-items:stretch}
+.deck .tri{display:contents}
+.deck :is(.tri button,.tcard){display:flex;align-items:center;justify-content:flex-start;gap:8px;min-width:0;min-height:44px;padding:0 10px;border-radius:12px;border-color:color-mix(in srgb,var(--c) 38%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--c) 17%,rgba(10,18,38,.7)),rgba(8,13,30,.66) 60%);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 4px 18px rgba(0,0,0,.35);font-size:10.5px;line-height:1.25;letter-spacing:0;text-align:left;color:#c3d0e6}
+.deck [data-tri=review]{grid-area:1/1}.deck [data-tri=running]{grid-area:2/1}.deck [data-tri=ready]{grid-area:1/3}.deck .tcard{--c:var(--cy);grid-area:2/3}
+.deck .tcard b{font-size:17px;font-weight:600;color:var(--c);text-shadow:0 0 14px color-mix(in srgb,var(--c) 60%,transparent)}
+.deck [data-n="0"] b{color:var(--faint);text-shadow:none}
+/* Jarvis: a core of light with rings around it. Only turning and fading, so the graphics chip does it on the side. */
+#core{--a:var(--mg);--b:var(--cy);--lv:0;grid-area:1/2/3/3;position:relative;width:104px;height:108px;min-height:0;padding:0;border:0;border-radius:50%/48%;background:none;color:#fff}
+#core :is(i,svg){position:absolute;left:50%;top:46px;translate:-50% -50%;border-radius:50%}
+#core .heart{width:62px;height:62px;scale:calc(1 + var(--lv)*.16);background:radial-gradient(circle at 50% 38%,#fff -6%,color-mix(in srgb,var(--a) 75%,#fff) 16%,color-mix(in srgb,var(--a) 62%,transparent) 42%,rgba(40,16,90,.75) 72%,rgba(6,10,28,.9));box-shadow:0 0 30px color-mix(in srgb,var(--a) 62%,transparent),0 0 70px color-mix(in srgb,var(--b) 26%,transparent),inset 0 0 18px color-mix(in srgb,var(--b) 60%,transparent);animation:core 3.2s ease-in-out infinite}
+#core .r1{width:92px;height:92px;background:conic-gradient(from 0deg,transparent 0 8%,var(--b) 26%,transparent 30% 50%,var(--a) 74%,transparent 78%);-webkit-mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px));mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px));animation:spin 5s linear infinite}
+#core .r2{width:80px;height:80px;border:1px dashed color-mix(in srgb,var(--b) 70%,transparent);animation:spin 18s linear infinite reverse}
+#core .r3{width:72px;height:72px;border:2px solid transparent;border-top-color:color-mix(in srgb,var(--b) 90%,#fff);border-bottom-color:color-mix(in srgb,var(--a) 90%,#fff);animation:spin 2.8s linear infinite}
+#core svg{width:27px;height:27px;border-radius:0;fill:none;stroke:#fff;stroke-width:1.6;stroke-linecap:round;filter:drop-shadow(0 0 5px rgba(0,0,0,.65))}
+#core em{position:absolute;left:50%;bottom:0;translate:-50% 0;font-style:normal;font-size:9px;font-weight:600;letter-spacing:.13em;white-space:nowrap;color:#ffd9fb;text-shadow:0 0 10px var(--a)}
+#core[data-mood=listening]{--a:var(--li)}#core[data-mood=thinking]{--a:var(--pu)}#core[data-mood=speaking]{--a:var(--or)}
+#core:active .heart{scale:.93}#core:focus-visible{outline:2px solid var(--cy);outline-offset:3px}
+@keyframes spin{to{rotate:360deg}}
+@keyframes core{50%{opacity:.82}}
+@media(hover:hover){#core:hover{background:none}#core:hover .heart{filter:brightness(1.2)}}
+/* Jarvis is right above it, so here the button in the bar is as quiet as the others */
+main[data-page=home] .nav .talk span{width:22px;height:22px;margin:0;border:0;background:none;box-shadow:none;color:#e9a9e4}
+main[data-page=home] .nav .talk{align-self:end}main[data-page=home] .nav .talk svg{width:22px;height:22px;stroke-width:1.35}
+/* low screens: everything stands a little closer together */
+@media(max-height:700px){#core{width:84px;height:92px}#core :is(i,svg){top:39px}#core .heart{width:52px;height:52px}#core .r1{width:78px;height:78px}#core .r2{width:68px;height:68px}#core .r3{width:61px;height:61px}.deck :is(.tri button,.tcard){min-height:40px}}
+
+/* ---- the plan, at the top of the projects page: calm, and the most urgent first ---- */
+.hwrap{max-width:760px;margin:0 auto 26px;padding:10px 4px 0;font-family:var(--sans)}
 .hhead h1{font-size:25px;line-height:1.2;font-weight:650;letter-spacing:-.015em}
 .hhead p{margin-top:5px;font-size:14.5px;color:var(--dim)}
 .hhead p b{font-weight:650;color:var(--c)}
@@ -145,14 +180,10 @@ main.sys #shade{opacity:1;pointer-events:auto}
 .pfold .chips{margin-top:12px}
 .pfold .chips button{border-radius:11px;font-size:13px;min-height:42px}
 .hlist .none{padding:22px 16px;text-align:center;color:var(--dim)}.hlist .none button{margin-top:12px;border-radius:11px;font-size:13.5px}
-.hmore{display:block;width:100%;margin-top:8px;border:0;background:none;font-size:13.5px;color:var(--cy)}
-.hmore::after{content:" \203A"}
 
 /* ---- dock ---- */
 #dock{position:absolute;inset:auto 0 0;z-index:4;display:flex;flex-direction:column;gap:8px;padding:26px calc(12px + var(--sr)) calc(6px + var(--sb)) calc(12px + var(--sl));pointer-events:none;background:linear-gradient(to top,#02040a 48%,rgba(2,4,10,.72) 78%,transparent)}
 #dock>*{pointer-events:auto}
-.tri{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.tri button{--c:var(--cy);display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 3px;font-size:10px;line-height:1.2;letter-spacing:-.01em;color:var(--dim);background:rgba(4,8,18,.45);border-color:color-mix(in srgb,var(--c) 34%,transparent)}
 .tri b{font-size:17px;font-weight:600;color:var(--c);text-shadow:0 0 14px color-mix(in srgb,var(--c) 60%,transparent)}
 .tri [data-tri=review]{--c:var(--am)}.tri [data-tri=running]{--c:var(--ok)}.tri [data-tri=ready]{--c:var(--pu)}
 .tri [data-n="0"]{border-color:var(--line)}.tri [data-n="0"] b{color:var(--faint);text-shadow:none}
@@ -188,7 +219,6 @@ main.sys #shade{opacity:1;pointer-events:auto}
 #answer .chips,.vtalk .chips{margin-top:12px}
 .chips button{--c:var(--cy);min-height:40px;padding:0 13px;font-size:12px;color:var(--c);border-color:color-mix(in srgb,var(--c) 45%,transparent);background:rgba(4,8,18,.5);overflow-wrap:anywhere;text-align:left}
 
-/* ---- front screen and office: words over the 3D ---- */
 /* ---- labels in the 3D ---- */
 .over .dlabel{position:absolute;left:0;top:0;display:grid;grid-template-columns:1fr auto 1fr;grid-template-rows:auto auto;align-content:center;justify-items:center;min-width:88px;min-height:44px;margin:0;padding:5px 9px;border:0;border-radius:10px;
   background:radial-gradient(closest-side,rgba(2,4,10,.62),rgba(2,4,10,.38) 55%,rgba(2,4,10,0));box-shadow:none;color:#eaf4ff;font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;text-align:center;white-space:nowrap;cursor:pointer;
@@ -252,11 +282,8 @@ main.sys #shade{opacity:1;pointer-events:auto}
 .wrap{max-width:1240px;margin:0 auto;padding:calc(var(--tele,90px) - 6px) calc(12px + var(--sr)) calc(var(--dock,180px) + 8px) calc(12px + var(--sl))}
 main[data-page=projects] #tele{background:linear-gradient(to bottom,#02040a 72%,transparent);padding-bottom:14px}
 main[data-page=projects] #dock{background:linear-gradient(to top,#02040a 84%,transparent);padding-top:18px}
-main:is([data-page=projects],[data-page=home],[data-page=office]) .tri,main[data-page=home] .tlive{display:none}
-/* Home and the city keep the thumb's end of a phone free: the pages and Jarvis, nothing else */
-main[data-page=home] #tele{padding-bottom:12px;background:linear-gradient(to bottom,var(--bg) 60%,transparent)}
-main[data-page=home] #dock{background:linear-gradient(to top,#02040a 80%,transparent);padding-top:20px}
-@container (max-width:899.98px){main:is([data-page=home],[data-page=office]) .cmd{display:none}}
+/* The city keeps the thumb's end of a phone free: the pages and Jarvis, nothing else */
+@container (max-width:899.98px){main[data-page=office] .cmd{display:none}}
 .jump{display:flex;gap:6px;margin-bottom:12px}
 .jump a{flex:1;display:grid;place-items:center;min-height:44px;border:1px solid var(--line);border-radius:3px;color:var(--dim);font-size:12px;text-decoration:none;transition:border-color .2s,color .2s}
 @media(hover:hover){.jump a:hover{color:var(--ink);border-color:var(--cy)}}
@@ -275,19 +302,12 @@ main[data-page=home] #dock{background:linear-gradient(to top,#02040a 80%,transpa
 .stat b{display:block;font-size:22px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
 .stat span{font-size:11px;color:var(--dim)}
 
-/* What needs you first */
-.first{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
-.lane{--c:var(--cy);border:1px solid color-mix(in srgb,var(--c) 32%,transparent);border-radius:5px;background:rgba(6,11,24,.55);padding:12px 14px 6px}
-.lane[data-lane=review]{--c:var(--am)}.lane[data-lane=running]{--c:var(--ok)}.lane[data-lane=ready]{--c:var(--pu)}
-.lane h2{display:flex;align-items:baseline;gap:9px;font-size:13px;margin-bottom:4px}
-.lane h2 b{color:var(--c);font-size:18px}
-.lane.none{border-color:var(--line)}.lane.none h2 b{color:var(--faint)}
+/* a thing in a list that leads somewhere */
 .item{width:100%;display:grid;grid-template-columns:3px minmax(0,1fr) auto;gap:2px 11px;align-items:start;min-height:52px;padding:9px 0;border:0;border-top:1px solid rgba(130,190,255,.1);border-radius:0;background:none;text-align:left;overflow-wrap:anywhere}
 .item>i{grid-row:1/3;align-self:stretch;border-radius:2px;background:var(--c,var(--cy));box-shadow:0 0 8px color-mix(in srgb,var(--c,var(--cy)) 70%,transparent)}
 .item b{font-weight:600;font-size:13.5px;line-height:1.35}
 .item em{font-style:normal;font-size:11px;color:var(--dim);white-space:nowrap}
 .item span{grid-column:2/-1;font:400 13.5px/1.45 var(--sans);color:var(--dim)}
-.lane>.note{padding:6px 0 10px}
 
 /* ---- weather ---- */
 #wxNow{display:flex;align-items:center;gap:14px}
@@ -384,24 +404,24 @@ main[data-page=home] #dock{background:linear-gradient(to top,#02040a 80%,transpa
 .syncnote{font-size:12px;color:var(--faint);text-align:center;margin-top:22px}
 
 /* ---- project cards ---- */
-#projects .ph{container:ph/inline-size}      /* it is laid out by its own width, which also depends on whether SYSTEMS is open */
+#manage .ph{container:ph/inline-size}      /* it is laid out by its own width, which also depends on whether SYSTEMS is open */
 #projMeta{flex:1 1 190px;overflow-wrap:anywhere;text-wrap:balance}
 #projMeta::before{content:"";display:inline-block;width:7px;height:7px;margin-right:8px;border-radius:50%;background:var(--faint)}
 #projMeta button{min-height:0;margin:-12px -4px;padding:12px 6px;background:none;border-color:transparent;font-size:12.5px;color:var(--cy);text-decoration:underline}
 #projMeta.ok::before{background:var(--ok);box-shadow:0 0 8px var(--ok)}#projMeta.warn::before{background:var(--am)}
-#projects .ph button{min-height:44px}
+#manage .ph button{min-height:44px}
 #projMeta button{min-height:0!important}
 .pdo{display:flex;gap:8px;margin-left:auto}
 #projReload{min-width:158px}
 /* current, all or completed: slim to look at, easy to hit */
 .plists{display:flex;margin-left:6px;border:1px solid var(--line);border-radius:3px;background:rgba(4,8,18,.45)}
-#projects .plists button{--c:var(--cy);position:relative;flex:1 1 auto;min-height:32px;padding:0 10px;border:0;border-radius:2px;background:none;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;color:var(--dim)}
+#manage .plists button{--c:var(--cy);position:relative;flex:1 1 auto;min-height:32px;padding:0 10px;border:0;border-radius:2px;background:none;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;color:var(--dim)}
 .plists button::after{content:"";position:absolute;inset:-7px 0}
 .plists button+button{margin-left:1px}
 .plists button:not(:last-child)::before{content:"";position:absolute;right:-1px;top:8px;bottom:8px;width:1px;background:var(--line)}
 .plists b{margin-left:.55em;font-weight:600;color:var(--faint)}
-#projects .plists [data-pv=completed]{--c:var(--ok)}
-#projects .plists [aria-pressed=true]{color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 62%,transparent),0 0 13px color-mix(in srgb,var(--c) 26%,transparent)}
+#manage .plists [data-pv=completed]{--c:var(--ok)}
+#manage .plists [aria-pressed=true]{color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 62%,transparent),0 0 13px color-mix(in srgb,var(--c) 26%,transparent)}
 .plists [aria-pressed=true] b{color:inherit}
 #projAdd,#projExport.due{color:var(--cy);border-color:color-mix(in srgb,var(--cy) 60%,transparent)}
 .pfilt{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 18px;margin-bottom:14px}
@@ -537,8 +557,8 @@ body.po #sheet.side{right:calc(var(--pw) + 20px)}
 @keyframes fade{from{opacity:0}}
 #voice::backdrop{background:rgba(2,4,10,.4)}
 /* only the scene stays behind it */
-#tele,#dock,.over,.hwrap,.wrap{transition:opacity .35s}
-main:has(~#voice[open]) :is(#tele,#dock,#systems,.over,.hwrap,.wrap){opacity:0}
+#tele,#dock,.over,.wrap{transition:opacity .35s}
+main:has(~#voice[open]) :is(#tele,#dock,#systems,#hudfx,.over,.wrap){opacity:0}
 .vtop{width:100%;display:flex;align-items:center;justify-content:space-between;font-size:11px;letter-spacing:.07em}
 .vtop .x{font-size:20px;letter-spacing:0}#voice:focus,#shTitle:focus,#board:focus{outline:0}
 .vorb{position:relative;height:100%;aspect-ratio:1;max-width:100%;max-height:min(52vh,460px);align-self:center;cursor:pointer}
@@ -601,8 +621,8 @@ dialog>#toast{bottom:calc(86px + var(--sb))}
   .ctl .hot{margin-left:0}
   .ctl .sys{display:block}
   .ctl .sys[aria-expanded=true]{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 60%,transparent)}
-  main:not([data-page=neural]) #ctl{display:flex}
-  main:not([data-page=neural]) :is(#btnPan,#btnPause,#btnReverse){display:none}
+  main:not([data-page=home]) #ctl{display:flex}
+  main:not([data-page=home]) :is(#btnPan,#btnPause,#btnReverse){display:none}
   main.sys>*{--sysw:292px}      /* not on main itself: a container cannot ask about its own size */
   #systems{top:var(--tele,96px);right:20px;bottom:auto;width:264px;max-height:calc(100% - var(--tele,96px) - 24px);padding:12px 14px 12px;background:rgba(3,10,10,.55);border-width:1px;border-radius:3px;box-shadow:0 0 26px rgba(57,255,156,.1),inset 0 0 26px rgba(57,255,156,.035);transform:translateX(112%)}
   #sysList button{min-height:37px;padding:0}
@@ -614,12 +634,12 @@ dialog>#toast{bottom:calc(86px + var(--sb))}
   .nav,.turns{display:none}
   .crow{grid-column:1/-1;justify-content:flex-start;gap:18px}
   .cctl button{width:42px}
-  #home{padding-right:var(--sysw)}
-  .hwrap{max-width:720px;padding-top:calc(var(--tele,96px) + 18px)}.hhead h1{font-size:32px}.hhead p{font-size:16px}
-  .tri button{min-height:42px;font-size:12px;gap:10px}
+  .hwrap{padding-top:18px}.hhead h1{font-size:32px}.hhead p{font-size:16px}
+  .deck :is(.tri button,.tcard){min-height:46px;padding:0 16px;font-size:12px;gap:11px}.deck b{font-size:19px!important}
+  .gauge{height:24px;font-size:10.5px;padding:0 11px}
   .wrap{padding-inline:22px}
   #board{padding-right:var(--sysw)}
-  main.beside:not([data-page=projects],[data-page=home])>*{--sysw:472px}
+  main.beside:not([data-page=projects])>*{--sysw:472px}
   main.beside.sys #systems{opacity:0;visibility:hidden;transition:opacity .2s,visibility 0s .2s}
   .jump{max-width:520px}
   .jump a{min-height:38px}
@@ -636,7 +656,7 @@ dialog>#toast{bottom:calc(86px + var(--sb))}
 }
 @container (min-width:560px){#greet{font-size:30px}.lead{font-size:16.5px}}
 @container (max-width:1180px){.panel,.panel.wide{grid-column:1/-1}.agents{grid-template-columns:minmax(0,1fr)}}
-@container (max-width:980px){.pf{grid-column:span 6}.pf-owners{grid-column:1/-1}.first{grid-template-columns:minmax(0,1fr);gap:10px}}
+@container (max-width:980px){.pf{grid-column:span 6}.pf-owners{grid-column:1/-1}}
 @container (max-width:760px){.mailadd{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.listwrap{grid-template-columns:minmax(0,1fr)}.ring{margin:0 auto}}
 @container (max-width:560px){
   .panel{padding:14px 13px}
@@ -650,18 +670,18 @@ dialog>#toast{bottom:calc(86px + var(--sb))}
 }
 /* the projects' header: short names on the buttons (a screen reader still says all of it), then the lists next to the title and the rest below */
 @container ph (max-width:1059px){.pdo span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}#projReload{min-width:92px}}
-@container ph (max-width:839px){#projects .ph h2{flex:1 0 calc(100% - 300px)}.plists{margin:0}}
+@container ph (max-width:839px){#manage .ph h2{flex:1 0 calc(100% - 300px)}.plists{margin:0}}
 @container ph (max-width:559px){
-  #projects .ph h2{flex:99 0 auto}.plists{flex:1 0 auto}#projMeta{order:1;flex-basis:100%}
-  .pdo{flex:1 0 100%}#projects .pdo button{flex:1 1 0;min-width:0;padding:0 4px}
+  #manage .ph h2{flex:99 0 auto}.plists{flex:1 0 auto}#projMeta{order:1;flex-basis:100%}
+  .pdo{flex:1 0 100%}#manage .pdo button{flex:1 1 0;min-width:0;padding:0 4px}
 }
-@container ph (max-width:350px){#projects .plists button{padding:0 8px;font-size:10px;letter-spacing:.03em}}
-@container ph (max-width:320px){#projects .plists button{padding:0 6px}}
+@container ph (max-width:350px){#manage .plists button{padding:0 8px;font-size:10px;letter-spacing:.03em}}
+@container ph (max-width:320px){#manage .plists button{padding:0 6px}}
 /* a phone on its side: the header and the dock give their room to the scene */
 @media(max-height:480px){
-  #tele{padding-bottom:12px}.tline,.tri,.turns{display:none!important}
+  #tele{padding-bottom:12px}.tline,.deck,.turns{display:none!important}main[data-page=home] .nav .talk span{width:38px;height:38px;border:1px solid var(--mg);border-radius:50%;box-shadow:0 0 18px rgba(255,43,240,.4)}
   .crow{position:absolute;top:calc(6px + var(--st));right:calc(14px + var(--sr))}main[data-page=office] :is(.tdate,.tlive){display:none}
-  .hwrap{padding-top:calc(var(--tele,40px) + 2px)}.hhead{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}.hhead h1{font-size:20px}.hhead p{margin:0}.hpills{margin:10px 0}
+  .hwrap{padding-top:0}.hhead{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}.hhead h1{font-size:20px}.hhead p{margin:0}.hpills{margin:10px 0}
   #dock{gap:4px;padding-top:10px}
   .nav button{min-height:40px;flex-direction:row}.nav .talk span{width:42px;height:42px;margin-top:0}
   #sheet{max-height:92vh}
@@ -671,7 +691,7 @@ dialog>#toast{bottom:calc(86px + var(--sb))}
 /* in the city a sheet leaves room to see who or what it is about */
 @media(min-height:481px){main[data-page=office]~#sheet:is([data-kind=robot],[data-kind=office],[data-kind=place]):not(.side){max-height:min(62vh,62dvh)}}
 /* typing on a phone: only the box you type in stays above the keyboard */
-body.typing :is(.nav,.turns,.tri),body.typing .tline{display:none}
+body.typing :is(.nav,.turns,.deck),body.typing .tline{display:none}
 body.typing #dock{padding-bottom:8px}
 body.typing:has(.page :focus) #dock{display:none}
 body.typing #voice[open]{grid-template-rows:auto minmax(90px,.6fr) minmax(0,1fr) auto}

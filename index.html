@@ -15,7 +15,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>Command Center</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.bigdatacloud.net https://get.geojs.io https://ipapi.co https://api.github.com https://raw.githubusercontent.com https://api.x.ai https://api.openai.com https://api.anthropic.com">
-<meta name="description" content="A personal command center: what matters most right now, a tiny 3D city where your AI assistants walk from job to job, and Jarvis, who answers out loud in a British accent. Behind it are a shared project board, task queues, live weather, checklists and priority emails.">
+<meta name="description" content="A personal command center: a neural map of everything that goes on, with Jarvis in the middle of it, who answers out loud in a British accent. A swipe away are every project by priority, and a 3D city where your AI assistants walk from job to job. Behind it are a shared project board, task queues, live weather, checklists and priority emails.">
 <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -31,9 +31,8 @@
     </div>
     <nav class="pill" id="tabs" aria-label="Pages">
       <button type="button" data-goto="home" aria-current="page">Home</button>
-      <button type="button" data-goto="office">AI City</button>
       <button type="button" data-goto="projects">Projects</button>
-      <button type="button" data-goto="neural">Neural map</button>
+      <button type="button" data-goto="office">AI City</button>
     </nav>
     <div class="ctl" id="ctl" role="group" aria-label="3D view">
       <button type="button" id="btnPan" aria-pressed="true">PAN</button>
@@ -53,34 +52,40 @@
       </div></div>
   </header>
 
-  <!-- Swipe between these four -->
+  <!-- Swipe between these three -->
   <div id="pager">
-    <!-- The front screen: only what matters most. hud.js fills it in. -->
-    <section class="page" id="home" tabindex="-1" data-page="home" aria-label="Home">
-      <div class="hwrap">
-        <header class="hhead"><h1 id="hello">Hello</h1><p id="homeLine"></p></header>
-        <div class="hpills" id="homeLists" role="group" aria-label="Which projects to show">
-          <button type="button" data-hv="current" aria-pressed="true" title="Worked on in the last 4 days">Current<b></b></button>
-          <button type="button" data-hv="all" aria-pressed="false" title="Everything on the board">All<b></b></button>
-          <button type="button" data-hv="completed" aria-pressed="false" title="Everything that is done">Completed<b></b></button>
-        </div>
-        <ul class="hlist" id="homeList" role="list"></ul>
-        <button type="button" class="hmore" id="homeMore"></button>
+    <!-- The front screen: the neural map (neural.js), with the instruments around it. -->
+    <section class="page" id="home" data-page="home" aria-label="Home, the neural map">
+      <canvas id="neuralCv" aria-hidden="true"></canvas>
+      <!-- What the instruments read is real: hud.js takes it from the map and from the board. -->
+      <div id="hudfx" aria-hidden="true">
+        <i class="cnr tl"></i><i class="cnr tr"></i><i class="cnr bl"></i><i class="cnr br"></i>
+        <p class="gauge tl"><b>AZ</b><span id="gAz">000&deg;</span><b>EL</b><span id="gEl">+00&deg;</span></p>
+        <p class="gauge tr"><b>ZOOM</b><span id="gZoom">1.0&times;</span><b>FPS</b><span id="gFps">--</span></p>
+        <p class="gauge bl"><b>NODES</b><span id="gNodes">--</span></p>
+        <p class="gauge br"><b>BOARD</b><span id="gBoard">--</span></p>
       </div>
-    </section>
-
-    <section class="page" id="office" data-page="office" aria-label="AI City">
-      <canvas id="officeCv" aria-hidden="true"></canvas>
-      <div class="over" id="rlabels" role="group" aria-label="Buildings and AIs"></div>
+      <div class="over" id="dlabels" role="group" aria-label="Domains"></div>
     </section>
 
     <section class="page" id="board" tabindex="-1" data-page="projects" aria-label="Projects and brief">
       <div class="wrap">
-        <nav class="jump" aria-label="Sections"><a href="#today">Brief</a><a href="#projects">Projects</a><a href="#ai">Agents</a><a href="#lists">Lists</a></nav>
+        <!-- Every project in the chosen list, the most urgent first. hud.js fills it in. -->
+        <div class="hwrap" id="projects">
+          <header class="hhead"><h1 id="hello">Hello</h1><p id="planLine"></p></header>
+          <div class="hpills" id="planLists" role="group" aria-label="Which projects to show">
+            <button type="button" data-hv="current" aria-pressed="true" title="Worked on in the last 4 days">Current<b></b></button>
+            <button type="button" data-hv="all" aria-pressed="false" title="Everything on the board">All<b></b></button>
+            <button type="button" data-hv="completed" aria-pressed="false" title="Everything that is done">Completed<b></b></button>
+          </div>
+          <ul class="hlist" id="planList" role="list"></ul>
+        </div>
+
+        <nav class="jump" aria-label="Sections"><a href="#today">Brief</a><a href="#manage">Edit</a><a href="#ai">Agents</a><a href="#lists">Lists</a></nav>
 
         <div class="grid">
           <section class="panel full" id="today">
-            <div class="ph"><h2 id="greet">Good evening</h2><button type="button" id="briefBtn">BRIEF ME</button></div>
+            <div class="ph"><h2>Your day</h2><button type="button" id="briefBtn">BRIEF ME</button></div>
             <p class="lead" id="brief">Loading your day…</p>
             <div class="stats">
               <div class="stat"><b id="sDay">0%</b><span>today done</span></div>
@@ -89,11 +94,9 @@
             </div>
           </section>
 
-          <section class="full first" id="first" aria-label="What needs you first"></section>
-
-          <section class="panel full" id="projects">
+          <section class="panel full" id="manage">
             <div class="ph">
-              <h2>Projects</h2>
+              <h2>Project board</h2>
               <div class="plists" id="projLists" role="group" aria-label="Which projects to show" hidden>
                 <button type="button" data-pv="current" aria-pressed="true" title="Worked on in the last 4 days">Current<b></b></button>
                 <button type="button" data-pv="all" aria-pressed="false" title="Everything on the board">All<b></b></button>
@@ -198,10 +201,11 @@
       </div>
     </section>
 
-    <section class="page" id="neural" data-page="neural" aria-label="Neural map">
-      <canvas id="neuralCv" aria-hidden="true"></canvas>
-      <div class="over" id="dlabels" role="group" aria-label="Domains"></div>
+    <section class="page" id="office" data-page="office" aria-label="AI City">
+      <canvas id="officeCv" aria-hidden="true"></canvas>
+      <div class="over" id="rlabels" role="group" aria-label="Buildings and AIs"></div>
     </section>
+
   </div>
 
   <!-- On the right of a computer screen, a drawer on a phone -->
@@ -220,10 +224,15 @@
       <div class="chips" id="replyActs"></div>
       <button type="button" class="x" id="answerClose" aria-label="Close the answer">&times;</button>
     </section>
-    <div class="tri" id="tri" role="group" aria-label="Priorities">
-      <button type="button" data-tri="review"><b>0</b><span>needs my review</span></button>
-      <button type="button" data-tri="running"><b>0</b><span>running now</span></button>
-      <button type="button" data-tri="ready"><b>0</b><span>ready to ship</span></button>
+    <!-- Home only: Jarvis himself, one tap away, with the priorities around him -->
+    <div class="deck" id="deck">
+      <div class="tri" id="tri" role="group" aria-label="Priorities">
+        <button type="button" data-tri="review"><b>0</b><span>needs my review</span></button>
+        <button type="button" data-tri="running"><b>0</b><span>running now</span></button>
+        <button type="button" data-tri="ready"><b>0</b><span>ready to ship</span></button>
+      </div>
+      <button type="button" class="tcard" id="deckTown" data-goto="office"><b>0</b><span>AIs at work</span></button>
+      <button type="button" id="core" data-voice data-mood="idle" aria-label="Talk to Jarvis"><i class="r1"></i><i class="r2"></i><i class="r3"></i><i class="heart"></i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><em>TALK TO JARVIS</em></button>
     </div>
     <form class="cmd" id="cmdForm">
       <label class="tosel"><span class="sr">Send to</span>
@@ -241,13 +250,13 @@
     <div class="turns">
       <button type="button" id="goPrev" data-goto="home">&lsaquo; <span></span></button>
       <div class="dots" id="dots" aria-hidden="true"></div>
-      <button type="button" id="goNext" data-goto="office"><span></span> &rsaquo;</button>
+      <button type="button" id="goNext" data-goto="projects"><span></span> &rsaquo;</button>
     </div>
     <nav class="nav" id="nav" aria-label="Pages and voice">
       <button type="button" data-goto="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9M10 19v-5h4v5"/></svg>home</button>
-      <button type="button" data-goto="office"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 20V9h6v11M11 20V4h8v16M7.3 12h1.4M7.3 15.5h1.4M14 8h2M14 11.5h2M14 15h2"/></svg>AI city</button>
-      <button type="button" class="talk" data-voice aria-label="Talk to Jarvis"><span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></span><em>jarvis</em></button>
       <button type="button" data-goto="projects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 5v14h16V5M4 10h16M9.5 10v9M14.8 10v9"/></svg>projects</button>
+      <button type="button" class="talk" data-voice aria-label="Talk to Jarvis"><span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></span><em>jarvis</em></button>
+      <button type="button" data-goto="office"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 20V9h6v11M11 20V4h8v16M7.3 12h1.4M7.3 15.5h1.4M14 8h2M14 11.5h2M14 15h2"/></svg>AI city</button>
       <button type="button" class="sys" id="navSystems" aria-controls="systems" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-7 4.5 14 2.5-7H21"/></svg>systems</button>
     </nav>
   </footer>

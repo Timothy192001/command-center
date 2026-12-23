@@ -21,7 +21,7 @@ function watch(tall, cast, minutes, look, seed = 3) { const p = City.plan(tall),
 describe('the map', () => {
   test('all seven buildings and the park are on it, none on top of another, and each has its door on its own block', () => {
     for (const tall of MAPS) {
-      const p = City.plan(tall), all = Object.values(p.places); deepEqual(all.map(b => b.id).sort(), Crew.PLACES.map(q => q.id).sort()); equal(p.blocks.length, 8); ok(p.blocks.some(b => b.id === 'park'));
+      const p = City.plan(tall), all = Object.values(p.places); deepEqual(all.map(b => b.id).sort(), Crew.PLACES.map(q => q.id).sort()); equal(p.blocks.length, 24); for (const id of ['park', 'amphi', 'garden', 'grove']) ok(p.blocks.find(b => b.id === id)?.byPlaza, id);
       all.forEach((a, i) => { for (const b of all.slice(0, i)) ok(abs(a.x - b.x) > (a.w + b.w) / 2 || abs(a.z - b.z) > (a.d + b.d) / 2, a.id + ' and ' + b.id); const k = p.blocks[a.block]; equal(k.id, a.id); ok(abs(a.x - k.x) + a.w / 2 <= City.BLOCK / 2 && abs(a.z - k.z) + a.d / 2 <= City.BLOCK / 2, a.id + ' stands on the pavement'); equal(p.nodes[a.step].kind, 'door'); });
       for (const b of all) ok(hypot(max(0, abs(b.x) - b.w / 2), max(0, abs(b.z) - b.d / 2)) > City.PLAZA - .35, b.id + ' stands on the plaza');
     }
@@ -30,8 +30,14 @@ describe('the map', () => {
     for (const tall of MAPS) {
       const p = City.plan(tall); for (let to = 1; to < p.nodes.length; to++) { const way = City.route(p, 0, to); equal(way.at(-1), to); let at = 0; for (const n of way) { ok(p.nodes[at].ways.some(w => w.to === n)); at = n; } }
       for (const l of p.links) { const a = p.nodes[l.a], b = p.nodes[l.b]; for (let t = 0; t <= 1; t += .05) { const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t; ok(City.walkable(p, x, z), `${l.kind} at ${x.toFixed(2)} ${z.toFixed(2)}`); } }
-      ok(p.links.filter(l => l.kind === 'cross').length === p.crossings.length && p.crossings.length >= 8);
+      ok(p.links.filter(l => l.kind === 'cross').length === p.crossings.length && p.crossings.length >= 40);
       ok(!City.walkable(p, p.crossings[0].x + (p.crossings[0].way === 'x' ? 0 : 1.6), p.crossings[0].z + (p.crossings[0].way === 'x' ? 1.6 : 0)), 'next to a crossing is the street');
+    }
+  });
+  test('three times the blocks it had, with the plaza in the middle, and every street that meets the canal has a bridge over it', () => {
+    for (const tall of MAPS) {
+      const p = City.plan(tall), n = p.streets.filter(s => s.way === 'z').length; ok(p.x * p.z * 4 > 2.5 * 410, 'as large as three of the old ones'); equal(p.bridges.length, n); equal(p.crossings.filter(c => c.bridge).length, n * 2); ok(!p.canal.cars);
+      for (const b of p.blocks) ok(abs(b.z - p.canal.at) >= (City.BLOCK + p.canal.gap) / 2 - 1e-6, b.id + ' stands in the canal'); ok(!City.walkable(p, p.x - 3, p.canal.at), 'nobody walks on water'); for (const b of p.bridges) for (const s of [-1, 1]) ok(City.walkable(p, b.x + s * (City.ROAD / 2 + .4), b.z)); for (const k of ['x', 'z']) ok(abs(p.blocks.filter(b => b.byPlaza).reduce((t, b) => t + b[k], 0)) < 1e-6);
     }
   });
 });
@@ -49,6 +55,18 @@ describe('life in the city', () => {
         for (let i = 0; i < A.length; i++) for (let j = 0; j < i; j++) if (A[i].inside < .2 && A[j].inside < .2) { n++; if (hypot(A[i].x + A[i].ox - A[j].x - A[j].ox, A[i].z + A[i].oz - A[j].z - A[j].oz) < .22) near++; }
       });
       for (const d of ['walk', 'work', 'chat', 'sit', 'wait']) ok(seen.has(d), d); for (const a of CAST) ok(walked.get(a.key).far > (a.state === 'review' ? 1 : 25), a.key + ' hardly moves'); ok(near / n < .004, `they walk through each other: ${near} of ${n}`);
+    }
+  });
+  test('cars stop at red lights, keep their distance, never get stuck for good, and the two streets of a junction never both go', () => {
+    for (const tall of MAPS) {
+      const moved = new Map(), was = new Map(); let waited = 0;
+      watch(tall, CAST, 4, (life, p) => {
+        for (const j of p.junctions) if (j.lights) ok(life.signal(j, 'x') === 'stop' || life.signal(j, 'z') === 'stop');
+        for (const c of life.cars) {
+          if (c.rest > 0) { was.delete(c); continue; } const at = was.get(c); if (at !== undefined) { moved.set(c, (moved.get(c) || 0) + abs(c.at - at)); if (c.v < .05) waited++; for (const j of p.junctions) if (j.lights && abs((c.street.way === 'x' ? j.z : j.x) - c.street.at) < .01) { const line = (c.street.way === 'x' ? j.x : j.z) - c.dir * (City.ROAD / 2 + .95); if ((line - at) * c.dir > 0 && (line - c.at) * c.dir <= 0) ok(life.signal(j, c.street.way) !== 'stop', 'through a red light'); } } was.set(c, c.at);
+          for (const o of life.cars) if (o !== c && o.rest <= 0 && o.street === c.street && o.dir === c.dir && o.side === c.side) ok(abs(o.at - c.at) > .9, 'two cars in one place');
+        }
+      }); ok(waited > 200); for (const c of moved.keys()) ok(moved.get(c) > 90, 'a car that hardly moves: ' + moved.get(c));
     }
   });
   test('whoever has a job goes to the place where it is done, and says so on the way and in there', () => {
@@ -95,10 +113,19 @@ describe('who goes where, by what the board says', () => {
 const LENS = 24 * PI / 180, SCREENS = [['phone', 390, 844, 74, 100], ['small phone', 360, 640, 74, 100], ['phone on its side', 844, 390, 30, 56], ['tablet', 768, 1024, 80, 110], ['computer', 1440, 900, 100, 90], ['laptop with the systems panel', 988, 720, 100, 90]];
 const see = (c, v, zoom, w, h, [x, y, z]) => { const st = sin(v.tilt), ct = cos(v.tilt), s = sin(v.yaw), k = cos(v.yaw), dx = x - c.x, dy = y - c.y, dz = z - c.z, size = zoom / (c.far - (dx * s * ct + dy * st + dz * k * ct)); return [w / 2 + (dx * k - dz * s) * size, h / 2 - (dy * ct - (dx * s + dz * k) * st) * size]; };
 describe('the camera', () => {
-  test('the whole town fits next to the header and the dock on every screen, and touches two of the edges', () => {
+  test('all that matters in the city fits next to the header and the dock on every screen, and touches two of the edges', () => {
     for (const [name, w, H, top, bottom] of SCREENS) {
       const h = H - top - bottom, tall = City.suits(w, h), p = City.plan(tall), v = City.VIEW[tall ? 'tall' : 'wide'], zoom = H / 2 / tan(LENS / 2), c = City.frame(City.outline(p), { ...v, zoom, w, h }), at = City.outline(p).map(q => see(c, v, zoom, w, h, q)), xs = at.map(q => q[0]), ys = at.map(q => q[1]);
       ok(min(...xs) > -1 && max(...xs) < w + 1 && min(...ys) > -1 && max(...ys) < h + 1, name); ok(max(...xs) - min(...xs) > w - 2 || max(...ys) - min(...ys) > h - 2, name + ': it could be bigger'); equal(tall, w < h, name);
+    }
+  });
+});
+describe('what is built', () => {
+  const THREE = require('../three.min.js');
+  test('nothing sticks out of the canal but its bridges, every building has a sign, and what there is many times is only listed, not built', () => {
+    for (const tall of MAPS) {
+      const p = City.plan(tall), b = City.build(THREE, p), at = b.solid.at, bad = []; for (let i = 0; i < at.length; i += 3) if (abs(at[i + 2] - p.canal.at) < p.canal.gap / 2 - .1 && abs(at[i]) < p.x && at[i + 1] > -.33 && !p.bridges.some(q => abs(at[i] - q.x) < q.w / 2 + .1)) bad.push(at.slice(i, i + 3)); deepEqual(bad.slice(0, 3), []);
+      deepEqual(b.signs.map(s => s.id).sort(), Object.keys(p.places).sort()); equal(b.pads.length, 3); ok(b.holos.length >= 4); for (const kind of ['leaf', 'pine', 'lamp', 'tower', 'stack', 'home', 'pole', 'bench']) ok(b.many[kind].length > 3, kind); for (const v of [...at, ...b.glow.at, ...b.water.at]) if (!Number.isFinite(v)) throw new Error('a point is nowhere'); ok(at.length / 9 < 60000, 'too many triangles');
     }
   });
 });

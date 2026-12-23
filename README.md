@@ -1,18 +1,21 @@
 # Command Center
 
-A personal "Jarvis" for your phone and computer. Swipe between four screens:
+A personal "Jarvis" for your phone and computer. Swipe between three screens:
 
-1. **Home.** Calm on purpose: a greeting, **Current / All / Completed**, and the three to five things that matter most, each with
-   its state and how far it is. Tap one to open it in place: what comes next, what holds it up, who works on it, and *Ask Jarvis*.
-   Next to the dots at the bottom it says what a swipe leads to.
-2. **AI City.** A tiny living city in 3D. Your AIs walk along its pavements and over its crossings, chat on the plaza, sit on the
-   benches, and go into the **Game Studio**, the **Content Studio**, the **Real Estate Hub** or the **Code Lab** when there is
-   work for them there. **Claude HQ**, **ChatGPT HQ** and **Grok HQ** are their homes. Tap anybody or any building, and ask.
-3. **Projects.** What needs you first, your brief, the shared projects board (what you worked on in the last 4 days, with buttons
-   for all and for completed projects), the task queues of your assistants, the weather, checklists and priority emails.
-4. **Neural map.** Your work as a living 3D constellation. Six glowing domains (Game Forge, Real Estate, Trading Desk,
-   Memory Cortex, Content Studio and Comm) float in it; tap one to see its live tasks and projects. Drag to look around, flick
-   to change page, or use **PAN**, **PAUSE** and **REVERSE**.
+1. **Home.** Your work as a living 3D constellation. Six glowing domains (Game Forge, Real Estate, Trading Desk, Memory Cortex,
+   Content Studio and Comm) float in it, inside rings of light, with packets of light running from one to the next; tap one to see
+   its live tasks and projects. One finger turns it, two fingers zoom and move it, a quick flick changes the page, and **PAN**,
+   **PAUSE** and **REVERSE** steer it. The glowing core at the bottom is **Jarvis**: tap it and talk. Around him: what needs your
+   review, what is running, what is ready to ship, and how many AIs are at work.
+2. **Projects.** A greeting, **Current / All / Completed**, and every project in that list, with what needs you and what is
+   running at the top, each with its state and how far it is. Tap one to open it in place: what comes next, what holds it up, who
+   works on it, *Open project* and *Ask Jarvis*. Further down: your brief, the shared project board where you add and edit, the
+   task queues of your assistants, the weather, checklists and priority emails.
+3. **AI City.** A living city in 3D, 24 blocks large. Your AIs walk along its pavements and over its crossings, chat on the
+   plaza, sit in the park, and go into the **Game Studio**, the **Content Studio**, the **Real Estate Hub** or the **Code Lab**
+   when there is work for them there. **Claude HQ**, **ChatGPT HQ** and **Grok HQ** are their homes. Tap anybody or any building, and ask.
+
+Next to the dots at the bottom it says what a swipe leads to.
 
 The green **SYSTEMS** panel says what is live, on call or on standby.
 
@@ -48,10 +51,10 @@ It keeps working offline with the last board it saw, and picks up new versions b
 
 ## Talking to Jarvis
 
-Tap the round microphone button (or **JARVIS VOICE**), and ask. He answers from your live board, queues, lists, emails and weather,
+Tap the glowing core on the front screen, or the microphone button that is on every page (**JARVIS VOICE** on a computer), and ask. He answers from your live board, queues, lists, emails and weather,
 without any key: *"What needs my review?"*, *"What is Claude working on?"*, *"Brief me"*, *"What's the weather tomorrow?"*,
 *"Add call the lender to my list"*, *"Open the city"*, *"Who is at the Game Studio?"*. The same questions work in the command bar (on a phone it is on
-the projects page and the neural map) and, for one AI, in its robot's **Ask** box. On a keyboard, **Ctrl+J** talks and **Ctrl+K** jumps to the command bar (⌘ on a Mac).
+the front screen and the projects page) and, for one AI, in its robot's **Ask** box. On a keyboard, **Ctrl+J** talks and **Ctrl+K** jumps to the command bar (⌘ on a Mac).
 
 How you talk to him depends on what the device allows a web page to do:
 
@@ -95,9 +98,14 @@ Nothing is made up. The bubble over somebody's head is the real job they are on;
 has posted nothing strolls around and says it is on standby. An AI with several jobs running is there up to three times. To bring
 one to life, tap it, press **Copy status instructions**, and paste them to that AI. From then on it posts its own status.
 
+In the middle is the plaza with its fountain, and the park around it: a pond, a garden, a grove, and an amphitheater whose screen
+shows what is going on. Around that stand the headquarters and the places where the work is done, then towers, shops and homes, and
+a canal with a bridge for every street. Traffic keeps to its lanes, stops at red lights, and always for whoever crosses. The screens
+of light on the roofs show the jobs that run right now, from the same board. The towers, homes, traffic, boats and drones are scenery.
+
 - **Move:** one finger. **Zoom, turn and tilt:** two fingers. **Closer:** double tap. The buttons at the top do the same, and the
-  last one shows the whole city again. With a mouse: drag, wheel, and the right button (or Shift) to turn.
-- **Next page:** a quick flick to the side while the whole city is in view, or anywhere on the bar at the bottom.
+  last one goes back to where you started. Zoom out to see the whole island. With a mouse: drag, wheel, and the right button (or Shift) to turn.
+- **Next page:** a quick flick to the side while you are not zoomed in, or anywhere on the bar at the bottom.
 - **Colours:** orange is Claude, green is ChatGPT, blue is Grok. A yellow bubble needs you, and whoever only waits for you stands on the plaza.
 
 | Headquarters | Leads it | Also there |
@@ -172,8 +180,8 @@ This repository is public, so everything in `projects.json` can be read by anyon
 ## How it's built
 
 - `index.html`, `app.css`: the page and its looks, shared by both versions
-- `hud.js`: the four screens, the panels and sheets around them, and the conversation with Jarvis and the robots
-- `city.js`, `neural.js`: the AI City (its map, who walks where, and the picture) and the constellation, drawn with [Three.js](https://threejs.org) (`three.min.js`). `orb.js`: Jarvis himself, drawn with plain WebGL
+- `hud.js`: the three screens, the panels and sheets around them, and the conversation with Jarvis and the robots
+- `city.js`, `neural.js`: the AI City (its map, who walks where, and the picture) and the neural map, drawn with [Three.js](https://threejs.org) (`three.min.js`). `orb.js`: Jarvis himself, drawn with plain WebGL
 - `jarvis.js`: what Jarvis and the robots answer, worked out from the dashboard
 - `voice.js`: hearing and speaking. `ai.js`: the optional key for open questions
 - `app.js`: the projects page and everything it keeps up to date
