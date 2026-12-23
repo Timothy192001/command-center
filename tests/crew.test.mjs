@@ -1,4 +1,4 @@
-// Tests for the AI office and the front screen (crew.js): what each robot is doing, what needs Timothy
+// Tests for the AI City and the front screen (crew.js): what each robot is doing, what needs Timothy
 // first, and what the six domains and the SYSTEMS panel say.   node --test tests/crew.test.mjs
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const world = (file, change = () => {}) => {
 const robot = (file, id, change) => Crew.robots(world(file, change)).find(r => r.id === id);
 const REAL = JSON.parse(fs.readFileSync(new URL('../projects.json', import.meta.url), 'utf8'));
 
-describe('the AI office: what each robot is doing', () => {
+describe('the AI City: what each robot is doing', () => {
   test('all ten of Timothy\u2019s AIs have a desk, in the same order, with a name and a colour of their own', () => {
     const crew = Crew.robots(world(REAL));
     deepEqual(crew.slice(0, 10).map(r => r.id), ['jarvis', 'claude', 'chatgpt', 'real-estate-leads', 'marketplace-flipper', 'kalshi-forecaster', 'quant', 'trade-research', 'sermon-builder', 'ai-study-coach']);
@@ -113,10 +113,10 @@ describe('the AI office: what each robot is doing', () => {
   });
 });
 
-describe('the three offices', () => {
+describe('the three headquarters', () => {
   const offices = file => Crew.offices(Crew.robots(world(file))), who = list => Object.fromEntries(list.map(o => [o.id, o.robots.map(r => r.id)]));
   test('ChatGPT, Claude and Grok: everybody of the real board sits in exactly one of them, and the one who leads it comes first', () => {
-    const list = offices(REAL), crew = Crew.robots(world(REAL)); deepEqual(list.map(o => [o.id, o.label, o.robots[0].id]), [['chatgpt', 'CHATGPT OFFICE', 'chatgpt'], ['claude', 'CLAUDE OFFICE', 'claude'], ['grok', 'GROK OFFICE', 'jarvis']]);
+    const list = offices(REAL), crew = Crew.robots(world(REAL)); deepEqual(list.map(o => [o.id, o.label, o.robots[0].id]), [['chatgpt', 'CHATGPT HQ', 'chatgpt'], ['claude', 'CLAUDE HQ', 'claude'], ['grok', 'GROK HQ', 'jarvis']]);
     deepEqual(list.flatMap(o => o.robots.map(r => r.id)).sort(), crew.map(r => r.id).sort()); for (const o of list) for (const r of o.robots) equal(r.office, o.id);
   });
   test('without a word on the board everybody has a desk of their own already', () => {
@@ -276,7 +276,7 @@ describe('the six domains on the front screen', () => {
 });
 
 describe('the SYSTEMS panel', () => {
-  const NAMES = ['wake word', 'speech in', 'jarvis voice', 'claude max', 'game forge', 'projects board', 'real estate', 'trading desk', 'ai office', 'offline cache'];
+  const NAMES = ['wake word', 'speech in', 'jarvis voice', 'claude max', 'game forge', 'projects board', 'real estate', 'trading desk', 'ai city', 'offline cache'];
   const panel = (file, facts) => { const w = world(file), crew = Crew.robots(w); return Object.fromEntries(Crew.systems({ crew, domains: Crew.domains(w, crew), ...facts }).map(s => [s.name, s])); };
 
   test('ten systems, each with one of three badges and a word of explanation', () => {
@@ -289,13 +289,13 @@ describe('the SYSTEMS panel', () => {
 
   test('a badge is only LIVE when it is true', () => {
     const quiet = panel({}, {});
-    for (const n of NAMES.filter(n => n !== 'ai office')) equal(quiet[n].badge, 'STANDBY', n);
-    equal(quiet['ai office'].badge, 'ON CALL');
+    for (const n of NAMES.filter(n => n !== 'ai city')) equal(quiet[n].badge, 'STANDBY', n);
+    equal(quiet['ai city'].badge, 'ON CALL');
     const busy = panel({ projects: [project('war', { name: 'Phone War', owners: ['Claude Max'] })], queues: { claude: [task('c1', 'working', { project: 'war' })] } }, { board: { from: 'GitHub' }, voice: 'british', speech: 'yes', wake: 'on', offline: 'saved' });
-    deepEqual(Object.entries(busy).filter(([, s]) => s.badge === 'LIVE').map(([n]) => n), ['wake word', 'speech in', 'jarvis voice', 'claude max', 'game forge', 'projects board', 'ai office', 'offline cache']);
+    deepEqual(Object.entries(busy).filter(([, s]) => s.badge === 'LIVE').map(([n]) => n), ['wake word', 'speech in', 'jarvis voice', 'claude max', 'game forge', 'projects board', 'ai city', 'offline cache']);
     equal(panel({}, { board: { from: 'GitHub', problem: 'offline' } })['projects board'].badge, 'ON CALL');
     equal(panel({}, { voice: 'muted' })['jarvis voice'].badge, 'STANDBY');
-    equal(panel({}, { office: false })['ai office'].badge, 'STANDBY');
+    equal(panel({}, { office: false })['ai city'].badge, 'STANDBY');
   });
 });
 
@@ -306,4 +306,29 @@ test('the instructions for an AI are complete, and what it posts that way is rea
     const back = robot({ agents: [entry] }, r.id);
     deepEqual([back.state, back.doing, back.name], ['working', 'What you are doing, in one line', r.name]);
   }
+});
+
+describe('the front screen: the few things that matter most', () => {
+  const BUSY = () => world({
+    projects: [project('calm', { updated: ago(0) }), project('stuck', { status: 'Blocked', blocker: 'Waiting for a key', updated: ago(0) }), project('going', { status: 'In Progress', next: 'Write part two', updated: ago(1) }), project('old', { updated: ago(30) }), project('shipped', { status: 'Completed', updated: ago(0) })],
+    agents: [{ id: 'quant', status: 'review', review: 'Pick a model', updated: ago(0) }],
+  });
+  const see = (w, list, max) => Crew.priorities(w, Crew.robots(w), list, max);
+  test('what needs you comes first, then what is running, then the rest; never more than asked for, and it says how many are left', () => {
+    const all = see(BUSY(), 'current', 99), tones = all.items.map(x => x.tone), rank = ['review', 'running', 'ready', 'calm', 'done'];
+    deepEqual(tones, [...tones].sort((a, b) => rank.indexOf(a) - rank.indexOf(b))); equal(tones[0], 'review'); equal(all.more, 0);
+    equal(all.items.find(x => x.id === 'stuck').word, 'Blocked'); ok(!all.items.some(x => x.id === 'old'), 'an old one is not current');
+    const two = see(BUSY(), 'current', 2); deepEqual(two.items, all.items.slice(0, 2)); equal(two.more, all.items.length - 2);
+    ok(see(world(REAL)).items.length <= 5);
+  });
+  test('the numbers on the three buttons are the ones of the projects page, and Completed has only what is completed', () => {
+    for (const w of [BUSY(), world(REAL)]) { const { counts } = see(w); for (const [k, f] of Object.entries(Board.VIEWS)) equal(counts[k], w.projects.filter(f).length, k); }
+    const done = see(BUSY(), 'completed').items; deepEqual(done.map(x => [x.id, x.tone, x.word]), [['shipped', 'done', 'Completed']]);
+    ok(see(BUSY(), 'all', 99).items.some(x => x.id === 'old'));
+  });
+  test('everything has a title, a reason, a state and no id twice, and an empty board is no problem', () => {
+    for (const x of see(world(REAL), 'all', 99).items) for (const k of ['kind', 'id', 'title', 'why', 'tone', 'word']) ok(x[k], x.id + ' ' + k);
+    const ids = see(world(REAL), 'all', 99).items.map(x => x.kind + x.id); equal(new Set(ids).size, ids.length);
+    deepEqual(see(world({})).items, []);
+  });
 });

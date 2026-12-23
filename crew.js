@@ -39,13 +39,13 @@
     { id: 'sermon-builder', name: 'Sermon Builder', short: 'SERMONS', runsOn: '', color: '#a6ff3d', home: ['content-studio'], role: 'Outlines and drafts sermons.' },
     { id: 'ai-study-coach', name: 'AI Study Coach', short: 'STUDY', runsOn: '', color: '#ff6fb5', home: ['memory-cortex'], role: 'Plans what to learn next and quizzes you on it.' },
   ];
-  /* ---------- the three offices ----------
-     Every AI has a desk in one of them. "office" in its entry on the board says which. Without that it is the company it
+  /* ---------- the three headquarters ----------
+     Every AI belongs to one of them. "office" in its entry on the board says which. Without that it is the company it
      runs on, and for the ones that have not said that either: the desk they were given here. lead: who answers for the office. */
   const OFFICES = [
-    { id: 'chatgpt', name: 'ChatGPT Office', label: 'CHATGPT OFFICE', color: '#4dffa6', lead: 'chatgpt', runs: /\b(chat ?gpt|codex|open ?ai|gpt)\b/i, desks: ['chatgpt', 'sermon-builder', 'ai-study-coach'] },
-    { id: 'claude', name: 'Claude Office', label: 'CLAUDE OFFICE', color: '#ff9a3d', lead: 'claude', runs: /\b(claude|anthropic)\b/i, desks: ['claude', 'quant', 'trade-research'] },
-    { id: 'grok', name: 'Grok Office', label: 'GROK OFFICE', color: '#2ee6ff', lead: 'jarvis', runs: /\b(grok|x ?ai)\b/i, desks: ['jarvis', 'real-estate-leads', 'marketplace-flipper', 'kalshi-forecaster'] },
+    { id: 'chatgpt', name: 'ChatGPT HQ', label: 'CHATGPT HQ', color: '#4dffa6', lead: 'chatgpt', runs: /\b(chat ?gpt|codex|open ?ai|gpt)\b/i, desks: ['chatgpt', 'sermon-builder', 'ai-study-coach'] },
+    { id: 'claude', name: 'Claude HQ', label: 'CLAUDE HQ', color: '#ff9a3d', lead: 'claude', runs: /\b(claude|anthropic)\b/i, desks: ['claude', 'quant', 'trade-research'] },
+    { id: 'grok', name: 'Grok HQ', label: 'GROK HQ', color: '#2ee6ff', lead: 'jarvis', runs: /\b(grok|x ?ai)\b/i, desks: ['jarvis', 'real-estate-leads', 'marketplace-flipper', 'kalshi-forecaster'] },
   ];
   const officeOf = (id, post, runsOn = '') => (OFFICES.find(o => o.id === Board.slug(post?.office || '').replace(/-office$/, '')) || OFFICES.find(o => o.runs.test(runsOn)) || OFFICES.find(o => o.desks.includes(id)) || OFFICES[2]).id;      // a newcomer who says nothing sits with Jarvis, who runs the team
   // The offices with who is in there, the lead first. line: what is going on, in a few words.
@@ -151,13 +151,81 @@
     });
   }
 
+  /* ---------- the AI City ----------
+     Besides the three headquarters there are four places where the work itself is done. A project belongs to one of them. */
+  const PLACES = [
+    ...OFFICES.map(o => ({ id: o.id + '-hq', office: o.id, name: o.name, label: o.label, color: o.color })),
+    { id: 'game-studio', name: 'Game Studio', label: 'GAME STUDIO', color: '#ff6fb5' },
+    { id: 'content-studio', name: 'Content Studio', label: 'CONTENT STUDIO', color: '#ffd23d' },
+    { id: 'real-estate-hub', name: 'Real Estate Hub', label: 'REAL ESTATE HUB', color: '#ff5d73' },
+    { id: 'code-lab', name: 'Code Lab', label: 'CODE LAB', color: '#9d7bff' },
+  ];
+  const SOFTWARE = /\b(apps?|software|websites?|code|dashboard|tools?|plugins?|api)\b/i;
+  function placeOf(p) {
+    const d = domainOf(p);
+    return d === 'game-forge' ? 'game-studio' : d === 'real-estate' ? 'real-estate-hub' : d === 'content-studio' && !SOFTWARE.test(p.name) ? 'content-studio' : 'code-lab';
+  }
+  const WORKPLACE = { 'real-estate-leads': 'real-estate-hub', 'sermon-builder': 'content-studio' };      // where somebody works whose work names no project
+  // Who walks around in the city, and where the board sends them. An AI with several jobs running is there once for each of them (twin: 1, 2, ...).
+  // An errand is { place, kind, text, project }. kind: 'live' runs right now, 'next' waits in the queue and says so.
+  const TWINS = 3;
+  function city(crew, projects = []) {
+    const find = id => projects.find(p => p.id === id), home = r => r.office + '-hq', shop = r => WORKPLACE[r.id] || (r.home[0] === 'content-studio' ? 'content-studio' : 'code-lab');
+    const errand = (r, t, kind) => { const p = find(t.project); return { place: p ? placeOf(p) : shop(r), kind, text: t.title, project: p?.id || '', name: p?.name || '' }; };
+    const walkers = crew.flatMap(r => {
+      const live = r.live.map(t => errand(r, t, 'live')), next = r.next.map(t => errand(r, t, 'next'));
+      if (r.state === 'working' && !live.length) {      // it says what it does itself, or one of its projects is under way
+        const own = r.project ? [find(r.project.id)] : [], under = [...own, ...r.projects.filter(p => !own.some(o => o?.id === p.id) && ['In Progress', 'Automated'].includes(p.status) && current(p) && !Board.completed(p))].filter(Boolean);
+        for (const p of under) live.push({ place: placeOf(p), kind: 'live', text: p === own[0] && r.doing ? r.doing : p.next || p.name, project: p.id, name: p.name });
+        if (!live.length) live.push({ place: shop(r), kind: 'live', text: r.doing || 'Working', project: '', name: '' });
+      }
+      const n = r.live.length > 1 ? Math.min(TWINS, r.live.length) : 1, company = OFFICES.find(o => o.id === r.office);
+      return Array.from({ length: n }, (_, i) => ({
+        key: i ? r.id + '+' + i : r.id, id: r.id, twin: i, name: r.name, short: r.short, office: r.office, hq: home(r), color: company.color, accent: r.color, state: r.state, beacon: r.beacon && !i,
+        errands: r.state === 'review' ? [] : [...(n > 1 ? live.filter((_, k) => k % n === i) : live), ...(i ? [] : next)], asks: !i && r.review[0]?.text || '',
+      }));
+    });
+    const places = PLACES.map(p => {
+      const team = p.office ? crew.filter(r => r.office === p.office) : crew.filter(r => walkers.some(w => w.id === r.id && w.errands.some(e => e.place === p.id && e.kind === 'live')));
+      const work = p.office ? [] : currentFirst(projects.filter(x => placeOf(x) === p.id)), jobs = walkers.flatMap(w => w.errands.filter(e => e.place === p.id).map(e => ({ ...e, robot: w.id })));
+      const busy = p.office ? team.filter(r => r.state === 'working').length : jobs.filter(e => e.kind === 'live').length, asks = p.office ? team.filter(r => r.beacon).length : 0, open = work.filter(x => current(x) && !Board.completed(x)).length;
+      const line = p.office ? offices(crew).find(o => o.id === p.office)?.line || 'nobody here yet' : busy ? busy + (busy === 1 ? ' job' : ' jobs') + ' running' : open ? open + (open === 1 ? ' project' : ' projects') : work.length ? 'quiet these days' : 'nothing here yet';
+      return { ...p, robots: team, projects: work, jobs, busy, asks, line };
+    });
+    return { places, walkers };
+  }
+
+  /* ---------- the front screen ----------
+     The few things that matter most, most urgent first. list: 'current', 'all' or 'completed', as on the projects page.
+     tone: what colour it has. 'review' waits for Timothy, 'running' goes on right now, 'ready' only has to go out, 'calm' can wait, 'done' is done. */
+  function priorities(world, crew = robots(world), list = 'current', max = 5, sorted = triage(world, crew)) {
+    const projects = world.projects || world.shared?.projects || [], find = id => projects.find(p => p.id === id), done = p => !!p && Board.completed(p);
+    const plain = p => ({ kind: 'project', id: p.id, title: p.name, why: done(p) ? 'Completed' : p.next || (p.blocker ? 'Held up: ' + p.blocker : p.notes || 'No next step set'), domain: domainOf(p), pct: Board.progress(p).pct, live: 0, robots: crew.filter(r => r.projects.includes(p)).map(r => r.id) });
+    const dress = (x, tone) => {
+      const p = x.kind === 'project' ? find(x.id) : null; if (done(p) && tone !== 'review') tone = 'done';
+      const word = tone === 'done' ? 'Completed' : tone === 'review' ? (p?.clash?.length ? 'Pick one' : p?.status === 'Blocked' ? 'Blocked' : 'Needs you') : tone === 'ready' ? 'Ready to ship' : tone === 'running' ? (x.live ? 'Running' : p?.status === 'Automated' ? 'Automated' : 'In progress') : p?.status || 'Queued';
+      return { ...x, tone, word };
+    };
+    const inList = projects.filter(Board.VIEWS[list] || current);
+    let items;
+    if (list === 'completed') items = inList.map(p => dress(plain(p), 'done'));
+    else {
+      items = [...sorted.review.map(x => dress(x, 'review')), ...sorted.running.map(x => dress(x, 'running')), ...sorted.ready.map(x => dress(x, 'ready'))];
+      const has = new Set(items.filter(x => x.kind === 'project').map(x => x.id)), order = ['In Progress', 'Automated', 'Active', 'Queued'], rank = p => { const i = order.indexOf(p.status); return i < 0 ? order.length : i; };
+      items.push(...inList.filter(p => !has.has(p.id)).sort((a, b) => current(b) - current(a) || rank(a) - rank(b)).map(p => dress(plain(p), 'calm')));
+      items = [...items.filter(x => x.tone !== 'done'), ...items.filter(x => x.tone === 'done')];
+    }
+    const counts = Object.fromEntries(Object.entries(Board.VIEWS).map(([k, f]) => [k, projects.filter(f).length]));
+    return { items: items.slice(0, max), more: Math.max(0, items.length - max), counts };
+  }
+
   // What it says where there are projects, but none that is current.
   const QUIET = `Nothing in the last ${Board.CURRENT_DAYS} days`;
 
   /* ---------- the SYSTEMS panel ----------
      LIVE: at work right now. ON CALL: ready, and waiting for you. STANDBY: nothing to do, or not possible on this device.
      facts: { crew, domains, board: { from, problem }, wake: 'on' | 'off' | 'no', speech: 'yes' | 'typing' | 'no',
-     voice: 'british' | 'other' | 'muted' | 'no', office: true if the 3D office can be shown, offline: 'saved' | 'desktop' | 'no' } */
+     voice: 'british' | 'other' | 'muted' | 'no', office: true if the 3D city can be shown, offline: 'saved' | 'desktop' | 'no' } */
   function systems({ crew = [], domains = [], board = {}, wake = 'no', speech = 'no', voice = 'no', office = true, offline = 'no' }) {
     const claude = crew.find(r => r.id === 'claude'), busy = crew.filter(r => r.state === 'working').length, area = id => domains.find(d => d.id === id);
     const pick = (value, answers) => answers[value] || answers.no;
@@ -172,7 +240,7 @@
       { id: 'projects-board', name: 'projects board', badge: board.from === 'GitHub' && !board.problem ? 'LIVE' : board.from ? 'ON CALL' : 'STANDBY', note: board.from === 'GitHub' && !board.problem ? 'Read from GitHub' : board.from ? 'Showing the last saved copy' : 'Not loaded yet', go: { type: 'page', id: 'projects' } },
       work('real-estate', 'real estate'),
       work('trading-desk', 'trading desk'),
-      { id: 'ai-office', name: 'ai office', badge: !office ? 'STANDBY' : busy ? 'LIVE' : 'ON CALL', note: office ? `${busy} of ${crew.length} working` : 'This device can\u2019t show 3D, so it is a list', go: { type: 'page', id: 'office' } },
+      { id: 'ai-city', name: 'ai city', badge: !office ? 'STANDBY' : busy ? 'LIVE' : 'ON CALL', note: office ? `${busy} of ${crew.length} working` : 'This device can\u2019t show 3D, so it is a list', go: { type: 'page', id: 'office' } },
       { id: 'offline-cache', name: 'offline cache', ...pick(offline, { saved: { badge: 'LIVE', note: 'Opens without internet' }, desktop: { badge: 'LIVE', note: 'Runs from this computer' }, no: { badge: 'STANDBY', note: 'Not saved for offline use yet' } }), go: { type: 'about' } },
     ];
   }
@@ -180,7 +248,7 @@
   // What to tell an AI so that its robot shows what it is really doing.
   function howToPost(r) {
     const example = { id: r.id, name: r.name, runsOn: r.runsOn, office: r.office, role: r.role, status: 'working', now: 'What you are doing, in one line', review: '', updated: Board.today() };
-    return `You are ${r.name}, one of Timothy's AI assistants. His Command Center shows each of you as a robot at a desk, and it reads what you are doing from projects.json on the main branch of Timothy192001/command-center.
+    return `You are ${r.name}, one of Timothy's AI assistants. His Command Center shows each of you as a robot walking around a small city, and it reads what you are doing from projects.json on the main branch of Timothy192001/command-center.
 
 Whenever you start something, finish it, or need Timothy, update your own entry in the "agents" list there:
 
@@ -198,6 +266,6 @@ Change nothing else in the file, and commit it to main. If you cannot write to G
 The repository is public. Never put names of clients or leads, addresses, phone numbers, account numbers, balances, positions, passwords or keys in it.`;
   }
 
-  const Crew = { DOMAINS, ROBOTS, OFFICES, QUIET, offices, domainOf, robotOf, projects: projectsOf, robots, triage, domains, systems, howToPost, shippable };
+  const Crew = { DOMAINS, ROBOTS, OFFICES, PLACES, QUIET, offices, city, placeOf, priorities, domainOf, robotOf, projects: projectsOf, robots, triage, domains, systems, howToPost, shippable };
   if (typeof module === 'object' && module.exports) module.exports = Crew; else root.Crew = Crew;
 })(globalThis);

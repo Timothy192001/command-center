@@ -10,12 +10,12 @@
 // about: what it was about, and in about.offer what he offered to do. Hand all of it back as ctx.last with the next question, so that "open it", "why?" and "yes" work.
 // Only a real order changes something. "I have to call mom" or "should I add milk?" is answered, at most with an offer.
 // ctx: { now: Date, name, llm: true when a real AI answers open questions, last,
-//   projects, robots, triage, domains, systems: from crew.js, board: { updated, updatedBy, from, at, problem: '' | 'offline' | 'broken' },
+//   projects, robots, triage, domains, systems: from crew.js, places: [{ id, jobs: [{ robot, text }], projects: ['name'] }] (the city), board: { updated, updatedBy, from, at, problem: '' | 'offline' | 'broken' },
 //   lists: { daily: [{ id, t, done }], weekly, monthly }, emails: [{ id, from, sub, p: 'h' | 'm' | 'l' }], voice: { mute, rate },
 //   weather: null | { place, at, temp, feels, hum, cond, wind, windDir, rain, days: [{ date, hi, lo, cond, rain }], hours: [{ at, temp, cond, rain }], sunrise, sunset } }
 // Anything in it may be missing.
 // do and run, what a button does and what is done at once (never send or start, because a phone only opens another app from a tap):
-//   { type: 'page', id: 'neural' | 'office' | 'projects' }, { type: 'office', id: 'chatgpt' | 'claude' | 'grok' }, { type: 'section', id: 'triage' | 'projects' | 'weather' | 'lists' | 'mail' | 'ai' }, { type: 'triage', id: 'review' | 'running' | 'ready' },
+//   { type: 'page', id: 'home' | 'office' (the AI City) | 'projects' | 'neural' }, { type: 'office', id: 'chatgpt' | 'claude' | 'grok' } (a headquarters), { type: 'place', id: 'game-studio' | 'content-studio' | 'real-estate-hub' | 'code-lab' }, { type: 'section', id: 'triage' | 'projects' | 'weather' | 'lists' | 'mail' | 'ai' }, { type: 'triage', id: 'review' | 'running' | 'ready' },
 //     the page and the section with the projects may say which ones to list, with list: 'current' | 'all' | 'completed',
 //   { type: 'project' | 'robot' | 'domain', id }, { type: 'systems' | 'settings' | 'brief' | 'refresh' | 'hush' | 'close' }, { type: 'send', to: 'grok' | 'gpt' | 'claude' | 'all', text }, { type: 'start', to },
 //   { type: 'queue', to, text }, { type: 'add', list, text }, { type: 'tick', list, id }, { type: 'voice', set: { mute, rate } }, { type: 'motion', set: { pan, pause, reverse } }
@@ -236,6 +236,7 @@
     if (o.type === 'voice') return typeof set.mute === 'boolean' ? { type: 'voice', set: { mute: set.mute } } : num(set.rate) !== null ? { type: 'voice', set: { rate: Math.min(1.6, Math.max(.6, num(set.rate))) } } : null;
     if (o.type === 'motion') { const k = ['pan', 'pause', 'reverse'].find(k => typeof set[k] === 'boolean'); return k ? { type: 'motion', set: { [k]: set[k] } } : null; }
     if (o.type === 'office') return ['chatgpt', 'claude', 'grok'].includes(o.id) ? { type: 'office', id: o.id } : null;
+    if (o.type === 'place') return has(SITES, o.id) ? { type: 'place', id: o.id } : null;
     return ['refresh', 'close'].includes(o.type) ? { type: o.type } : null;
   }
   function desk(ctx, said, self = 'jarvis') {
@@ -296,6 +297,7 @@
       days: arr(x.days).map(d => ({ date: str(d.date).slice(0, 10), hi: num(d.hi), lo: num(d.lo), cond: line(d.cond, 40), rain: num(d.rain) })), hours: arr(x.hours).map(h => ({ at: num(h.at), temp: num(h.temp), cond: line(h.cond, 40), rain: num(h.rain) })).filter(h => h.at !== null),
     } : null;
     const b = isObj(c.board) ? c.board : {}, v = isObj(c.voice) ? c.voice : {}, l = isObj(c.last) ? c.last : null;
+    w.places = arr(c.places).filter(isObj).map(p => ({ id: str(p.id), jobs: arr(p.jobs).filter(isObj).map(j => ({ robot: str(j.robot), text: line(j.text, 80).replace(/[\s.]+$/, '') })).filter(j => j.text), projects: arr(p.projects).map(x => line(x, 60)).filter(Boolean) }));
     w.board = { updated: isDay(b.updated), by: line(b.updatedBy, 60), from: str(b.from), at: num(b.at), problem: str(b.problem) };
     w.voice = { mute: v.mute === true, rate: num(v.rate) || 1 };
     w.last = l && str(l.intent) ? { intent: str(l.intent), project: str(l.project), robot: str(l.robot), domain: str(l.domain), asked: str(l.asked).slice(0, 4000), text: line(l.text, 1200), offer: offered(l.offer) } : null;
@@ -720,8 +722,9 @@
   // Everything with a date on the board, nearest first: [{ p, text, day }].
   const agenda = w => w.projects().filter(p => !p.completed && !(p.of && p.done === p.of)).map(p => ({ p, ...datesOf(w, p) })).filter(x => x.text).sort((a, b) => a.day - b.day);
   const LISTED = { daily: "today's list", weekly: "this week's list", monthly: "this month's list" };
+  const SITES = { 'game-studio': 'Game Studio', 'content-studio': 'Content Studio', 'real-estate-hub': 'Real Estate Hub', 'code-lab': 'Code Lab' };      // the buildings in the city where the work is done
   const PLACES = {
-    neural: ['page', 'The front screen.'], office: ['page', 'The office.'], projects: ['page', 'Your projects.'], triage: ['section', 'Triage.'], weather: ['section', 'The weather.'], lists: ['section', 'Your lists.'], mail: ['section', 'Your mail.'], ai: ['section', 'The queues.'],
+    home: ['page', 'The front screen.'], neural: ['page', 'The neural map.'], office: ['page', 'The AI City.'], projects: ['page', 'Your projects.'], triage: ['section', 'Triage.'], weather: ['section', 'The weather.'], lists: ['section', 'Your lists.'], mail: ['section', 'Your mail.'], ai: ['section', 'The queues.'],
     systems: ['systems', 'The systems panel.'], settings: ['settings', 'The settings.'],
   };
 
@@ -742,7 +745,7 @@
     help(w) {
       const p = w.having('Blocked')[0] || w.projects()[0];
       return [`I can brief you, tell you what needs you first, and answer on any project, robot, list, email or the weather. I also add and tick off list items, open any page, and line up work for Grok, ChatGPT or Claude. Try \u201c${p ? `what's ${p.stuck ? 'blocking' : 'next on'} ${p.short}` : 'what should I do first'}\u201d.`,
-        { actions: [{ label: 'Brief me', do: { type: 'brief' } }, go.triage('review', 'Show what needs me'), go.page('office', 'Open the office')] }];
+        { actions: [{ label: 'Brief me', do: { type: 'brief' } }, go.triage('review', 'Show what needs me'), go.page('office', 'Open the AI City')] }];
     },
     bye: w => [/evening|late/i.test(greeting(w)) && w.now.getHours() !== 17 ? `Good night${called(w)}.` : w.pick(`Goodbye${called(w)}.`, "Very good. I'll keep an eye on things."), { run: { type: 'close' } }],
     hush: () => ['Very good.', { say: '', run: { type: 'hush' } }],      // silent, because he was asked to be
@@ -830,7 +833,7 @@
       if (others.length) out.push(`${out.length ? 'Also under' : 'Nobody is on a task just now, but these are under'} way: ${and(others.map(p => the(p.short)))}.`);
       const waiting = w.robots.filter(r => r.next.length);
       if (!out.length) return [`Nothing is running at the moment.${waiting.length ? ` ${cap(who(w, waiting[0]).have)} ${some(waiting[0].next.length, 'task')} ready to start.` : ''}`, { actions: waiting.filter(r => r.key).slice(0, 1).map(r => go.start(r.key, r.name)) }];
-      return [out.slice(0, 4).join(' '), { actions: [go.triage('running', 'Show what is running'), go.page('office', 'Open the office')], about: jobs.length ? { robot: jobs[0].id, project: (placeOf(w, jobs[0].live) || {}).id } : {} }];
+      return [out.slice(0, 4).join(' '), { actions: [go.triage('running', 'Show what is running'), go.page('office', 'Open the AI City')], about: jobs.length ? { robot: jobs[0].id, project: (placeOf(w, jobs[0].live) || {}).id } : {} }];
     },
     ready(w) {
       const list = w.triage.ready.map(x => w.project(x.id)).filter(Boolean), line = p => { const at = datesOf(w, p); return at ? `${end(cap(at.text))}${at.day < 0 ? ' Worth checking that it went out.' : ''}` : p.next ? end(cap(low(say(w, p.next)))) : 'Only putting it out is left.'; };
@@ -891,7 +894,7 @@
     },
     crew(w, { q = '', idle = false }) {
       const busy = w.robots.filter(r => r.state === 'working').sort((a, b) => b.live.length - a.live.length || (a.id === w.self) - (b.id === w.self)), off = w.robots.filter(r => r.state !== 'working'), names = list => and([...list].sort((a, b) => (a.id === w.self) - (b.id === w.self)).map(r => who(w, r).I), 8), be = list => list.length > 1 ? 'are' : list[0].id === w.self ? 'am' : 'is';
-      const actions = [go.page('office', 'Open the office')]; if (!w.robots.length) return ['The board has not loaded yet, so I cannot see the office.', { actions: [{ label: 'Load it again', do: { type: 'refresh' } }] }];
+      const actions = [go.page('office', 'Open the AI City')]; if (!w.robots.length) return ['The board has not loaded yet, so I cannot see the city.', { actions: [{ label: 'Load it again', do: { type: 'refresh' } }] }];
       if (/\bhow many\b/.test(q)) return [`${cap(some(w.robots.length, 'robot'))}: ${count(busy.length)} working, ${count(off.filter(r => r.state === 'review').length)} waiting on you and ${count(off.filter(r => r.state === 'standby').length)} on standby.`, { actions }];
       if (idle) {
         const free = off.filter(r => r.state === 'standby'), queued = free.find(r => r.next.length), silent = free.filter(r => r.silent);
@@ -1054,10 +1057,16 @@
 
     /* ----- pages and controls ----- */
     office(w, { office, asks }) {
-      const name = { chatgpt: 'The ChatGPT office', claude: 'The Claude office', grok: 'The Grok office' }[office], all = w.robots.filter(r => r.office === office), busy = all.filter(r => r.state === 'working'), due = all.filter(r => r.review.length), quiet = all.filter(r => r.state === 'standby'), act = { type: 'office', id: office };
-      if (!all.length) return [w.robots.length ? `${name} is empty at the moment.` : 'The board has not loaded yet, so I cannot see the offices.', { actions: [go.page('office', 'Open the office')] }];
-      const says = [asks ? `${name} has ${count(all.length)} ${all.length === 1 ? 'desk' : 'desks'}.` : `${name}.`, ...busy.slice(0, 3).map(r => atWork(w, r)), due.length ? `${and(due.map(r => r.name), 4)} ${due.length === 1 ? 'needs' : 'need'} you.` : '', quiet.length ? `${quiet.length === all.length ? 'Everyone' : and(quiet.map(r => r.name), 5)} ${quiet.length === 1 || quiet.length === all.length ? 'is' : 'are'} on standby.` : ''].filter(Boolean).map(t => cap(t));
-      return [says.join(' '), asks ? { actions: [{ label: 'Open ' + name.replace('The', 'the'), do: act }] } : { run: act }];
+      const name = { chatgpt: 'ChatGPT HQ', claude: 'Claude HQ', grok: 'Grok HQ' }[office], all = w.robots.filter(r => r.office === office), busy = all.filter(r => r.state === 'working'), due = all.filter(r => r.review.length), quiet = all.filter(r => r.state === 'standby'), act = { type: 'office', id: office };
+      if (!all.length) return [w.robots.length ? `${name} is empty at the moment.` : 'The board has not loaded yet, so I cannot see the city.', { actions: [go.page('office', 'Open the AI City')] }];
+      const says = [asks ? `${name} is home to ${count(all.length)} ${all.length === 1 ? 'AI' : 'AIs'}.` : `${name}.`, ...busy.slice(0, 3).map(r => atWork(w, r)), due.length ? `${and(due.map(r => r.name), 4)} ${due.length === 1 ? 'needs' : 'need'} you.` : '', quiet.length ? `${quiet.length === all.length ? 'Everyone' : and(quiet.map(r => r.name), 5)} ${quiet.length === 1 || quiet.length === all.length ? 'is' : 'are'} on standby.` : ''].filter(Boolean).map(t => cap(t));
+      return [says.join(' '), asks ? { actions: [{ label: 'Open ' + name, do: act }] } : { run: act }];
+    },
+    // A building in the city where the work is done.
+    site(w, { site, asks }) {
+      const name = 'The ' + SITES[site], p = w.places.find(p => p.id === site), act = { type: 'place', id: site }, jobs = p ? p.jobs.map(j => ({ r: w.robot(j.robot), text: j.text })).filter(j => j.r) : [], teams = [...new Set(jobs.map(j => j.r))];
+      const says = [`${name}.`, ...teams.slice(0, 3).map(r => `${r.name} ${r.id === w.self ? 'am' : 'is'} working on ${and([...new Set(jobs.filter(j => j.r === r).map(j => j.text))], 3)}.`.replace(/^.* am /, 'I am ')), !p ? '' : !jobs.length ? (p.projects.length ? `Nobody is in there at the moment. It looks after ${and(p.projects, 4)}.` : 'All quiet in there at the moment.') : ''].filter(Boolean);
+      return [says.join(' '), asks ? { actions: [{ label: 'Open the ' + SITES[site], do: act }] } : { run: act }];
     },
     go(w, { place, list }) {
       const [type, where] = PLACES[place], name = { current: 'Your current projects.', all: 'All your projects.', completed: 'Your completed projects.' }[list] || where, extra = list === 'current' || list === 'completed' ? TELL.projects(w, { status: list === 'completed' ? 'done' : list })[0] : place === 'office' ? TELL.crew(w, { q: '' })[0].split('. ')[0] + '.' : place === 'projects' ? TELL.projects(w, { show: true })[0].replace(/^Your projects\. /, '') : place === 'triage' ? gist(w) : place === 'lists' ? TELL.list(w, {})[0] : place === 'mail' ? TELL.mail(w, {})[0] : place === 'weather' && w.weather ? TELL.weather(w, {})[0] : place === 'ai' ? TELL.queues(w)[0] : '';
@@ -1571,7 +1580,8 @@
     ['refresh', {}, /^(?:refresh|reload|re ?sync|sync)(?: (?:the|my|board|page|app|data|dashboard|projects?|everything|it|this|again|with|from|github|git|hub|now))*$|^(?:update|fetch|pull|get|load|check)(?: (?:down|in|for|me|the|my|a|new|newest|fresh|copy|version|of|from|any|changes|it|again))*(?: (?:board|latest|github|dashboard|data))(?: (?:board|version|copy|data|projects?|from|github|the|again|changes|now))*$/],
   ];
   const PLACE = [
-    ['neural', /^(?:home|front|main|start|starting|first|neural|constellation|hud|brain|mesh|globe|beginning)(?: (?:screen|page|view|map|net|network|mesh|constellation|hud))*$/], ['office', /^(?:(?:ai|robot|robots|3d|whole|virtual) )*(?:office|robots|crew|desks|workshop)(?: (?:page|view|floor|screen))?$/],
+    ['home', /^(?:home|front|main|start|starting|first|beginning|priorities|top priorities)(?: (?:screen|page|view|dashboard))*$/], ['neural', /^(?:neural|constellation|hud|brain|mesh|globe)(?: (?:screen|page|view|map|net|network|mesh|constellation|hud))*$/],
+    ['office', /^(?:(?:ai|robot|robots|3d|whole|virtual|living|mini|miniature|little) )*(?:city|town|plaza|office|offices|robots|crew|desks|workshop)(?: (?:page|view|floor|screen|map))?$/],
     ['projects', /^(?:(?:all|project|projects) )*(?:projects?|board|dashboard)(?: (?:page|board|list|screen|view|cards))*$/], ['triage', /^(?:triage|(?:needs )?review(?: (?:list|queue))?)(?: (?:page|list|section))?$/], ['weather', /^(?:weather|forecast)(?: (?:panel|section|forecast|page|card))*$/],
     ['lists', /^(?:(?:to do|check|task|all|daily) )*(?:lists?|checklists?|to dos?|tasks|reminders)(?: (?:page|section))?$/], ['mail', /^(?:priority )?(?:mail|email|inbox|messages)(?: (?:list|section|page|inbox))?$/], ['ai', /^(?:(?:ai|agent|agents|task|assistant|assistants|robot|robots|all) )*(?:queues?|cues?)(?: (?:page|section))?$/],
     ['systems', /^systems?(?: (?:panel|status|check|page|view|monitor|screen|list))*$|^(?:status panel|diagnostics)$/], ['settings', /^(?:(?:voice|app|sound|speech) )*(?:settings?|preferences|options|configuration|setup|set up)(?: (?:page|panel|screen))?$/],
@@ -1585,11 +1595,16 @@
     return sure ? Object.keys(LIST_WORDS).find(k => LIST_WORDS[k].has(m[1])) : '';
   }
   const GO = /^(?:(?:go|take me|bring me(?! up to (?:speed|date))|get me|switch|jump|head|navigate|swipe|scroll|flip|move|slide|return|get)(?: (?:back|over|down|up|on|straight|right|left|me|across))*(?: (?:to|into|onto))|(?:open|show|display|view|see|pull up|bring up|put up|get up|load|visit|expand|look at|check out|let me see|find|enter|where is|where are)(?: (?:up|me|us))*|back to|(?:go )?back$)(?: |$)(.*)$/;
-  // One of the three offices: "the Claude office", "chat gpt's room". Alone, or in a question about who sits there and what goes on.
-  const HOUSE = '(?:the |my )?(chat ?gpt|codex|open ?ai|claude|anthropic|grok|jarvis|x ?ai)(?: max)?(?: s)? (?:ai )?(?:office|room|station|team)';
+  // One of the three headquarters: "Claude HQ", "the Claude office", "chat gpt's room". Alone, or in a question about who sits there and what goes on.
+  const HOUSE = '(?:the |my )?(chat ?gpt|codex|open ?ai|claude|anthropic|grok|jarvis|x ?ai)(?: max)?(?: s)? (?:ai )?(?:h ?q|head ?quarters?|office|room|station|team|building|tower)';
   const officeOf = name => /^(?:chat|codex|open)/.test(name) ? 'chatgpt' : /^(?:claude|anth)/.test(name) ? 'claude' : 'grok';
   const officeIn = s => { const m = new RegExp(`^${HOUSE}$`).exec(s); return m && officeOf(m[1]); };
   const inOffice = q => { const m = new RegExp(`^(?:who (?:is|are|works|sits)(?: working| sitting)?|what (?:is|are)(?: (?:going on|happening|everyone|everybody|they)(?: (?:doing|working on|up to))?)?|how (?:is|are)(?: (?:it going|things|everyone|everybody))?|(?:tell|ask) me about)(?: (?:in|at|inside|with|by))? ${HOUSE}(?: (?:doing|working on|up to))?(?: (?:now|right now|today|at the moment))?$`).exec(q); return m && officeOf(m[1]); };
+  // One of the buildings where the work is done. The content studio is a domain as well, so there it takes the word building.
+  const SITE = '(?:the |my )?(?:(games? studio)|(content studio) building|(real ?estate (?:hub|office|building))|(code ?lab|coding lab))(?: building)?';
+  const siteOf = m => m && Object.keys(SITES)[m.slice(1, 5).findIndex(Boolean)];
+  const siteIn = s => siteOf(new RegExp(`^${SITE}$`).exec(s));
+  const atSite = q => siteOf(new RegExp(`^(?:who (?:is|are|works)(?: working)?|what (?:is|are)(?: (?:going on|happening|everyone|everybody|they)(?: (?:doing|working on|up to))?)?|how (?:is|are)(?: (?:it going|things|everyone|everybody))?|(?:tell|ask) me about)(?: (?:in|at|inside|with))? ${SITE}(?: (?:doing|working on|up to))?(?: (?:now|right now|today|at the moment))?$`).exec(q));
   const target = s => s.replace(/^(?:(?:the|my|your|our|a|an|all|that|this|of|called|named) )+/, '').replace(/(?: (?:again|now|for me|right now|please))+$/, '').replace(/^(?:project|robot|domain|card|desk)(?: (?:of|for|called|named))? (?=\S)/, '').replace(/ (?:desk|card|project|robot|domain|node|sheet|page|inspector)$/, '');
 
   /* ----- what about it ----- */
@@ -1660,15 +1675,17 @@
     const both = !deep && /^((?:open|go to|show me|take me to|switch to|pull up) .+?) and (?:then )?((?:tell|show|give|let|what|who|how|which|is|are|brief|read) ?.*)$/.exec(q);
     if (both) { const a = route(w, both[1], 1), b = route(w, both[2], 1); if (['go', 'open'].includes(a[0]) && !['unknown', 'which'].includes(b[0])) return [b[0], { ...b[1], first: a }]; }
     const at = inOffice(q); if (at) return ['office', { office: at, asks: true }];
-    if (/^(?:(?:go|back|take me|get me|to|the) )*home(?: (?:screen|page|view|now|again))*$/.test(q)) return ['go', { place: 'neural' }];
+    const site = atSite(q) || siteIn(q); if (site) return ['site', { site, asks: true }];
+    if (/^(?:(?:go|back|take me|get me|to|the) )*home(?: (?:screen|page|view|now|again))*$/.test(q)) return ['go', { place: 'home' }];
     if (/^(?:hide|filter out) (?:(?:all|the|my) )*(?:old|older|stale|inactive|quiet) (?:projects?|ones)$/.test(q)) return ['go', { place: 'projects', list: 'current' }];
     const only = /^(?:just|only|now) (.+)$/.exec(q), chosen = only && listed(w, only[1], true); if (chosen) return ['go', { place: 'projects', list: chosen }];
     const move = GO.exec(q.replace(/^only (?=(?:show|open|see|display) )/, '')); let show = false, ask = q;
     if (move) {
       const to = target(move[1]), looks = /^(?:show|see|let me see|display|view|find|look at|check out|where)/.test(q);
-      if (!to) return /back/.test(q) ? ['go', { place: 'neural' }] : ['blank', {}];
+      if (!to) return /back/.test(q) ? ['go', { place: 'home' }] : ['blank', {}];
       const p = exactly(w, to, /\bproject\b/.test(move[1])) || exactly(w, move[1]); if (p) return ['open', { p }];
       const office = officeIn(plain(move[1])); if (office) return ['office', { office }];
+      const site = siteIn(plain(move[1])); if (site) return ['site', { site }];
       const list = listed(w, move[1], true); if (list) return ['go', { place: 'projects', list }];
       const place = PLACE.find(([, re]) => re.test(to)); if (place && !(place[0] === 'lists' && /\b(?:week|month)/.test(move[1]))) return ['go', { place: place[0] }];
       const f = find(w, to);
@@ -1785,7 +1802,7 @@
     },
     // Whether mom called, no list can tell. It only knows what is ticked off.
     item: (w, { i, on, other }) => { const o = i.done ? null : { type: 'tick', list: i.list, id: i.id }; return [other ? `I can only see that ${quoted(i.text)} is ${i.done ? 'ticked off' : 'still open'} on ${LISTED[i.list]}.` : i.done ? `Yes, ${quoted(i.text)} is ticked off.` : `${on ? 'Yes.' : 'Not yet.'} ${quoted(i.text)} is still open on ${LISTED[i.list]}.`, { actions: o ? [{ label: 'Tick it off', do: o }] : [], offer: o }]; },
-    nowhere: (w, { name }) => [`I can't find ${quoted(name)} here. I can open the front screen, the office, your projects, or any project or robot by name.`, { actions: [go.page('projects', 'Open the projects'), go.page('office', 'Open the office')] }],
+    nowhere: (w, { name }) => [`I can't find ${quoted(name)} here. I can open the front screen, the AI City, your projects, or any project or robot by name.`, { actions: [go.page('projects', 'Open the projects'), go.page('office', 'Open the AI City')] }],
   });
   // What "show me ..." puts on the screen next to the answer.
   const SHOWS = { review: { type: 'triage', id: 'review' }, running: { type: 'triage', id: 'running' }, ready: { type: 'triage', id: 'ready' }, list: { type: 'section', id: 'lists' }, mail: { type: 'section', id: 'mail' }, weather: { type: 'section', id: 'weather' }, rain: { type: 'section', id: 'weather' }, systems: { type: 'systems' }, projects: { type: 'page', id: 'projects' }, crew: { type: 'page', id: 'office' }, queues: { type: 'section', id: 'ai' } };
@@ -1942,7 +1959,7 @@
   const words = v => str(v).slice(0, 8000).replace(HIDDEN, ' ').replace(/\s+/g, ' ').replace(/([ .,!?;:'"-]{20})[ .,!?;:'"-]+/g, '$1').trim().slice(0, 6000);      // an endless row of dots would cost every rule time
   const tidy = s => s.replace(HIDDEN, ' ').replace(/\s+/g, ' ').replace(/ ([.,;:!?])(?=\s|$)/g, '$1').replace(/([.!?\u2026])\.(?=\s|$)/g, '$1').replace(/([.!?]["\u201d])\.(?=\s|$)/g, '$1').replace(/([a-z\d])'(?=[a-z])/gi, '$1\u2019').replace(/(s)'(?=\s|$)/g, '$1\u2019').trim();
   // Anything that is not on this list is not his to do by himself: a phone only opens another app from a tap.
-  const HARMLESS = set('page office robot domain project triage section systems settings brief refresh queue add tick voice hush close motion');
+  const HARMLESS = set('page office place robot domain project triage section systems settings brief refresh queue add tick voice hush close motion');
   const QUIET = set('hello thanks how who help joke no yes why hush bye voice motion refresh time date until math add tick chore offer howto level leaving repeat blank weather rain wear wind humidity sun systems board settings');      // these don't change the subject
   const PUBLIC = { howto: 'help', level: 'voice', leaving: 'bye', pair: 'status', both: 'tasks', item: 'list', nowhere: 'go' };
   // Phones type curly apostrophes and quotes by themselves. Every rule reads straight ones, and what goes on a list or to an AI gets his own back.

@@ -967,6 +967,7 @@ const App = window.App = {
   refresh: () => { refreshWx(); return syncBoard(); },
   project: projGet,
   // Lists the current projects, all of them or the completed ones, without filters. Without one of those words nothing changes.
+  get listed() { return projList; },
   list(which) { if (!Object.hasOwn(Board.VIEWS, which)) return; projList = which; S.projView = {}; save(); renderProjects(); },
   // Shows a project's card, also when it isn't in the list on screen. Returns the card, or nothing if the project is gone.
   card(id) {

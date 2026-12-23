@@ -42,15 +42,24 @@ const site = http.createServer((req, res) => {
   const sheet = () => js(`const b = document.getElementById('shBody'); return { open: document.getElementById('sheet').open, title: document.getElementById('shTitle').textContent, room: b.clientHeight, needs: b.scrollHeight, wide: b.scrollWidth - b.clientWidth }`);
   const close = async () => { await js(`document.getElementById('shClose').click()`); await until('the sheet is closed', async () => !(await sheet()).open); };
 
+  const OVERLAPS = require('./overlaps.cjs');
   try {
     await until('the driver is ready', () => ask('GET', '/status'));
     const session = await ask('POST', '/session', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: browser, args: ['--automation'] } } } });
     at = '/session/' + session.sessionId;
     await ask('POST', at + '/window/rect', { width: 480, height: 1000 });
 
-    await check('the front screen moves in 3D, with all six domains on it', async () => {
+    await check('the front screen is calm: the greeting, three pills and up to five things, each of which opens in place', async () => {
       await open();
       assert.deepEqual(await js('return [innerWidth, innerHeight]'), PHONE);
+      const n = await js(`return document.querySelectorAll('#homeList .prow').length`); assert.ok(n >= 1 && n <= 5, n + ' things');
+      await js(`document.querySelector('#homeList .prow').click()`);
+      await until('it has opened', () => js(`const li = document.querySelector('#homeList li'), h = document.getElementById('home'); return li.classList.contains('open') && li.querySelector('.pfold').offsetHeight > 60 && h.scrollWidth <= h.clientWidth`));
+      await js(`document.querySelector('#homeList .prow').click()`);
+    });
+
+    await check('the neural map moves in 3D, with all six domains on it', async () => {
+      await js(`Hud.goto('neural', true)`);
       const frames = () => js('return Hud.scenes.neural.stats().frames'), before = await until('the 3D is there', frames);
       await until('it moves', async () => await frames() > before + 5);
       await until('all domains are in view', () => js(`return [...document.querySelectorAll('#dlabels [data-domain]')].filter(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && +getComputedStyle(b).opacity > .2; }).length === 6`));
@@ -59,7 +68,7 @@ const site = http.createServer((req, res) => {
     // The strip rests on this page, and nothing else can be reached.
     const rests = page => until(page + ' is the page you see', () => js(`const p = document.getElementById('pager'), all = [...document.querySelectorAll('.page')]; return Hud.page === '${page}' && all.every((x, i) => x.dataset.page === '${page}' ? !x.inert && Math.abs(p.scrollLeft - i * p.clientWidth) < 2 : x.inert)`), 6e3);
     await check('a page that was swiped to is the open one', async () => {
-      for (const [n, page] of [[1, 'office'], [2, 'projects'], [0, 'neural']]) {
+      for (const [n, page] of [[1, 'office'], [2, 'projects'], [0, 'home']]) {
         await js(`const p = document.getElementById('pager'); p.scrollTo({ left: ${n} * p.clientWidth, behavior: 'smooth' })`);      // what is left of a swipe once the finger is gone
         await rests(page);
       }
@@ -68,10 +77,10 @@ const site = http.createServer((req, res) => {
     // WebKit forgets some of the glides that start in the middle of another one, most of them after about a quarter of a second.
     await check('two quick taps lead to the second page', async () => {
       for (let i = 0; i < 6; i++) for (const [first, second] of [['office', 'projects'], ['projects', 'office']]) {
-        await js(`Hud.goto('neural', true)`); await rests('neural'); await sleep(200);
+        await js(`Hud.goto('home', true)`); await rests('home'); await sleep(200);
         await js(`const press = to => document.querySelector('#nav [data-goto=' + to + ']').click(); press('${first}'); setTimeout(press, 250, '${second}')`); await sleep(300); await rests(second);
       }
-      await js(`Hud.goto('neural', true)`); await rests('neural');
+      await js(`Hud.goto('home', true)`); await rests('home');
     });
 
     await check('every sheet has room for what is in it', async () => {
@@ -83,12 +92,23 @@ const site = http.createServer((req, res) => {
       }
     });
 
-    await check('the office has its ten robots, and they answer', async () => {
+    await check('the city has its ten AIs and seven buildings, everybody moves, and they answer', async () => {
       await tap('#nav [data-goto=office]');
-      await until('the office is drawn', () => js(`return Hud.page === 'office' && Hud.scenes.office.stats().robots === 10 && Hud.scenes.office.stats().offices === 3 && document.querySelectorAll('#rlabels [data-office]').length === 3 && document.querySelectorAll('#rlabels [data-robot]').length === 10`));
+      await until('the city is drawn', () => js(`return Hud.page === 'office' && Hud.scenes.city.stats().robots === 10 && Hud.scenes.city.stats().places === 7 && document.querySelectorAll('#rlabels [data-office]').length === 3 && document.querySelectorAll('#rlabels [data-robot]').length === 10`));
+      const at = () => js('return Hud.scenes.city.actors().map(a => a.x + a.z)'), before = await at(); await until('somebody walks', async () => (await at()).filter((v, i) => Math.abs(v - before[i]) > .5).length >= 3);
+      console.log('     ' + JSON.stringify(await js('return Hud.scenes.city.stats()')));
+      assert.deepEqual(await js(`${OVERLAPS} return overlaps()`), [], 'names lie on top of each other');
+      // Two fingers apart zoom in, and the button shows the whole town again.
+      await js(`const c = document.getElementById('officeCv'), f = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', isPrimary: id === 1, bubbles: true, clientX: x, clientY: y, button: 0 }));
+        f('pointerdown', 1, 170, 400); f('pointerdown', 2, 220, 400); for (let i = 1; i <= 10; i++) { f('pointermove', 1, 170 - i * 7, 400); f('pointermove', 2, 220 + i * 7, 400); } f('pointerup', 1, 100, 400); f('pointerup', 2, 290, 400);`);
+      await until('it is zoomed in', () => js('return Hud.scenes.city.view().zoom > 2 && !document.getElementById("cityFit").disabled'));
+      await js(`document.getElementById('cityFit').click()`); await until('the whole town is back', () => js('return !Hud.scenes.city.view().moved'));
+      await js(`document.querySelector('#rlabels [data-place=game-studio]').click()`);
+      await until('the Game Studio opens', () => js(`return document.getElementById('shTitle').textContent === 'GAME STUDIO'`)); await close();
       await js(`document.querySelector('#rlabels [data-office=grok]').click()`);
-      await until('the Grok office opens', () => js(`return document.getElementById('shTitle').innerText.toUpperCase() === 'GROK OFFICE' && document.querySelectorAll('#shBody .desk').length === 4`));
+      await until('Grok HQ opens', () => js(`return document.getElementById('shTitle').innerText.toUpperCase() === 'GROK HQ' && document.querySelectorAll('#shBody .desk').length === 4`));
       await js(`Hud.act({ type: 'robot', id: 'claude' })`);
+      await until('it says where it is', () => js(`return document.querySelector('#shBody .where').textContent.length > 5`));
       await js(`document.getElementById('shText').value = 'what are you working on'; document.getElementById('shAsk').requestSubmit()`);
       await until('it answers', () => js(`return document.getElementById('shBody').innerText.includes('what are you working on') && document.querySelectorAll('#shBody .log p, #shBody .log > *').length >= 2`));
       await close();
