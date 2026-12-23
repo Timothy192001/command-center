@@ -1,4 +1,4 @@
-// The four screens (home, the AI City, projects, the neural map), everything around them (telemetry, systems, dock, sheets)
+// The three screens (home with the neural map, projects, the AI City), everything around them (telemetry, systems, dock, sheets)
 // and the conversation with Jarvis and the robots. What there is to show comes from app.js, what is said
 // from jarvis.js, and hearing and speaking from voice.js. The 3D is in neural.js, city.js and orb.js;
 // on a device without 3D the same things are there as plain buttons.
@@ -23,9 +23,9 @@ const put = (el, text) => { if (el.textContent !== text) el.textContent = text; 
 const drawn = new WeakMap();
 function draw(el, html) { if (drawn.get(el) !== html) { drawn.set(el, html); el.innerHTML = html; } }
 
-/* ---------- the four pages ----------
+/* ---------- the three pages ----------
    The browser does the swiping. A page that is not on screen is out of reach, and its 3D stands still. */
-const PAGES = ['home', 'office', 'projects', 'neural'], TITLES = { home: 'Home', office: 'AI City', projects: 'Projects', neural: 'Neural map' }, pageOf = id => document.querySelector(`.page[data-page="${id}"]`);
+const PAGES = ['home', 'projects', 'office'], TITLES = { home: 'Home', projects: 'Projects', office: 'AI City' }, pageOf = id => document.querySelector(`.page[data-page="${id}"]`);
 let page = 'home', gliding = false, restT, restX;      // gliding: a button leads to `page`, and the strip is on its way there
 function mark(id) {
   page = id; main.dataset.page = id;
@@ -42,9 +42,9 @@ function settle() {
     if (pager.scrollLeft !== restX) { restX = pager.scrollLeft; restT = setTimeout(settle, 140); return; }
     pager.scrollTo({ left: pageOf(page).offsetLeft, behavior: 'instant' });
   }
-  gliding = false; const at = under(); if (at !== page) mark(at); if ('onscrollsnapchange' in pager) near(PAGES.indexOf(page)); if (at === 'home') homeScreen();
+  gliding = false; const at = under(); if (at !== page) mark(at); if ('onscrollsnapchange' in pager) near(PAGES.indexOf(page));
   for (const id of PAGES) pageOf(id).inert = id !== page;
-  const hash = page === 'home' ? '' : '#' + page;
+  const hash = page === 'home' ? '' : '#' + page;      // the neural map used to be a page of its own, and #neural in an old bookmark leads home
   if (document.getElementById(location.hash.slice(1))?.closest('.page') !== pageOf(page)) history.replaceState(null, '', hash || location.pathname + location.search);
   engines();
 }
@@ -77,7 +77,7 @@ pager.addEventListener('scroll', () => {
 }, { passive: true });
 $('dots').innerHTML = PAGES.map(id => `<i data-goto="${id}"></i>`).join('');
 document.addEventListener('click', e => { const b = e.target.closest('[data-goto]'); if (b) goto(b.dataset.goto); });
-addEventListener('hashchange', () => { const p = document.getElementById(location.hash.slice(1))?.closest('.page')?.dataset.page; if (p && p !== page) goto(p); });
+addEventListener('hashchange', () => { const p = location.hash === '#neural' ? 'home' : document.getElementById(location.hash.slice(1))?.closest('.page')?.dataset.page; if (p && p !== page) goto(p); });
 
 // The header and the dock lie on top of the pages, so a swipe that starts there has to be passed on.
 for (const el of [$('tele'), $('dock')]) {
@@ -96,17 +96,17 @@ for (const el of [$('tele'), $('dock')]) {
 let neural, city, orb;      // undefined: not started yet. null: not possible here
 const make = f => { try { return window.THREE ? f() || null : null; } catch (e) { console.warn(e); return null; } };
 function engines() {
-  if (page === 'neural') startNeural();
+  if (page === 'home') startNeural();
   if (page === 'office') startCity();
   const awake = !document.hidden && !document.body.classList.contains('pfull');
-  neural?.run(awake && page === 'neural');
+  neural?.run(awake && page === 'home'); if (awake && page === 'home') gauges();
   city?.run(awake && page === 'office' && !voiceBox.open);
   orb?.run(awake && voiceBox.open);
 }
 function startNeural() {
   if (neural !== undefined) return;
   neural = make(() => Neural.mount($('neuralCv'), { labels: $('dlabels'), onOpen: openDomain, onFlick: step, onChange: motion, reduce: STILL }));
-  if (!neural) pageOf('neural').classList.add('flat');
+  if (!neural) pageOf('home').classList.add('flat');
   frame(); scenes();
 }
 function startCity() {
@@ -135,7 +135,9 @@ function frame() {
   if (sheet.open && !sheet.classList.contains('out')) {
     if (sheet.classList.contains('side')) box.right = Math.max(box.right, sheet.offsetWidth + 40); else box.bottom = Math.max(box.bottom, sheet.offsetHeight + 6);
   }
-  neural?.inset(box); city?.inset(box);
+  const strip = main.clientHeight > 620 ? 24 : 0;      // the instruments in the corners keep a strip of their own, where there is room for one
+  $('hudfx').style.inset = `${box.top + 4}px ${box.right + 8}px ${$('dock').offsetHeight - 12}px 8px`; $('hudfx').classList.toggle('slim', !strip);
+  neural?.inset({ ...box, top: box.top + strip, bottom: box.bottom + strip }); city?.inset(box);
 }
 for (const id of ['tele', 'dock']) new ResizeObserver(() => {
   if (document.body.classList.contains('typing')) return;
@@ -174,12 +176,21 @@ function word() {
   $('hudState').dataset.mood = rest ? 'rest' : m;
 }
 for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { touched = Date.now(); word(); }, { capture: true, passive: true });
+// The instruments around the neural map: which way it faces, how close it is, how fast it is drawn, and where the board came from.
+let gaugeT;
+function gauges() {
+  clearTimeout(gaugeT); const awake = page === 'home' && !document.hidden; if (!awake) return;
+  const g = neural?.gauges(), { board } = App.about();
+  if (g) { put($('gAz'), String(g.az).padStart(3, '0') + '\u00b0'); put($('gEl'), (g.el < 0 ? '\u2212' : '+') + String(Math.abs(g.el)).padStart(2, '0') + '\u00b0'); put($('gZoom'), g.zoom.toFixed(1) + '\u00d7'); put($('gFps'), g.running ? String(g.fps) : '--'); put($('gNodes'), String(g.nodes)); }
+  put($('gBoard'), board.from === 'GitHub' && !board.problem ? 'LIVE' : board.from ? 'SAVED COPY' : 'LOADING');
+  if (!STILL) gaugeT = setTimeout(gauges, 250);
+}
 function clock() {
   const d = new Date(), h = d.getHours();
   put($('clock'), [h, d.getMinutes(), d.getSeconds()].map(two).join(':'));
   put($('date'), [d.toLocaleDateString('en-US', { weekday: 'short' }), d.getDate(), d.toLocaleDateString('en-US', { month: 'short' })].join(' ').toUpperCase());
   const hello = (h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening') + (S().voice.name ? ', ' + S().voice.name : '');
-  put($('greet'), hello); put($('hello'), hello);
+  put($('hello'), hello);
   word();
   setTimeout(clock, 1000 - Date.now() % 1000);
 }
@@ -231,17 +242,17 @@ const NOTHING = { review: 'Nothing is waiting for you.', running: 'Nothing is ru
 // The brief as it stands on the projects page, where a greeting is already over it.
 const today = b => b.parts.filter(p => p.id !== 'hello').map(p => p.text).join(' ') || b.text;
 
-/* ---------- home ----------
-   The front screen: a greeting, which list, and the few things that matter most. A tap on one of them opens it in place. */
+/* ---------- the plan ----------
+   At the top of the projects page: a greeting, which list, and everything in it, with what needs you and what is running first.
+   A tap on one of them opens it in place. */
 let unfolded = '';
-const HOME = 5, keyOf = x => x.kind + ':' + x.id;
-function homeScreen() {
-  const { robots, triage, projects } = App.world(), which = App.listed, { items, more, counts } = Crew.priorities({ projects }, robots, which, HOME, triage), working = robots.filter(r => r.state === 'working').length, asking = triage.review.length;
-  draw($('homeLine'), `<b style="--c:var(--ok)">${working}</b> ${working === 1 ? 'AI' : 'AIs'} working \u00b7 ` + (asking ? `<b style="--c:var(--am)">${asking}</b> ${asking === 1 ? 'thing needs' : 'things need'} you` : 'nothing needs you'));
-  for (const b of $('homeLists').children) { b.setAttribute('aria-pressed', b.dataset.hv === which); put(b.querySelector('b'), String(counts[b.dataset.hv])); }
+const keyOf = x => x.kind + ':' + x.id, planned = () => { const { robots, triage, projects } = App.world(); return { robots, triage, projects, ...Crew.priorities({ projects }, robots, App.listed, Infinity, triage) }; };
+function plan() {
+  const { robots, triage, projects, items, counts } = planned(), which = App.listed, working = robots.filter(r => r.state === 'working').length, asking = triage.review.length;
+  draw($('planLine'), `<b style="--c:var(--ok)">${working}</b> ${working === 1 ? 'AI' : 'AIs'} working \u00b7 ` + (asking ? `<b style="--c:var(--am)">${asking}</b> ${asking === 1 ? 'thing needs' : 'things need'} you` : 'nothing needs you'));
+  for (const b of $('planLists').children) { b.setAttribute('aria-pressed', b.dataset.hv === which); put(b.querySelector('b'), String(counts[b.dataset.hv])); }
   const html = items.map(x => row(x, robots, projects)).join('') || `<li class="none"><p>${which === 'completed' ? 'Nothing is completed yet.' : which === 'all' || !counts.all ? 'Nothing is on the board yet.' : Crew.QUIET + '.'}</p>${which === 'current' && counts.all ? '<button type="button" data-hv="all">Show everything</button>' : ''}</li>`;
-  if (drawn.get($('homeList')) !== html) { const at = $('homeList').contains(document.activeElement) && document.activeElement.dataset.fold; draw($('homeList'), html); if (at) [...$('homeList').querySelectorAll('[data-fold]')].find(b => b.dataset.fold === at)?.focus({ preventScroll: true }); }
-  put($('homeMore'), more ? `See all ${counts[which] > HOME ? counts[which] + ' ' : ''}projects` : 'Open the projects page'); $('homeMore').dataset.go = 'page:projects';
+  if (drawn.get($('planList')) !== html) { const at = $('planList').contains(document.activeElement) && document.activeElement.dataset.fold; draw($('planList'), html); if (at) [...$('planList').querySelectorAll('[data-fold]')].find(b => b.dataset.fold === at)?.focus({ preventScroll: true }); }
 }
 function row(x, robots, projects) {
   const key = keyOf(x), open = key === unfolded, p = x.kind === 'project' && projects.find(p => p.id === x.id), g = p && Board.progress(p), team = robots.filter(r => (x.robots || []).includes(r.id)), fact = (name, text) => text && text !== x.why ? `<dt>${name}</dt><dd>${esc(text)}</dd>` : '';
@@ -250,15 +261,15 @@ function row(x, robots, projects) {
     <div class="pfold"${open ? '' : ' inert'}><div><p>${esc(x.why)}</p>${facts ? `<dl>${facts}</dl>` : ''}${team.length ? `<div class="chips who">${team.map(r => chip('robot:' + r.id, r.name + ' \u00b7 ' + STATE[r.state], r.color)).join('')}</div>` : ''}
     <div class="chips">${p ? chip('project:' + p.id, 'Open project') : chip('robot:' + x.robots[0], 'See who does it')}<button type="button" data-about="${esc(x.title)}">Ask Jarvis</button></div></div></div></li>`;
 }
-$('home').addEventListener('click', e => {
+$('projects').addEventListener('click', e => {
   const b = e.target.closest('[data-fold],[data-hv],[data-about]'); if (!b) return;
   if (b.dataset.about) return openVoice('Tell me about ' + b.dataset.about);
-  if (b.dataset.hv) { unfolded = ''; App.list(b.dataset.hv); homeScreen(); if (!b.isConnected) $('homeLists').querySelector('[aria-pressed=true]').focus({ preventScroll: true }); $('home').scrollTo({ top: 0, behavior: 'instant' }); return; }
-  // Opened in place, so that it can grow. What is noted down as drawn is what homeScreen would draw now.
+  if (b.dataset.hv) { unfolded = ''; App.list(b.dataset.hv); plan(); if (!b.isConnected) $('planLists').querySelector('[aria-pressed=true]').focus({ preventScroll: true }); return; }
+  // Opened in place, so that it can grow. What is noted down as drawn is what plan() would draw now.
   const li = b.closest('li'), key = b.dataset.fold; unfolded = unfolded === key ? '' : key;
-  for (const l of $('homeList').children) { const on = l === li && !!unfolded, f = l.querySelector('[data-fold]'); if (!f) continue; l.classList.toggle('open', on); f.setAttribute('aria-expanded', on); l.querySelector('.pfold').inert = !on; }
-  drawn.delete($('homeList')); const { robots, triage, projects } = App.world(); drawn.set($('homeList'), Crew.priorities({ projects }, robots, App.listed, HOME, triage).items.map(x => row(x, robots, projects)).join(''));
-  if (unfolded) setTimeout(() => { if (li.isConnected && li.classList.contains('open')) { const box = li.getBoundingClientRect(), low = $('dock').getBoundingClientRect().top; if (box.bottom > low) $('home').scrollBy({ top: Math.min(box.bottom - low + 6, box.top - $('tele').offsetHeight), behavior: STILL ? 'instant' : 'smooth' }); } }, STILL ? 0 : 260);
+  for (const l of $('planList').children) { const on = l === li && !!unfolded, f = l.querySelector('[data-fold]'); if (!f) continue; l.classList.toggle('open', on); f.setAttribute('aria-expanded', on); l.querySelector('.pfold').inert = !on; }
+  const { robots, projects, items } = planned(); drawn.set($('planList'), items.map(x => row(x, robots, projects)).join(''));
+  if (unfolded) setTimeout(() => { if (li.isConnected && li.classList.contains('open')) { const box = li.getBoundingClientRect(), low = $('dock').getBoundingClientRect().top; if (box.bottom > low) $('board').scrollBy({ top: Math.min(box.bottom - low + 6, box.top - $('tele').offsetHeight), behavior: STILL ? 'instant' : 'smooth' }); } }, STILL ? 0 : 260);
 });
 
 function everything() {
@@ -268,12 +279,9 @@ function everything() {
   const beacons = robots.filter(r => r.beacon).length;
   draw($('teamLine'), `<b style="--c:var(--ok)">${working}</b> working \u00b7 ${beacons ? `<b style="--c:var(--am)">${beacons}</b> ${beacons === 1 ? 'needs' : 'need'} you` : `<b>${robots.filter(r => r.state === 'standby').length}</b> on standby`}`);
   for (const b of $('tri').children) { const n = triage[b.dataset.tri].length; put(b.firstElementChild, String(n)); b.dataset.n = n; }
-  draw($('first'), Object.entries(LANES).map(([id, name]) => {
-    const list = triage[id];
-    return `<div class="lane${list.length ? '' : ' none'}" data-lane="${id}"><h2><b>${list.length}</b>${name}</h2>${list.slice(0, 3).map(triageItem).join('') || `<p class="note">${NOTHING[id]}</p>`}${list.length > 3 ? `<button type="button" class="item" data-go="triage:${id}"><i></i><b>Show all ${list.length}</b></button>` : ''}</div>`;
-  }).join(''));
+  put($('deckTown').firstElementChild, String(working)); $('deckTown').dataset.n = working;
   if (!talking.brief) put($('brief'), today(Jarvis.brief(about())) + (S().sample ? '\n\nThe checklist and email below are examples. Edit or delete them.' : ''));
-  homeScreen(); scenes(); systems();
+  plan(); scenes(); systems();
   if (sheet.open && shown && !shown.keep) fill();
 }
 
@@ -342,7 +350,7 @@ const meter = (name, n) => `<div class="meter"><span>${esc(name)}</span><div cla
 
 function openDomain(id) {
   if (!domainOf(id)) return;
-  closeVoice(); if (page === 'neural') neural?.focus(id);
+  closeVoice(); if (page === 'home') neural?.focus(id);
   openSheet({ kind: 'domain', id, draw() {
     const { domains, robots, projects } = App.world(), d = domains.find(x => x.id === id), s = S(), being = st => d.tasks.filter(t => t.status === st);
     const today = s.lists.daily.filter(i => !i.done), order = { h: 0, m: 1, l: 2 }, mail = [...s.emails].sort((a, b) => order[a.p] - order[b.p]);
@@ -455,7 +463,7 @@ function bring(el) {
   const board = $('board'); goto('projects');
   requestAnimationFrame(() => board.scrollTo({ top: board.scrollTop + el.getBoundingClientRect().top - board.getBoundingClientRect().top - $('tele').offsetHeight - 6, behavior: STILL ? 'instant' : 'smooth' }));
 }
-const SECTIONS = { triage: 'first', projects: 'projects', weather: 'weather', lists: 'lists', mail: 'mail', ai: 'ai' };
+const SECTIONS = { triage: 'projects', projects: 'projects', weather: 'weather', lists: 'lists', mail: 'mail', ai: 'ai' };
 
 /* ---------- doing what was asked ----------
    The kinds of things Jarvis can offer or do are listed in jarvis.js. */
@@ -630,12 +638,12 @@ function mooded() {
   const off = S().voice.mute, mum = !voice.can().speak; $('vHint').classList.toggle('warn', off || mum);
   put($('vHint'), mum ? 'This device can\u2019t speak, so answers are only shown.' : off ? 'Audio is off, so answers are only shown. Tap to turn it on.' : IPHONE ? 'No sound? Switch off silent mode and turn the volume up. Tap to test.' : 'Tap here to test the sound.');
   $('shMic').classList.toggle('on', m === 'listening' && ears && hearing === inSheet);
-  neural?.mood(m); orb?.mood(m);
+  $('core').dataset.mood = m; neural?.mood(m); orb?.mood(m);
   put($('briefBtn'), talking.brief ? 'STOP' : 'BRIEF ME');
 }
 function heard(e) {
   if (e.type === 'state') { if (e.state !== 'speaking' && e.state !== 'thinking') { city?.talk(null, 0); } mooded(); }
-  else if (e.type === 'level') { neural?.level(e.level); orb?.level(e.level); if (voice.state === 'speaking') city?.talk(speaker || 'jarvis', e.level); }
+  else if (e.type === 'level') { neural?.level(e.level); orb?.level(e.level); if (page === 'home' && !voiceBox.open) $('core').style.setProperty('--lv', e.level.toFixed(2)); if (voice.state === 'speaking') city?.talk(speaker || 'jarvis', e.level); }
   else if (e.type === 'ready') { ears = true; if (asked) { asked = false; put($('vSays'), ''); } mooded(); }
   else if (e.type === 'asking') { if (alone) return; if (voiceBox.open) { asked = true; put($('vSays'), ASKING); buttons($('vActs'), HELP.slice(0, 1)); } else App.toast(ASKING); }
   else if (e.type === 'partial') { if (hearing === inSheet) $('shText').value = e.text; else put($('vYou'), e.text); }
@@ -789,12 +797,12 @@ function keys() {
 eye?.addEventListener('resize', keys); eye?.addEventListener('scroll', keys);
 addEventListener('keydown', e => {
   const typing = e.target.closest?.('input,textarea,select,[contenteditable]'), mod = e.ctrlKey || e.metaKey;
-  if (mod && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); closeVoice(); if (!$('prompt').offsetParent) goto('projects', true); $('prompt').focus(); $('prompt').select(); }
+  if (mod && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); closeVoice(); if (!$('prompt').offsetParent) goto('home', true); $('prompt').focus(); $('prompt').select(); }
   else if (mod && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); if (voiceBox.open) mic(); else openVoice(); }
   else if (e.key === 'Escape' && !e.defaultPrevented && !voiceBox.open) { if (sheet.open) { if (!typing || !typing.value) closeSheet(); } else if (!$('answer').hidden && !e.target.closest?.('.page')) $('answerClose').click(); else closeDrawer(); }
   else if (!typing && !mod && !e.altKey && !voiceBox.open && !sheet.open && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1); }
   // These pages scroll, not the window. So the keys for that need it to have the focus.
-  else if (!typing && !mod && (page === 'projects' || page === 'home') && !voiceBox.open && !sheet.open && /^(Page(Up|Down)|Home|End|Arrow(Up|Down))$/.test(e.key)) { const el = pageOf(page); if (!el.contains(document.activeElement)) el.focus({ preventScroll: true }); }
+  else if (!typing && !mod && page === 'projects' && !voiceBox.open && !sheet.open && /^(Page(Up|Down)|Home|End|Arrow(Up|Down))$/.test(e.key)) { const el = pageOf(page); if (!el.contains(document.activeElement)) el.focus({ preventScroll: true }); }
 });
 
 /* ---------- start ---------- */
@@ -808,8 +816,8 @@ App.ready.then(() => {
   const here = document.getElementById(location.hash.slice(1)), at = here?.closest('.page')?.dataset.page || 'home';
   goto(at, true); if (here && here !== pageOf(at)) here.scrollIntoView();
   if (!WEB) new MutationObserver(engines).observe(document.body, { attributes: true, attributeFilter: ['class'] });      // the assistants' panel may cover everything (app.js), or go away again
-  // The city is next to the front screen. It is built while nothing else is going on, so that the first swipe to it finds it ready.
-  setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { if (!document.hidden && page === 'home') { startCity(); engines(); } }), 3500);
+  // The city is two swipes away. It is built while nothing else is going on, so that the first swipe to it finds it ready.
+  setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { if (!document.hidden && page !== 'office') { startCity(); engines(); } }), 3500);
 });
 navigator.serviceWorker?.addEventListener('controllerchange', systems);
 // For the tests, and for looking around in the console.

@@ -195,8 +195,8 @@
     return { places, walkers };
   }
 
-  /* ---------- the front screen ----------
-     The few things that matter most, most urgent first. list: 'current', 'all' or 'completed', as on the projects page.
+  /* ---------- the plan ----------
+     What there is to do, most urgent first: `max` of it at most, and the projects page asks for all of it. list: 'current', 'all' or 'completed', as on the projects page.
      tone: what colour it has. 'review' waits for Timothy, 'running' goes on right now, 'ready' only has to go out, 'calm' can wait, 'done' is done. */
   function priorities(world, crew = robots(world), list = 'current', max = 5, sorted = triage(world, crew)) {
     const projects = world.projects || world.shared?.projects || [], find = id => projects.find(p => p.id === id), done = p => !!p && Board.completed(p);

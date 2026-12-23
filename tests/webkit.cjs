@@ -49,17 +49,17 @@ const site = http.createServer((req, res) => {
     at = '/session/' + session.sessionId;
     await ask('POST', at + '/window/rect', { width: 480, height: 1000 });
 
-    await check('the front screen is calm: the greeting, three pills and up to five things, each of which opens in place', async () => {
+    await check('the projects page starts with the greeting, three pills and everything in the list, each of which opens in place', async () => {
       await open();
       assert.deepEqual(await js('return [innerWidth, innerHeight]'), PHONE);
-      const n = await js(`return document.querySelectorAll('#homeList .prow').length`); assert.ok(n >= 1 && n <= 5, n + ' things');
-      await js(`document.querySelector('#homeList .prow').click()`);
-      await until('it has opened', () => js(`const li = document.querySelector('#homeList li'), h = document.getElementById('home'); return li.classList.contains('open') && li.querySelector('.pfold').offsetHeight > 60 && h.scrollWidth <= h.clientWidth`));
-      await js(`document.querySelector('#homeList .prow').click()`);
+      await js(`Hud.goto('projects', true)`); const n = await js(`return document.querySelectorAll('#planList .prow').length`); assert.ok(n >= 5, n + ' things');
+      await js(`document.querySelector('#planList .prow').click()`);
+      await until('it has opened', () => js(`const li = document.querySelector('#planList li'), h = document.getElementById('board'); return li.classList.contains('open') && li.querySelector('.pfold').offsetHeight > 60 && h.scrollWidth <= h.clientWidth`));
+      await js(`document.querySelector('#planList .prow').click()`);
     });
 
     await check('the neural map moves in 3D, with all six domains on it', async () => {
-      await js(`Hud.goto('neural', true)`);
+      await js(`Hud.goto('home', true)`);
       const frames = () => js('return Hud.scenes.neural.stats().frames'), before = await until('the 3D is there', frames);
       await until('it moves', async () => await frames() > before + 5);
       await until('all domains are in view', () => js(`return [...document.querySelectorAll('#dlabels [data-domain]')].filter(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && +getComputedStyle(b).opacity > .2; }).length === 6`));
@@ -68,7 +68,7 @@ const site = http.createServer((req, res) => {
     // The strip rests on this page, and nothing else can be reached.
     const rests = page => until(page + ' is the page you see', () => js(`const p = document.getElementById('pager'), all = [...document.querySelectorAll('.page')]; return Hud.page === '${page}' && all.every((x, i) => x.dataset.page === '${page}' ? !x.inert && Math.abs(p.scrollLeft - i * p.clientWidth) < 2 : x.inert)`), 6e3);
     await check('a page that was swiped to is the open one', async () => {
-      for (const [n, page] of [[1, 'office'], [2, 'projects'], [0, 'home']]) {
+      for (const [n, page] of [[1, 'projects'], [2, 'office'], [0, 'home']]) {
         await js(`const p = document.getElementById('pager'); p.scrollTo({ left: ${n} * p.clientWidth, behavior: 'smooth' })`);      // what is left of a swipe once the finger is gone
         await rests(page);
       }

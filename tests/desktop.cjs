@@ -113,10 +113,10 @@ async function test() {
       await until('GitHub was read', state(s => s.board.from === 'GitHub'));
       assert.match(page.url(), /^file:.*\/index\.html$/);
       assert.equal(await page.evaluate(() => !!window.cc.web || document.body.classList.contains('web')), false, 'this is not the phone version');
-      assert.ok(await page.locator('#homeList .prow').count() >= 1 && await page.locator('#homeList .prow').count() <= 5, 'the front screen has the few things that matter most');
+      assert.ok(await page.locator('#planList .prow').count() >= 5, 'the projects page has everything in the list');
       await page.locator('#tabs [data-goto=office]').click(); await until('the city is alive', () => page.evaluate(() => { const s = Hud.scenes.city?.stats(); return s && s.robots === 10 && s.places === 7 && s.frames > 5; }));
-      await page.locator('#tabs [data-goto=neural]').click(); await until('the map is there', () => page.evaluate(() => document.querySelectorAll('#dlabels [data-domain]').length === 6));
-      assert.equal(await page.evaluate(() => document.getElementById('neural').classList.contains('flat')), false, 'the 3D works');
+      await page.locator('#tabs [data-goto=home]').click(); await until('the map is there', () => page.evaluate(() => document.querySelectorAll('#dlabels [data-domain]').length === 6));
+      assert.equal(await page.evaluate(() => document.getElementById('home').classList.contains('flat')), false, 'the 3D works');
       await projectsPage();
       // It opens with what was worked on in the last 4 days. All and Completed are one press away.
       const lit = () => page.locator('#projLists [aria-pressed=true]').getAttribute('data-pv');
@@ -198,7 +198,7 @@ async function test() {
     await check('with the assistants\u2019 panel over the whole window the 3D rests, and the front screen is there as soon as the panel is gone', async () => {
       const frames = () => page.evaluate(() => Hud.scenes.neural.stats().frames), rests = async () => { const a = await frames(); await sleep(700); return await frames() === a; };
       const names = () => page.evaluate(() => [...document.querySelectorAll('#dlabels [data-domain]')].filter(b => { const r = b.getBoundingClientRect(); return r.width > 20 && r.left >= 0 && r.right <= innerWidth && getComputedStyle(b).visibility === 'visible'; }).length);
-      await page.evaluate(() => Hud.goto('neural', true));
+      await page.evaluate(() => Hud.goto('home', true));
       await page.locator('#opener').click();
       await until('the 3D moves', async () => !await rests());
       await page.locator('#pFull').click();
@@ -207,8 +207,8 @@ async function test() {
       await start(null, '#pFull');
       await sleep(1500);
       await page.locator('#pFull').click();
-      await until('the front screen shows its list', () => page.evaluate(() => Hud.page === 'home' && document.querySelector('#homeList .prow')?.getBoundingClientRect().width > 200));
-      await page.evaluate(() => Hud.goto('neural', true));
+      await until('the front screen shows Jarvis', () => page.evaluate(() => Hud.page === 'home' && document.getElementById('core').getBoundingClientRect().width > 50));
+      await page.evaluate(() => Hud.goto('home', true));
       await until('the map shows its domains', async () => await names() >= 4);
       await until('the 3D moves again', async () => !await rests());
       await page.locator('#pClose').click();
