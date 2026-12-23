@@ -1,7 +1,7 @@
 {
   "name": "Command Center",
   "short_name": "Command",
-  "description": "Jarvis, a 3D view of your work, an office full of AI assistants, your projects, lists, emails and weather.",
+  "description": "What matters most right now, Jarvis, a tiny 3D city full of AI assistants, your projects, lists, emails and weather.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

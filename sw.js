@@ -3,7 +3,7 @@
 // saved copies here, and tells an app that was left open that there is a new version (see web.js).
 const VERSION = 'cc-dev';
 const FILES = [
-  './', 'index.html', 'app.css', 'web.js', 'board.js', 'crew.js', 'jarvis.js', 'ai.js', 'voice.js', 'neural.js', 'orb.js', 'office.js', 'app.js', 'hud.js',
+  './', 'index.html', 'app.css', 'web.js', 'board.js', 'crew.js', 'jarvis.js', 'ai.js', 'voice.js', 'neural.js', 'orb.js', 'city.js', 'app.js', 'hud.js',
   'projects.json', 'manifest.json', 'three.min.js', 'fonts/jetbrains-mono.woff2', 'icon-192.png', 'icon-512.png',
 ];
 const STEADY = /\/(three\.min\.js|jetbrains-mono\.woff2|icon-\d+\.png)$/;   // big and hardly ever change: saved copy first, refreshed behind it

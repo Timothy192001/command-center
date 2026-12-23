@@ -113,7 +113,9 @@ async function test() {
       await until('GitHub was read', state(s => s.board.from === 'GitHub'));
       assert.match(page.url(), /^file:.*\/index\.html$/);
       assert.equal(await page.evaluate(() => !!window.cc.web || document.body.classList.contains('web')), false, 'this is not the phone version');
-      assert.equal(await page.locator('#dlabels [data-domain]').count(), 6, 'the front screen has its six domains');
+      assert.ok(await page.locator('#homeList .prow').count() >= 1 && await page.locator('#homeList .prow').count() <= 5, 'the front screen has the few things that matter most');
+      await page.locator('#tabs [data-goto=office]').click(); await until('the city is alive', () => page.evaluate(() => { const s = Hud.scenes.city?.stats(); return s && s.robots === 10 && s.places === 7 && s.frames > 5; }));
+      await page.locator('#tabs [data-goto=neural]').click(); await until('the map is there', () => page.evaluate(() => document.querySelectorAll('#dlabels [data-domain]').length === 6));
       assert.equal(await page.evaluate(() => document.getElementById('neural').classList.contains('flat')), false, 'the 3D works');
       await projectsPage();
       // It opens with what was worked on in the last 4 days. All and Completed are one press away.
@@ -205,7 +207,9 @@ async function test() {
       await start(null, '#pFull');
       await sleep(1500);
       await page.locator('#pFull').click();
-      await until('the front screen shows its domains', async () => await names() >= 4);
+      await until('the front screen shows its list', () => page.evaluate(() => Hud.page === 'home' && document.querySelector('#homeList .prow')?.getBoundingClientRect().width > 200));
+      await page.evaluate(() => Hud.goto('neural', true));
+      await until('the map shows its domains', async () => await names() >= 4);
       await until('the 3D moves again', async () => !await rests());
       await page.locator('#pClose').click();
       await until('the panel is closed for the next checks', state(s => !s.panel.open && !s.panel.full));

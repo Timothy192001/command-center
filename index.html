@@ -15,7 +15,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>Command Center</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.bigdatacloud.net https://get.geojs.io https://ipapi.co https://api.github.com https://raw.githubusercontent.com https://api.x.ai https://api.openai.com https://api.anthropic.com">
-<meta name="description" content="A personal command center: a living 3D neural constellation of your work, three 3D offices where your AI assistants sit at their desks, and Jarvis, who answers out loud in a British accent. Behind it are a shared project board, task queues, live weather, checklists and priority emails.">
+<meta name="description" content="A personal command center: what matters most right now, a tiny 3D city where your AI assistants walk from job to job, and Jarvis, who answers out loud in a British accent. Behind it are a shared project board, task queues, live weather, checklists and priority emails.">
 <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -30,9 +30,10 @@
       <p class="tdate" id="date"></p>
     </div>
     <nav class="pill" id="tabs" aria-label="Pages">
-      <button type="button" data-goto="neural" aria-current="page">Neural</button>
-      <button type="button" data-goto="office">AI office</button>
+      <button type="button" data-goto="home" aria-current="page">Home</button>
+      <button type="button" data-goto="office">AI City</button>
       <button type="button" data-goto="projects">Projects</button>
+      <button type="button" data-goto="neural">Neural map</button>
     </nav>
     <div class="ctl" id="ctl" role="group" aria-label="3D view">
       <button type="button" id="btnPan" aria-pressed="true">PAN</button>
@@ -43,20 +44,34 @@
       <button type="button" class="sys" id="opener">AI PANEL</button>
     </div>
     <p class="tline" id="hudLine"></p>
-    <p class="tline" id="teamLine"></p>
+    <div class="crow"><p class="tline" id="teamLine"></p>
+      <div class="cctl" id="cityCtl" role="group" aria-label="City view">
+        <button type="button" id="cityOut" aria-label="Zoom out">&minus;</button>
+        <button type="button" id="cityIn" aria-label="Zoom in">+</button>
+        <button type="button" id="cityTurn" aria-label="Turn the city"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 3v5h-5"/></svg></button>
+        <button type="button" id="cityFit" aria-label="Show the whole city" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+      </div></div>
   </header>
 
-  <!-- Swipe between these three -->
+  <!-- Swipe between these four -->
   <div id="pager">
-    <section class="page" id="neural" data-page="neural" aria-label="Neural front screen">
-      <canvas id="neuralCv" aria-hidden="true"></canvas>
-      <div class="over" id="dlabels" role="group" aria-label="Domains"></div>
-      <p class="hint" id="hint" hidden>drag to look · flick to change page · tap a domain</p>
+    <!-- The front screen: only what matters most. hud.js fills it in. -->
+    <section class="page" id="home" tabindex="-1" data-page="home" aria-label="Home">
+      <div class="hwrap">
+        <header class="hhead"><h1 id="hello">Hello</h1><p id="homeLine"></p></header>
+        <div class="hpills" id="homeLists" role="group" aria-label="Which projects to show">
+          <button type="button" data-hv="current" aria-pressed="true" title="Worked on in the last 4 days">Current<b></b></button>
+          <button type="button" data-hv="all" aria-pressed="false" title="Everything on the board">All<b></b></button>
+          <button type="button" data-hv="completed" aria-pressed="false" title="Everything that is done">Completed<b></b></button>
+        </div>
+        <ul class="hlist" id="homeList" role="list"></ul>
+        <button type="button" class="hmore" id="homeMore"></button>
+      </div>
     </section>
 
-    <section class="page" id="office" data-page="office" aria-label="AI office">
+    <section class="page" id="office" data-page="office" aria-label="AI City">
       <canvas id="officeCv" aria-hidden="true"></canvas>
-      <div class="over" id="rlabels" role="group" aria-label="AI robots"></div>
+      <div class="over" id="rlabels" role="group" aria-label="Buildings and AIs"></div>
     </section>
 
     <section class="page" id="board" tabindex="-1" data-page="projects" aria-label="Projects and brief">
@@ -182,6 +197,11 @@
         <p class="syncnote" id="sync">Starting up…</p>
       </div>
     </section>
+
+    <section class="page" id="neural" data-page="neural" aria-label="Neural map">
+      <canvas id="neuralCv" aria-hidden="true"></canvas>
+      <div class="over" id="dlabels" role="group" aria-label="Domains"></div>
+    </section>
   </div>
 
   <!-- On the right of a computer screen, a drawer on a phone -->
@@ -218,18 +238,22 @@
       <button id="send" type="submit" aria-label="Send">&#10148;</button>
       <label class="ctx" id="ctxBox" hidden><input type="checkbox" id="withCtx"> include my projects, tasks, emails and weather</label>
     </form>
-    <div class="dots" id="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="turns">
+      <button type="button" id="goPrev" data-goto="home">&lsaquo; <span></span></button>
+      <div class="dots" id="dots" aria-hidden="true"></div>
+      <button type="button" id="goNext" data-goto="office"><span></span> &rsaquo;</button>
+    </div>
     <nav class="nav" id="nav" aria-label="Pages and voice">
-      <button type="button" data-goto="neural" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="7" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="13" r="2.4"/><circle cx="6" cy="19" r="2"/><circle cx="19" cy="18" r="2"/><path d="M6.6 8.2l3.7 3.2M16.5 6.4l-3.2 4.7M10.4 14.8l-3 2.8M14.2 14.2l3.1 2.6M7 7l9-1.6"/></svg>neural</button>
-      <button type="button" data-goto="office"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="10" rx="3.5"/><path d="M12 7V4M9 20h6M2.5 11v3M21.5 11v3"/><circle cx="12" cy="3.2" r="1"/><circle cx="9.3" cy="12" r="1.2"/><circle cx="14.7" cy="12" r="1.2"/></svg>office</button>
-      <button type="button" class="talk" data-voice aria-label="Talk to Jarvis"><span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></span></button>
+      <button type="button" data-goto="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9M10 19v-5h4v5"/></svg>home</button>
+      <button type="button" data-goto="office"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 20V9h6v11M11 20V4h8v16M7.3 12h1.4M7.3 15.5h1.4M14 8h2M14 11.5h2M14 15h2"/></svg>AI city</button>
+      <button type="button" class="talk" data-voice aria-label="Talk to Jarvis"><span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></span><em>jarvis</em></button>
       <button type="button" data-goto="projects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 5v14h16V5M4 10h16M9.5 10v9M14.8 10v9"/></svg>projects</button>
       <button type="button" class="sys" id="navSystems" aria-controls="systems" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-7 4.5 14 2.5-7H21"/></svg>systems</button>
     </nav>
   </footer>
 </main>
 
-<!-- Slides up for a domain, a robot, a priority list or the settings. hud.js fills it in. -->
+<!-- Slides up for a domain, a robot, a building, a priority list or the settings. hud.js fills it in. -->
 <dialog id="sheet" aria-labelledby="shTitle">
   <div class="grip" id="grip"><i></i></div>
   <header class="shhead"><div><h2 id="shTitle" tabindex="-1"></h2><p id="shSub"></p></div><button type="button" class="x" id="shClose" aria-label="Close">&times;</button></header>
@@ -278,7 +302,7 @@
 <script src="voice.js"></script>
 <script src="neural.js"></script>
 <script src="orb.js"></script>
-<script src="office.js"></script>
+<script src="city.js"></script>
 <script src="app.js"></script>
 <script src="hud.js"></script>
 </body>

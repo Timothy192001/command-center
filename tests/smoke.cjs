@@ -202,7 +202,7 @@ class Visitor {
     await this.ready(from, since);
   }
   // To another page, with the bar under your thumb or the tabs at the top.
-  async go(page) { await this.press(`${this.phone ? '#nav' : '#tabs'} [data-goto="${page}"]`); await this.on(page); }
+  async go(page) { await this.press(`${!this.phone ? '#tabs' : page === 'neural' ? '#dots' : '#nav'} [data-goto="${page}"]`); await this.on(page); }
   async on(page) {
     await expect(this.$('main')).toHaveAttribute('data-page', page);
     await expect.poll(() => this.page.evaluate(() => [...document.querySelectorAll('.page')].filter(p => !p.inert).map(p => p.dataset.page)), { message: 'only this page can be reached' }).toEqual([page]);
@@ -516,7 +516,7 @@ check('what you work on here is current at once, and a card that leaves the list
 
 check('Jarvis opens each of the lists when you ask for it', { board: AGED }, async t => {
   await t.no3D();
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   const ask = async (text, list, answer) => { await t.$('#prompt').fill(text); await t.$('#prompt').press('Enter'); await t.on('projects'); await t.lists(list); await expect(t.$('#answer')).toContainText(answer); };
   await ask('show me my completed projects', 'completed', 'Two are completed: Museum and Regatta.');
   await ask('show all projects', 'all', 'Nine on the board');
@@ -552,8 +552,8 @@ check('the links at the top lead to their sections', async t => {
 const unfold = async t => { const older = t.$('#shBody .older summary'); if (await older.count()) await t.press(older); };      // projects that nobody has touched for days are folded up
 const CLOSED = async t => { await t.press('#shClose'); await expect(t.$('#sheet')).toBeHidden(); };
 
-check('the front screen has the six domains, and each one opens its own live projects', { board: REAL }, async t => {
-  await t.open('GitHub', '');
+check('the neural map has the six domains, and each one opens its own live projects', { board: REAL }, async t => {
+  await t.open('GitHub', '#neural');
   await t.on('neural');
   await expect(t.$('#neural')).not.toHaveClass(/flat/);      // it is really drawn
   const domains = Crew.domains(worldOf(REAL));
@@ -578,7 +578,7 @@ check('the front screen has the six domains, and each one opens its own live pro
 });
 
 check('PAN, PAUSE and REVERSE steer the 3D, and the header says what is going on', { motion: true }, async t => {
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   const [word, pan, pause, reverse] = ['#hudWord', '#btnPan', '#btnPause', '#btnReverse'].map(id => t.$(id)), state = () => t.page.evaluate(() => Hud.scenes.neural.state());
   await expect(word).toHaveText('STANDING BY');
   await expect(pan).toHaveAttribute('aria-pressed', 'true');
@@ -603,7 +603,7 @@ check('PAN, PAUSE and REVERSE steer the 3D, and the header says what is going on
   await expect(t.$('#clock')).not.toHaveText(time);
 });
 
-const NAMES = ['wake word', 'speech in', 'jarvis voice', 'claude max', 'game forge', 'projects board', 'real estate', 'trading desk', 'ai office', 'offline cache'];
+const NAMES = ['wake word', 'speech in', 'jarvis voice', 'claude max', 'game forge', 'projects board', 'real estate', 'trading desk', 'ai city', 'offline cache'];
 check('SYSTEMS lists the ten systems: always there on a computer, a drawer on a phone', { board: REAL }, async t => {
   await t.open('GitHub', '');
   const panel = t.$('#systems'), open = t.$(t.phone ? '#navSystems' : '#btnSystems'), rows = t.$('#sysList li'), shown = on => expect(panel).toBeVisible({ visible: on });
@@ -627,16 +627,21 @@ check('SYSTEMS lists the ten systems: always there on a computer, a drawer on a 
 
 check('a swipe, the dots, the tabs and the arrow keys all lead from page to page', { motion: true }, async t => {
   await t.open('GitHub', '');
-  await t.on('neural');
+  await t.on('home');
+  // Next to the dots it says what a swipe leads to.
+  const beside = async (before, after) => { for (const [id, name] of [['#goPrev', before], ['#goNext', after]]) if (name) await expect(t.$(id)).toContainText(name); else await expect(t.$(id)).toBeHidden(); };
   if (t.phone) {
-    for (const [from, dx, to] of [['#neuralCv', -240, 'office'], ['#officeCv', -300, 'projects'], ['#board', 300, 'office'], ['#officeCv', 300, 'neural']]) { await t.swipe(from, dx); await t.on(to); }
+    await beside('', 'AI City');
+    for (const [from, dx, to] of [['#home', -240, 'office'], ['#officeCv', -300, 'projects'], ['#board', -300, 'neural'], ['#neuralCv', 300, 'projects'], ['#board', 300, 'office'], ['#officeCv', 300, 'home']]) { await t.swipe(from, dx); await t.on(to); }
     for (const [from, dx, to] of [['#tele', -240, 'office'], ['#nav', -240, 'projects'], ['#nav', 240, 'office']]) { await t.swipe(from, dx); await t.on(to); }
+    await beside('Home', 'Projects');
+    await t.press('#goNext'); await t.on('projects'); await beside('AI City', 'Neural map'); await t.press('#goPrev'); await t.on('office');
   } else {
-    for (const [key, to] of [['ArrowRight', 'office'], ['ArrowRight', 'projects'], ['ArrowRight', 'projects'], ['ArrowLeft', 'office'], ['ArrowLeft', 'neural']]) { await t.page.keyboard.press(key); await t.on(to); }
+    for (const [key, to] of [['ArrowRight', 'office'], ['ArrowRight', 'projects'], ['ArrowRight', 'neural'], ['ArrowRight', 'neural'], ['ArrowLeft', 'projects'], ['ArrowLeft', 'office'], ['ArrowLeft', 'home']]) { await t.page.keyboard.press(key); await t.on(to); }
   }
-  for (const page of ['projects', 'neural', 'office']) await t.go(page);
+  for (const page of ['projects', 'neural', 'home', 'office']) await t.go(page);
   await expect(t.$('#dots .on')).toHaveCount(1);
-  await t.press(t.$('#dots i').nth(2));
+  if (t.phone) await t.press(t.$('#dots i').nth(2)); else await t.go('projects');
   await t.on('projects');
   assert.match(t.page.url(), /#projects$/);
   if (!t.phone) { await t.page.keyboard.press('PageDown'); await expect.poll(() => t.page.evaluate(() => document.getElementById('board').scrollTop), { message: 'the keys scroll it, without a click on the page first' }).toBeGreaterThan(200); }
@@ -648,18 +653,18 @@ check('a swipe, the dots, the tabs and the arrow keys all lead from page to page
 check('a button leads to its page even if the browser forgets to glide there, unless a finger decides otherwise', { motion: true }, async t => {
   await t.no3D();
   await t.open('GitHub', '');
-  await t.on('neural');
+  await t.on('home');
   await t.page.evaluate(() => { const p = document.getElementById('pager'), real = p.scrollTo; p.scrollTo = function (to) { if (to.behavior !== 'smooth') real.call(this, to); }; });
   const seen = () => t.page.evaluate(() => { const p = document.getElementById('pager'); return Math.round(p.scrollLeft / p.clientWidth * 100) / 100; });
-  for (const [n, page] of [[2, 'projects'], [1, 'office'], [0, 'neural']]) { await t.go(page); assert.equal(await seen(), n, page + ' is the page you see'); }
+  for (const [n, page] of [[2, 'projects'], [1, 'office'], [0, 'home']]) { await t.go(page); assert.equal(await seen(), n, page + ' is the page you see'); }
   for (const type of ['touchstart', 'wheel']) {
     await t.page.evaluate(type => { document.querySelector('[data-goto="projects"]').click(); document.getElementById('pager').dispatchEvent(new Event(type)); }, type);
-    await t.on('neural'); assert.equal(await seen(), 0, 'nothing pulls it out of his hand');
+    await t.on('home'); assert.equal(await seen(), 0, 'nothing pulls it out of his hand');
   }
 });
 
 check('the priorities are the same everywhere: under your thumb, on the projects page and in their list', { board: MIXED }, async t => {
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   const lanes = Crew.triage(worldOf(MIXED));
   for (const id of ['review', 'running', 'ready']) {
     const chip = t.$(`#tri [data-tri="${id}"]`);
@@ -675,36 +680,116 @@ check('the priorities are the same everywhere: under your thumb, on the projects
   }
 });
 
-/* ---------- the office ---------- */
+/* ---------- home ---------- */
+check('the front screen shows only what matters most, and each thing opens in place', { board: MIXED, motion: true }, async t => {
+  await t.open('GitHub', '');
+  await t.on('home');
+  const w = worldOf(MIXED), rows = t.$('#homeList .prow'), names = list => Crew.priorities(w, Crew.robots(w), list).items.map(x => x.title), lit = () => t.$('#homeLists [aria-pressed=true]').getAttribute('data-hv'), titles = () => t.$('#homeList .prow b').allTextContents();
+  assert.ok(names('current').length >= 3 && names('current').length <= 5); assert.deepEqual(await titles(), names('current')); assert.equal(await lit(), 'current');
+  if (t.phone) for (const id of ['#tri', '#cmdForm', '#clock', '#hudLine', '#ctl', '#cityCtl']) await expect(t.$(id)).toBeHidden();      // calm
+  await expect(t.$('#homeLine')).toContainText('working');
+  // The three lists are the ones of the projects page.
+  for (const list of ['all', 'completed', 'current']) {
+    await t.press(`#homeLists [data-hv="${list}"]`); assert.equal(await lit(), list); assert.deepEqual(await titles(), names(list), list);
+    await expect(t.$(`#homeLists [data-hv="${list}"] b`)).toHaveText(await t.$(`#projLists [data-pv="${list}"] b`).textContent());
+    assert.equal(await t.$('#projLists [aria-pressed=true]').getAttribute('data-pv'), list, 'the projects page follows');
+  }
+  // One is open at a time, it stays open when the board is read again, and it closes again.
+  await t.press(rows.nth(0)); await expect(rows.nth(0)).toHaveAttribute('aria-expanded', 'true'); await expect(t.$('#homeList li.open .chips').last()).toBeVisible();
+  await t.press(rows.nth(1)); await expect(t.$('#homeList li.open')).toHaveCount(1); await expect(rows.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  await t.refresh(MIXED); await expect(rows.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  await t.press(rows.nth(1)); await expect(t.$('#homeList li.open')).toHaveCount(0);
+  // From there to the project itself, and to Jarvis.
+  const x = Crew.priorities(w, Crew.robots(w)).items.findIndex(x => x.kind === 'project'), item = Crew.priorities(w, Crew.robots(w)).items[x];
+  await t.press(rows.nth(x)); await sleep(900);      // it unfolds, and moves up if it would end below the dock
+  await t.press(t.$('#homeList li.open [data-about]')); await expect(t.$('#voice')).toBeVisible(); await expect(t.$('#vYou')).toHaveText('Tell me about ' + item.title); await expect(t.$('#vSays')).not.toBeEmpty(); await t.press('#vClose');
+  await t.press(t.$(`#homeList li.open [data-go="project:${item.id}"]`)); await t.on('projects'); await expect(t.card(item.id)).toBeInViewport();
+  await t.go('home'); await t.press('#homeMore'); await t.on('projects');
+  if (!t.phone) { await t.go('home'); await t.page.keyboard.press('Control+k'); await expect(t.$('#prompt')).toBeFocused(); }
+});
+
+/* ---------- the AI City ---------- */
+const OVERLAPS = require('./overlaps.cjs');
+check('the city lives: everybody walks about, no name covers another one or a button, and pan, pinch and turn work', { board: REAL, motion: true }, async t => {
+  await t.open('GitHub', '#office');
+  const city = (f, a) => t.page.evaluate(`((c, a) => (${f})(c, a))(Hud.scenes.city, ${JSON.stringify(a)})`), actors = () => city('c => c.actors()');
+  await expect.poll(() => city('c => c?.stats().frames > 5')).toBe(true);
+  assert.deepEqual(await t.$('#rlabels [data-place]').evaluateAll(l => l.map(b => b.dataset.place).sort()), Crew.PLACES.map(p => p.id).sort());
+  // For a few seconds, and in every shape of screen.
+  const before = await actors(), looks = async (when, n = 6) => { for (let i = 0; i < n; i++) { assert.deepEqual(await t.page.evaluate(`(() => { ${OVERLAPS} return overlaps(); })()`), [], when); await sleep(250); } };
+  await looks('at first', 14);
+  const after = await actors(); assert.ok(after.filter((a, i) => Math.hypot(a.x - before[i].x, a.z - before[i].z) > .3).length >= 3, 'hardly anybody moves');
+  const own = t.page.viewportSize(), drawn = async () => { const f = await city('c => c.stats().frames'); await expect.poll(() => city('c => c.stats().frames')).toBeGreaterThan(f + 2); };      // a computer without a graphics card takes its time
+  for (const [width, height] of t.phone ? [[320, 568], [360, 640], [430, 932], [844, 390], [768, 1024]] : [[900, 700], [1180, 820], [1920, 1080]]) { await t.page.setViewportSize({ width, height }); await sleep(400); await drawn(); await looks(`${width} x ${height}`); }
+  await t.page.setViewportSize(own); await sleep(400); await drawn();
+  // The buttons.
+  const view = () => city('c => c.view()');
+  await expect(t.$('#cityFit')).toBeDisabled();
+  await t.press('#cityIn'); await t.press('#cityIn'); await expect(t.$('#cityFit')).toBeEnabled(); assert.ok((await view()).zoom > 2.4); await looks('zoomed in');
+  await t.press('#cityTurn'); assert.ok((await view()).yaw > .4); await looks('turned');
+  await t.press('#cityFit'); await expect(t.$('#cityFit')).toBeDisabled();
+  if (t.phone) {
+    const cdp = await t.context.newCDPSession(t.page), touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) });
+    await touch('touchStart', [170, 420], [220, 420]); for (let i = 1; i <= 10; i++) await touch('touchMove', [170 - i * 7, 420 - i * 4], [220 + i * 7, 420 + i * 4]); await touch('touchEnd');
+    const v = await view(); assert.ok(v.zoom > 2.2, 'pinched to ' + v.zoom); assert.ok(Math.abs(v.yaw) > .15, 'twisted to ' + v.yaw); await looks('pinched');
+    await touch('touchStart', [200, 420]); for (let i = 1; i <= 10; i++) { await touch('touchMove', [200 + i * 12, 420]); await sleep(16); } await touch('touchEnd'); await cdp.detach();
+    const moved = await view(); assert.ok(Math.hypot(moved.x - v.x, moved.z - v.z) > .5, 'one finger moves it'); await t.on('office');      // zoomed in, a swipe is no page turn
+  } else {
+    await t.page.mouse.move(700, 500); await t.page.mouse.wheel(0, -500); await expect.poll(async () => (await view()).zoom).toBeGreaterThan(1.3);
+    const v = await view(); await t.page.mouse.down({ button: 'right' }); await t.page.mouse.move(800, 520, { steps: 6 }); await t.page.mouse.up({ button: 'right' }); assert.ok(Math.abs((await view()).yaw - v.yaw) > .3, 'the right button turns it');
+  }
+  await t.press('#cityFit');
+});
+
+check('tapping somebody who walks, or a building, looks closer at it, says what is going on there, and lets you ask', { board: REAL, motion: true }, async t => {
+  await t.open('GitHub', '#office');
+  await expect.poll(() => t.page.evaluate(() => Hud.scenes.city?.stats().frames > 5)).toBe(true);
+  // Right on the little figure itself. It is on its way, so where it is and the tap go together.
+  const id = await t.page.evaluate(() => { const free = document.elementFromPoint.bind(document), all = Hud.scenes.city.actors().filter(a => !a.inside && a.at && free(...a.at)?.id === 'officeCv'), a = all.find(a => all.every(b => a === b || Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]) > 26)) || all[0]; if (!a) return null; const c = document.getElementById('officeCv'), more = { pointerId: 5, pointerType: 'touch', isPrimary: true, bubbles: true, clientX: a.at[0], clientY: a.at[1], button: 0 }; c.dispatchEvent(new PointerEvent('pointerdown', more)); c.dispatchEvent(new PointerEvent('pointerup', more)); return a.id; });
+  assert.ok(id, 'nobody is out in the open');
+  const who = Crew.robots(worldOf(REAL)).find(r => r.id === id); await expect(t.$('#shTitle')).toHaveText(who.name); await expect(t.$('#shBody .where')).not.toBeEmpty(); await expect(t.$('#rlabels .rlabel:visible')).toHaveCount(1);      // only the one it is about
+  await t.$('#shText').fill('what are you working on?'); await t.press('#shAsk [type=submit]'); await expect(t.$('#shBody .log p')).toHaveCount(2);
+  await CLOSED(t);
+  const places = Crew.city(Crew.robots(worldOf(REAL)), worldOf(REAL).projects).places.filter(p => !p.office);
+  for (const p of places) {
+    await t.page.evaluate(id => document.querySelector(`#rlabels [data-place="${id}"]`).click(), p.id);
+    await expect(t.$('#shTitle')).toHaveText(p.label); await expect(t.$('#shSub')).toHaveText(p.line); await unfold(t);
+    for (const x of p.projects) await expect(t.$(`#shBody [data-go="project:${x.id}"]`).first()).toBeVisible();
+    await expect(t.$('#shText')).toHaveAttribute('placeholder', 'Ask ' + (p.robots[0]?.name || 'Jarvis'));
+    await CLOSED(t);
+  }
+  await t.$('#home').evaluate(() => Hud.respond('open the code lab', { robot: () => '', asked() {}, says() {} })); await expect(t.$('#shTitle')).toHaveText('CODE LAB');      // Jarvis knows the way too
+});
+
 const POSTED = { ...REAL, agents: [...(REAL.agents || []).filter(a => !['quant', 'sermon-builder'].includes(a.id)),
   { id: 'quant', name: 'Quant', status: 'working', now: 'Backtesting the spread model', review: '', updated: '2026-12-20' }, { id: 'sermon-builder', status: 'review', review: 'Pick one of three outlines', updated: '2026-12-20' }] };
-const office = async (t, board) => {
+const inTown = async (t, board) => {
   for (const r of Crew.robots(worldOf(board))) {
     const label = t.$(`#rlabels [data-robot="${r.id}"]`);
     await expect(label).toHaveAttribute('data-state', r.state);
     await expect(label).toContainText(r.short);
   }
 };
-check('every AI has a robot in the office that does what the board says, also when that changes', { board: REAL }, async t => {
+check('every AI walks around in the city and does what the board says, also when that changes', { board: REAL }, async t => {
   await t.open('GitHub', '#office');
   await t.on('office');
   await expect(t.$('#office')).not.toHaveClass(/flat/);
   await expect(t.$('#rlabels [data-robot]')).toHaveCount(10);
-  await office(t, REAL);
+  await inTown(t, REAL);
   const count = board => { const r = Crew.robots(worldOf(board)), n = s => r.filter(x => x.state === s).length; return [n('working'), n('standby')]; };
   await expect(t.$('#teamLine')).toContainText(count(REAL)[0] + ' working');
   await t.refresh(POSTED);
-  await office(t, POSTED);
+  await inTown(t, POSTED);
   assert.equal(count(POSTED)[0], count(REAL)[0] + 1);
   await expect(t.$('#teamLine')).toContainText(count(POSTED)[0] + ' working');
 });
 
-// The sign on the wall of an office leads to everybody in it, and to somebody to ask. The same without 3D.
-check('the ChatGPT, the Claude and the Grok office show who sits there and what each of them works on', { board: POSTED }, async t => {
+// The sign on a headquarters leads to everybody who belongs there, and to somebody to ask. The same without 3D.
+check('ChatGPT, Claude and Grok HQ show who belongs there and what each of them works on', { board: POSTED }, async t => {
   await t.open('GitHub', '#office');
   const list = Crew.offices(Crew.robots(worldOf(POSTED))), sign = id => t.$(`#rlabels [data-office="${id}"]`);
   await expect(t.$('#rlabels [data-office]')).toHaveCount(3);
-  assert.deepEqual(list.map(o => o.label), ['CHATGPT OFFICE', 'CLAUDE OFFICE', 'GROK OFFICE']);
+  assert.deepEqual(list.map(o => o.label), ['CHATGPT HQ', 'CLAUDE HQ', 'GROK HQ']);
   for (const o of list) {
     await expect(sign(o.id)).toContainText(o.label); await expect(sign(o.id)).toContainText(o.line);
     await t.press(`#rlabels [data-office="${o.id}"]`);
@@ -719,7 +804,7 @@ check('the ChatGPT, the Claude and the Grok office show who sits there and what 
   await expect(t.$('#shBody .log p').first()).toHaveText('what are you working on?');
   await expect(t.$('#shBody .log p')).toHaveCount(2);
   await t.press('#shBody [data-go="robot:quant"]');
-  await expect(t.$('#shTitle')).toHaveText('Quant'); await expect(t.$('#shSub')).toContainText('Claude Office');
+  await expect(t.$('#shTitle')).toHaveText('Quant'); await expect(t.$('#shSub')).toContainText('Claude HQ');
   await CLOSED(t);
 });
 
@@ -886,7 +971,7 @@ check('a phone\u2019s keyboard never covers the box you type in', { only: 'phone
     window.keyboard = (height, pushed = 0) => { eye.height = innerHeight - height; eye.offsetTop = pushed; eye.dispatchEvent(new Event('resize')); };
   });
   await talksWith(t, { blocked: true });
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   const inSight = async (what, top, bottom) => {
     const box = await t.$(what).boundingBox(); assert.ok(box && box.y >= top && box.y + box.height <= bottom, `${what} is at ${JSON.stringify(box)}, and only ${top} to ${bottom} can be seen`);
   };
@@ -913,7 +998,7 @@ check('a phone\u2019s keyboard never covers the box you type in', { only: 'phone
 });
 
 check('the command bar answers right there, takes orders, and hands the rest to an assistant', async t => {
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   const ask = async text => { await t.$('#prompt').fill(text); await t.$('#prompt').press('Enter'); await expect(t.$('#reply')).not.toHaveText('\u2026'); };
   await ask('what is blocked?');
   await expect(t.$('#reply')).toContainText('Band & "friends"');
@@ -930,6 +1015,8 @@ check('the command bar answers right there, takes orders, and hands the rest to 
   await t.saved(s => s.lists.daily.some(i => /milk/i.test(i.t) && i.done));
   await ask('show me the office');
   await t.on('office');
+  await expect(t.$('#prompt')).toBeVisible({ visible: !t.phone });      // on a phone the city has the screen to itself, and Jarvis is one tap away
+  await t.go('neural');
   await ask('open the garden project');
   await t.on('projects');
   await expect(t.card('garden')).toBeInViewport();
@@ -956,7 +1043,7 @@ check('the command bar answers right there, takes orders, and hands the rest to 
 check('with your own AI key he answers anything, and the key goes nowhere but to its company', { trouble: /status of 401/ }, async t => {
   await talksWith(t);
   t.world.ai = 'Two and two is four. Quite elementary.';
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   const ask = async text => { await t.$('#prompt').fill(text); await t.$('#prompt').press('Enter'); };
   const settings = async () => { if (t.phone) await t.press('#navSystems'); await t.press('#openSettings'); await expect(t.$('#shTitle')).toHaveText('SETTINGS'); };
   await ask('Tell me a joke about penguins');
@@ -1010,7 +1097,7 @@ check('with your own AI key he answers anything, and the key goes nowhere but to
 
 check('without 3D graphics everything is still there, as plain buttons', { board: REAL }, async t => {
   await t.no3D();
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   await t.press('#dlabels [data-domain="real-estate"]');
   await expect(t.$('#shTitle')).toHaveText('REAL ESTATE');
   await CLOSED(t);
@@ -1626,8 +1713,8 @@ const evilFree = async t => {
     .map(s => s.querySelectorAll('img, script, [onerror], [onmouseover], a[href]:not([href^="https://"]):not([href^="#"])').length)]);
   assert.deepEqual(found, [undefined, 0, 0, 0, 0]);
 };
-check('text from the board is only ever shown as text on the front screen, in the office and in every answer', { board: EVIL_BOARD, saved: { ...copy(EVIL_STATE), panel: { open: false, tab: 'grok', full: false } } }, async t => {
-  await t.open('GitHub', '');
+check('text from the board is only ever shown as text on the front screen, in the city and in every answer', { board: EVIL_BOARD, saved: { ...copy(EVIL_STATE), panel: { open: false, tab: 'grok', full: false } } }, async t => {
+  await t.open('GitHub', '#neural');
   const labels = t.$('#dlabels [data-domain]');
   await expect(labels).toHaveCount(6);
   for (const id of await labels.evaluateAll(list => list.map(b => b.dataset.domain))) {
@@ -1649,6 +1736,7 @@ check('text from the board is only ever shown as text on the front screen, in th
     await evilFree(t);
   }
   await t.press('#shClose');
+  await t.go('neural');
   for (const question of [EVIL, 'brief me', 'what needs my review?', 'what is quant doing?', 'read my emails', 'what is on my list?', 'what is running?', 'tell me about ' + EVIL]) {
     await t.$('#prompt').fill(question);
     await t.$('#prompt').press('Enter');
@@ -1717,11 +1805,12 @@ check('nothing sticks out sideways on a narrow phone', { board: REAL, only: 'pho
     assert.deepEqual(out.slice(0, 5), [], when);
   };
   await fits('at first');
-  for (const page of ['neural', 'office']) {
+  for (const page of ['home', 'neural', 'office']) {
     await t.go(page);
+    if (page === 'home') { await t.press(t.$('#homeList [data-fold]').first()); }
     await fits('on the page ' + page);
   }
-  for (const [what, open] of [['a domain', { type: 'domain', id: 'game-forge' }], ['a robot', { type: 'robot', id: 'claude' }], ['the priorities', { type: 'triage', id: 'running' }], ['the settings', { type: 'settings' }]]) {
+  for (const [what, open] of [['a domain', { type: 'domain', id: 'game-forge' }], ['a robot', { type: 'robot', id: 'claude' }], ['a building', { type: 'place', id: 'game-studio' }], ['the priorities', { type: 'triage', id: 'running' }], ['the settings', { type: 'settings' }]]) {
     await t.page.evaluate(what => Hud.act(what), open);
     await fits('with ' + what + ' open');
   }
@@ -1729,6 +1818,7 @@ check('nothing sticks out sideways on a narrow phone', { board: REAL, only: 'pho
   await t.press('#navSystems');
   await fits('with the systems open');
   await t.press('#sysClose');
+  await t.go('neural');
   await t.$('#prompt').fill('brief me');
   await t.$('#prompt').press('Enter');
   await fits('with an answer');

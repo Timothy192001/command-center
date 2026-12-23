@@ -1,15 +1,20 @@
 # Command Center
 
-A personal "Jarvis" for your phone and computer. Swipe between three screens:
+A personal "Jarvis" for your phone and computer. Swipe between four screens:
 
-1. **Neural front screen.** Your work as a living 3D constellation. Six glowing domains (Game Forge, Real Estate, Trading Desk,
-   Memory Cortex, Content Studio and Comm) float in it; tap one to see its live tasks and projects. Drag to look around, flick
-   to change page, or use **PAN**, **PAUSE** and **REVERSE**. The green **SYSTEMS** panel says what is live, on call or on standby.
-2. **AI office.** Three real-looking offices in 3D, the **ChatGPT**, the **Claude** and the **Grok office**, where your AIs sit at
-   desks with a monitor and a keyboard: typing away when they work, a beacon when one needs you, calm on standby. Tap the sign
-   on the wall to see what everybody in that office is working on, or tap one of them, and ask.
+1. **Home.** Calm on purpose: a greeting, **Current / All / Completed**, and the three to five things that matter most, each with
+   its state and how far it is. Tap one to open it in place: what comes next, what holds it up, who works on it, and *Ask Jarvis*.
+   Next to the dots at the bottom it says what a swipe leads to.
+2. **AI City.** A tiny living city in 3D. Your AIs walk along its pavements and over its crossings, chat on the plaza, sit on the
+   benches, and go into the **Game Studio**, the **Content Studio**, the **Real Estate Hub** or the **Code Lab** when there is
+   work for them there. **Claude HQ**, **ChatGPT HQ** and **Grok HQ** are their homes. Tap anybody or any building, and ask.
 3. **Projects.** What needs you first, your brief, the shared projects board (what you worked on in the last 4 days, with buttons
    for all and for completed projects), the task queues of your assistants, the weather, checklists and priority emails.
+4. **Neural map.** Your work as a living 3D constellation. Six glowing domains (Game Forge, Real Estate, Trading Desk,
+   Memory Cortex, Content Studio and Comm) float in it; tap one to see its live tasks and projects. Drag to look around, flick
+   to change page, or use **PAN**, **PAUSE** and **REVERSE**.
+
+The green **SYSTEMS** panel says what is live, on call or on standby.
 
 And everywhere: **Jarvis**, who listens and answers out loud in a British accent.
 
@@ -45,8 +50,8 @@ It keeps working offline with the last board it saw, and picks up new versions b
 
 Tap the round microphone button (or **JARVIS VOICE**), and ask. He answers from your live board, queues, lists, emails and weather,
 without any key: *"What needs my review?"*, *"What is Claude working on?"*, *"Brief me"*, *"What's the weather tomorrow?"*,
-*"Add call the lender to my list"*, *"Show me the office"*. The same questions work in the command bar at the bottom and, for
-one AI, in its robot's **Ask** box. On a keyboard, **Ctrl+J** talks and **Ctrl+K** jumps to the command bar (⌘ on a Mac).
+*"Add call the lender to my list"*, *"Open the city"*, *"Who is at the Game Studio?"*. The same questions work in the command bar (on a phone it is on
+the projects page and the neural map) and, for one AI, in its robot's **Ask** box. On a keyboard, **Ctrl+J** talks and **Ctrl+K** jumps to the command bar (⌘ on a Mac).
 
 How you talk to him depends on what the device allows a web page to do:
 
@@ -79,23 +84,34 @@ In a browser, other sites at the same web address (your own other GitHub pages) 
 - *The weather* needs a place: your location if you allow it, otherwise the city your internet connection seems to be in, asked from
   [GeoJS](https://www.geojs.io) or, if that does not answer, [ipapi](https://ipapi.co).
 
-## The AI office
+## The AI City
 
-What each robot does comes from `projects.json`: its own entry under `agents`, its task queue, and the projects it owns. An AI
-that has posted nothing is simply on standby, nothing is made up. To bring a desk to life, tap its robot, press **Copy status
-instructions**, and paste them to that AI. From then on it posts its own status to the shared board.
+What everybody there does comes from `projects.json`: each AI's own entry under `agents`, its task queue, and the projects it owns.
+Nothing is made up. The bubble over somebody's head is the real job they are on; "Next:" is what waits in their queue; an AI that
+has posted nothing strolls around and says it is on standby. An AI with several jobs running is there up to three times. To bring
+one to life, tap it, press **Copy status instructions**, and paste them to that AI. From then on it posts its own status.
 
-Who sits where:
+- **Move:** one finger. **Zoom, turn and tilt:** two fingers. **Closer:** double tap. The buttons at the top do the same, and the
+  last one shows the whole city again. With a mouse: drag, wheel, and the right button (or Shift) to turn.
+- **Next page:** a quick flick to the side while the whole city is in view, or anywhere on the bar at the bottom.
+- **Colours:** orange is Claude, green is ChatGPT, blue is Grok. A yellow bubble needs you, and whoever only waits for you stands on the plaza.
 
-| Office | Leads it | Also there |
+| Headquarters | Leads it | Also there |
 |---|---|---|
-| ChatGPT | ChatGPT / Codex | Sermon Builder, AI Study Coach |
-| Claude | Claude Max | Quant, Trade Research |
-| Grok | Jarvis (Grok) | Real Estate Leads, Marketplace Flipper, Kalshi Forecaster |
+| ChatGPT HQ | ChatGPT / Codex | Sermon Builder, AI Study Coach |
+| Claude HQ | Claude Max | Quant, Trade Research |
+| Grok HQ | Jarvis (Grok) | Real Estate Leads, Marketplace Flipper, Kalshi Forecaster |
 
-To move a desk, give that AI an entry under `agents` in `projects.json` with `"office"`: `"chatgpt"`, `"claude"` or `"grok"`.
-Without it, `"runsOn"` decides, and without that the table above. You can also just ask: *"open the Claude office"* or *"who is
-in the Grok office?"*
+| Place | Projects that belong there |
+|---|---|
+| Game Studio | the domain `game-forge` |
+| Content Studio | the domain `content-studio`, unless the name says it is an app, a website or a tool |
+| Real Estate Hub | the domain `real-estate` |
+| Code Lab | everything else |
+
+To move an AI to another headquarters, give it an entry under `agents` in `projects.json` with `"office"`: `"chatgpt"`, `"claude"`
+or `"grok"`. Without it, `"runsOn"` decides, and without that the table above. You can also just ask: *"open Claude HQ"* or
+*"who is in the Grok HQ?"*
 
 ## Desktop app
 
@@ -152,8 +168,8 @@ This repository is public, so everything in `projects.json` can be read by anyon
 ## How it's built
 
 - `index.html`, `app.css`: the page and its looks, shared by both versions
-- `hud.js`: the three screens, the panels and sheets around them, and the conversation with Jarvis and the robots
-- `neural.js`, `office.js`: the constellation and the office, drawn with [Three.js](https://threejs.org) (`three.min.js`). `orb.js`: Jarvis himself, drawn with plain WebGL
+- `hud.js`: the four screens, the panels and sheets around them, and the conversation with Jarvis and the robots
+- `city.js`, `neural.js`: the AI City (its map, who walks where, and the picture) and the constellation, drawn with [Three.js](https://threejs.org) (`three.min.js`). `orb.js`: Jarvis himself, drawn with plain WebGL
 - `jarvis.js`: what Jarvis and the robots answer, worked out from the dashboard
 - `voice.js`: hearing and speaking. `ai.js`: the optional key for open questions
 - `app.js`: the projects page and everything it keeps up to date
@@ -174,7 +190,7 @@ that project is instead.
 | Command | What it checks |
 |---|---|
 | `node tests/validate.mjs` | The project board, page, icons, paths and desktop bridge. Runs before every publish. |
-| `node --test tests/*.test.mjs` | The rules of the board, the robots and the office, what Jarvis understands and answers, and the voice and key code. Runs before every publish. |
+| `node --test tests/*.test.mjs` | The rules of the board, the robots and the city, what Jarvis understands and answers, and the voice and key code. Runs before every publish. |
 | `node tests/smoke.cjs` | The whole app in a real browser, phone and desktop sizes (needs [Playwright](https://playwright.dev)). |
 | `node tests/desktop.cjs` | The desktop app (run `npm ci` in `desktop/` first; needs Playwright). |
 | `xvfb-run -a -s "-screen 0 1500x1100x24" node tests/webkit.cjs` | The page in WebKit, the engine of every browser on an iPhone (Linux only; needs the package `webkit2gtk-driver`). |
