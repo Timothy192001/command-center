@@ -1,6 +1,6 @@
-// The three screens (home with the neural map, projects, the AI City), everything around them (telemetry, systems, dock, sheets)
+// The four screens (home, where you talk to Jarvis, the neural map, projects, the AI City), everything around them (telemetry, systems, dock, sheets)
 // and the conversation with Jarvis and the robots. What there is to show comes from app.js, what is said
-// from jarvis.js, and hearing and speaking from voice.js. The 3D is in neural.js, city.js and orb.js;
+// from jarvis.js, and hearing and speaking from voice.js. The 3D is in orb.js, neural.js, city.js and office.js;
 // on a device without 3D the same things are there as plain buttons.
 'use strict';      // also keeps the functions in here to themselves
 // On a slow connection the worker of the version before this one may hand out its old copy of app.js, board.js or web.js, and with
@@ -23,12 +23,12 @@ const put = (el, text) => { if (el.textContent !== text) el.textContent = text; 
 const drawn = new WeakMap();
 function draw(el, html) { if (drawn.get(el) !== html) { drawn.set(el, html); el.innerHTML = html; } }
 
-/* ---------- the three pages ----------
+/* ---------- the four pages ----------
    The browser does the swiping. A page that is not on screen is out of reach, and its 3D stands still. */
-const PAGES = ['home', 'projects', 'office'], TITLES = { home: 'Home', projects: 'Projects', office: 'AI City' }, pageOf = id => document.querySelector(`.page[data-page="${id}"]`);
+const PAGES = ['home', 'neural', 'projects', 'office'], TITLES = { home: 'Home', neural: 'Neural Map', projects: 'Projects', office: 'AI City' }, pageOf = id => document.querySelector(`.page[data-page="${id}"]`);
 let page = 'home', gliding = false, restT, restX;      // gliding: a button leads to `page`, and the strip is on its way there
 function mark(id) {
-  page = id; main.dataset.page = id;
+  const left = page === 'home' && id !== 'home'; page = id; main.dataset.page = id; if (left) leave();
   for (const b of document.querySelectorAll('[data-goto]')) if (b.dataset.goto === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   [...$('dots').children].forEach((d, i) => d.classList.toggle('on', PAGES[i] === id));
   // What a swipe to either side leads to, next to the dots.
@@ -44,7 +44,7 @@ function settle() {
   }
   gliding = false; const at = under(); if (at !== page) mark(at); if ('onscrollsnapchange' in pager) near(PAGES.indexOf(page));
   for (const id of PAGES) pageOf(id).inert = id !== page;
-  const hash = page === 'home' ? '' : '#' + page;      // the neural map used to be a page of its own, and #neural in an old bookmark leads home
+  const hash = page === 'home' ? '' : '#' + page;
   if (document.getElementById(location.hash.slice(1))?.closest('.page') !== pageOf(page)) history.replaceState(null, '', hash || location.pathname + location.search);
   engines();
 }
@@ -77,7 +77,7 @@ pager.addEventListener('scroll', () => {
 }, { passive: true });
 $('dots').innerHTML = PAGES.map(id => `<i data-goto="${id}"></i>`).join('');
 document.addEventListener('click', e => { const b = e.target.closest('[data-goto]'); if (b) goto(b.dataset.goto); });
-addEventListener('hashchange', () => { const p = location.hash === '#neural' ? 'home' : document.getElementById(location.hash.slice(1))?.closest('.page')?.dataset.page; if (p && p !== page) goto(p); });
+addEventListener('hashchange', () => { const p = document.getElementById(location.hash.slice(1))?.closest('.page')?.dataset.page; if (p && p !== page) goto(p); });
 
 // The header and the dock lie on top of the pages, so a swipe that starts there has to be passed on.
 for (const el of [$('tele'), $('dock')]) {
@@ -93,37 +93,69 @@ for (const el of [$('tele'), $('dock')]) {
 }
 
 /* ---------- 3D ---------- */
-let neural, city, orb;      // undefined: not started yet. null: not possible here
+let neural, city, office, orb;      // undefined: not started yet. null: not possible here
 const make = f => { try { return window.THREE ? f() || null : null; } catch (e) { console.warn(e); return null; } };
 function engines() {
-  if (page === 'home') startNeural();
-  if (page === 'office') startCity();
+  if (page === 'home') setTimeout(startOrb);      // a moment later: first the microphone has to open, within the tap that led here
+  if (page === 'neural') startNeural();
+  if (page === 'office') startTown();
   const awake = !document.hidden && !document.body.classList.contains('pfull');
-  neural?.run(awake && page === 'home'); if (awake && page === 'home') gauges();
-  city?.run(awake && page === 'office' && !voiceBox.open);
-  orb?.run(awake && voiceBox.open);
+  neural?.run(awake && page === 'neural'); if (awake && page === 'neural') gauges();
+  city?.run(awake && page === 'office' && town === 'city'); office?.run(awake && page === 'office' && town === 'office');
+  orb?.run(awake && page === 'home');
+}
+function startOrb() {
+  if (orb !== undefined) return;
+  orb = make(() => Orb.mount($('orbCv'), { reduce: STILL })); if (!orb) $('vOrb').classList.add('flat');
+  engines(); mooded();
 }
 function startNeural() {
   if (neural !== undefined) return;
   neural = make(() => Neural.mount($('neuralCv'), { labels: $('dlabels'), onOpen: openDomain, onFlick: step, onChange: motion, reduce: STILL }));
-  if (!neural) pageOf('home').classList.add('flat');
+  if (!neural) pageOf('neural').classList.add('flat');
   frame(); scenes();
 }
 function startCity() {
   if (city !== undefined) return;
   city = make(() => City.mount($('officeCv'), { labels: $('rlabels'), onPick: openRobot, onOffice: openOffice, onPlace: openPlace, onFlick: step, onView: moved => { $('cityFit').disabled = !moved; }, reduce: STILL }));
-  if (!city) { pageOf('office').classList.add('flat'); $('cityCtl').hidden = true; }
-  frame(); scenes(); systems();
+  if (!city) $('cityTown').classList.add('flat');
+  showTown(); frame(); scenes(); systems();
 }
+/* The city page shows the city or the small office, one at a time. Each is built once, when it is first asked for, and keeps its own
+   canvas. The one you don't see stands still, so going back and forth never makes another WebGL context. */
+let town = 'city';
+const scene = () => town === 'office' ? office : city;
+function startOffice() {
+  if (office !== undefined) return;
+  office = make(() => Office.mount($('deskCv'), { labels: $('desks'), onPick: openRobot, onOffice: openOffice, reduce: STILL }));
+  if (!office) $('deskTown').classList.add('flat');
+  frame(); scenes();
+}
+const startTown = () => town === 'office' ? startOffice() : startCity();
+function showTown() {
+  for (const b of $('townView').children) b.setAttribute('aria-pressed', b.dataset.town === town);
+  $('cityTown').inert = town !== 'city'; $('deskTown').inert = town !== 'office';
+  $('cityCtl').hidden = town !== 'city' || city === null;
+}
+function setTown(to) {
+  if (to === town) return;
+  scene()?.focus(null); if (TALKS(shown)) closeSheet();
+  town = S().hud.town = to; App.save(); showTown(); startTown(); engines();
+}
+$('townView').addEventListener('click', e => { const b = e.target.closest('[data-town]'); if (b) setTown(b.dataset.town); });
 // What the scenes show. Without 3D: the same names, in a list.
 function scenes() {
   const { domains, robots, projects } = App.world();
   if (neural) neural.set(domains);
   else if (neural === null) draw($('dlabels'), domains.map(d => `<button type="button" class="dlabel" data-domain="${d.id}" data-go="domain:${d.id}" style="--c:${d.color}"><b>${d.label}</b><small>${esc(d.sub)}</small><em>${esc(gist(d))}</em></button>`).join(''));
-  const town = Crew.city(robots, projects);
-  if (city) city.set(town);
-  else if (city === null) draw($('rlabels'), town.places.map(o => `<button type="button" class="olabel" data-place="${o.id}"${o.office ? ` data-office="${o.office}"` : ''} data-go="${o.office ? 'office:' + o.office : 'place:' + o.id}" style="--c:${o.color}"><b>${o.label}</b><small>${o.line}</small></button>` + (o.office ? o.robots.map(r => `<button type="button" class="rlabel" data-robot="${esc(r.id)}" data-state="${r.state}" data-go="robot:${esc(r.id)}" style="--c:${o.color}"><b>${esc(r.name)}</b><small>${STATE[r.state]}</small><em>${esc(r.line)}</em></button>`).join('') : '')).join(''));
+  const map = Crew.city(robots, projects), rooms = Crew.offices(robots).map(o => ({ ...o, name: roomName(o.name), label: roomName(o.label) }));
+  if (office) office.set(robots, rooms);
+  else if (office === null) draw($('desks'), rooms.map(o => `<button type="button" class="olabel" data-office="${o.id}" data-go="office:${o.id}" style="--c:${o.color}"><b>${o.label}</b><small>${o.line}</small></button>` + o.robots.map(r => robotTile(r, o.color)).join('')).join(''));
+  if (city) city.set(map);
+  else if (city === null) draw($('rlabels'), map.places.map(o => `<button type="button" class="olabel" data-place="${o.id}"${o.office ? ` data-office="${o.office}"` : ''} data-go="${o.office ? 'office:' + o.office : 'place:' + o.id}" style="--c:${o.color}"><b>${o.label}</b><small>${o.line}</small></button>` + (o.office ? o.robots.map(r => robotTile(r, o.color)).join('') : '')).join(''));
 }
+const robotTile = (r, color) => `<button type="button" class="rlabel" data-robot="${esc(r.id)}" data-state="${r.state}" data-go="robot:${esc(r.id)}" style="--c:${color}"><b>${esc(r.name)}</b><small>${STATE[r.state]}</small><em>${esc(r.line)}</em></button>`;
+const roomName = name => name.replace(/HQ$/, q => name === name.toUpperCase() ? 'OFFICE' : 'Office');      // in the small office it is a room, not a building
 function gist(d) {
   const n = d.projects.filter(Board.VIEWS.current).length;
   return d.live ? plural(d.live, 'job') + ' running now' : d.review ? plural(d.review, 'thing') + ' to review' : n ? plural(n, 'project') : d.waiting ? d.waiting + ' waiting' : d.projects.length ? Crew.QUIET.toLowerCase() : 'nothing posted yet';
@@ -137,7 +169,7 @@ function frame() {
   }
   const strip = main.clientHeight > 620 ? 24 : 0;      // the instruments in the corners keep a strip of their own, where there is room for one
   $('hudfx').style.inset = `${box.top + 4}px ${box.right + 8}px ${$('dock').offsetHeight - 12}px 8px`; $('hudfx').classList.toggle('slim', !strip);
-  neural?.inset({ ...box, top: box.top + strip, bottom: box.bottom + strip }); city?.inset(box);
+  neural?.inset({ ...box, top: box.top + strip, bottom: box.bottom + strip }); city?.inset(box); office?.inset(box);
 }
 for (const id of ['tele', 'dock']) new ResizeObserver(() => {
   if (document.body.classList.contains('typing')) return;
@@ -149,7 +181,7 @@ new ResizeObserver(() => {
   if (was && (was >= 900) !== wide()) drawer(wide() && S().hud.systems !== false, false);
   if (w !== was) pager.scrollTo({ left: pageOf(page).offsetLeft, behavior: 'instant' });
   if (w !== was) invite();
-  was = w; frame(); neural?.resize(); city?.resize();
+  was = w; frame(); neural?.resize(); city?.resize(); office?.resize(); orb?.resize();
 }).observe(main);
 document.addEventListener('visibilitychange', engines);
 
@@ -171,7 +203,7 @@ const two = n => String(n).padStart(2, '0'), WORDS = { listening: 'LISTENING', t
 let touched = Date.now(), sending = false;
 const mood = () => sending && voice.state === 'idle' ? 'thinking' : voice.state;
 function word() {
-  const m = mood(), rest = m === 'idle' && (Date.now() - touched > 90e3 || (!STILL && !!neural?.state().paused));
+  const m = mood(), rest = m === 'idle' && (Date.now() - touched > 90e3 || (!STILL && page === 'neural' && !!neural?.state().paused));
   put($('hudWord'), WORDS[m] || (rest ? 'IDLE' : 'STANDING BY'));
   $('hudState').dataset.mood = rest ? 'rest' : m;
 }
@@ -179,7 +211,7 @@ for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { to
 // The instruments around the neural map: which way it faces, how close it is, how fast it is drawn, and where the board came from.
 let gaugeT;
 function gauges() {
-  clearTimeout(gaugeT); const awake = page === 'home' && !document.hidden; if (!awake) return;
+  clearTimeout(gaugeT); const awake = page === 'neural' && !document.hidden; if (!awake) return;
   const g = neural?.gauges(), { board } = App.about();
   if (g) { put($('gAz'), String(g.az).padStart(3, '0') + '\u00b0'); put($('gEl'), (g.el < 0 ? '\u2212' : '+') + String(Math.abs(g.el)).padStart(2, '0') + '\u00b0'); put($('gZoom'), g.zoom.toFixed(1) + '\u00d7'); put($('gFps'), g.running ? String(g.fps) : '--'); put($('gNodes'), String(g.nodes)); }
   put($('gBoard'), board.from === 'GitHub' && !board.problem ? 'LIVE' : board.from ? 'SAVED COPY' : 'LOADING');
@@ -190,7 +222,7 @@ function clock() {
   put($('clock'), [h, d.getMinutes(), d.getSeconds()].map(two).join(':'));
   put($('date'), [d.toLocaleDateString('en-US', { weekday: 'short' }), d.getDate(), d.toLocaleDateString('en-US', { month: 'short' })].join(' ').toUpperCase());
   const hello = (h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening') + (S().voice.name ? ', ' + S().voice.name : '');
-  put($('hello'), hello);
+  put($('hello'), hello); put($('vHello'), hello);
   word();
   setTimeout(clock, 1000 - Date.now() % 1000);
 }
@@ -316,7 +348,7 @@ function closeSheet() {
 sheet.addEventListener('close', () => {
   const s = shown; shown = null; sheet.style.transform = ''; main.classList.remove('beside');
   if (TALKS(s) && !s.left) ended(); else showing = false;
-  if (s?.kind === 'robot' || s?.kind === 'office' || s?.kind === 'place') city?.focus(null);
+  if (s?.kind === 'robot' || s?.kind === 'office' || s?.kind === 'place') scene()?.focus(null);
   if (s?.kind === 'domain') neural?.focus(null);
   // This comes a moment later. Whoever is typing somewhere else by then is left alone.
   const at = document.activeElement; if (opener?.isConnected && !opener.closest('[inert]') && (!at || at === document.body || sheet.contains(at))) opener.focus({ preventScroll: true });
@@ -350,7 +382,7 @@ const meter = (name, n) => `<div class="meter"><span>${esc(name)}</span><div cla
 
 function openDomain(id) {
   if (!domainOf(id)) return;
-  closeVoice(); if (page === 'home') neural?.focus(id);
+  closeVoice(); if (page === 'neural') neural?.focus(id);
   openSheet({ kind: 'domain', id, draw() {
     const { domains, robots, projects } = App.world(), d = domains.find(x => x.id === id), s = S(), being = st => d.tasks.filter(t => t.status === st);
     const today = s.lists.daily.filter(i => !i.done), order = { h: 0, m: 1, l: 2 }, mail = [...s.emails].sort((a, b) => order[a.p] - order[b.p]);
@@ -373,11 +405,11 @@ function openDomain(id) {
 // One of the three headquarters: who belongs there and what each of them is working on. A question goes to the one who leads it.
 function openOffice(id) {
   const find = () => Crew.offices(App.world().robots).find(o => o.id === id), first = find(); if (!first) return;
-  closeVoice(); if (page === 'office') city?.focus('office:' + id);
+  closeVoice(); if (page === 'office') scene()?.focus('office:' + id);
   const lead = first.robots[0];
   openSheet({ kind: 'office', id, who: lead.id, ask: lead.name, draw() {
     const o = find(); if (!o) return { title: first.name, html: '' };
-    return { title: o.label, sub: `${plural(o.robots.length, 'AI')} \u00b7 ${o.line}`, color: o.color, html: `
+    return { title: page === 'office' && town === 'office' ? roomName(o.label) : o.label, sub: `${plural(o.robots.length, 'AI')} \u00b7 ${o.line}`, color: o.color, html: `
       ${o.robots.map(r => `<button type="button" class="item desk" data-go="robot:${esc(r.id)}" data-state="${r.state}" style="--c:${r.color}"><i></i><b>${esc(r.name)}</b><em>${STATE[r.state]}</em><span>${r.live.length > 1 ? r.live.slice(0, 4).map(t => esc(t.title)).join('<br>') + (r.live.length > 4 ? `<br>and ${r.live.length - 4} more` : '') : esc(r.line)}</span>${r.review.length && r.state !== 'review' ? `<span class="due">Needs you: ${esc(r.review[0].text)}</span>` : ''}${r.state === 'working' && r.next.length ? `<span>Next up: ${esc(r.next[0].title)}</span>` : ''}</button>`).join('')}
       <p class="note">Tap one of them to see everything it does and to ask it something. The box below asks ${esc(lead.name)}.</p>` };
   } });
@@ -387,7 +419,7 @@ function openOffice(id) {
 function openPlace(id) {
   const find = () => { const { robots, projects } = App.world(); return Crew.city(robots, projects).places.find(p => p.id === id); }, first = find(); if (!first) return;
   if (first.office) return openOffice(first.office);
-  closeVoice(); if (page === 'office') city?.focus('place:' + id);
+  closeVoice(); if (page === 'office') scene()?.focus('place:' + id);
   const lead = first.robots[0] || App.world().robots.find(r => r.id === 'jarvis') || { id: 'jarvis', name: 'Jarvis' };
   openSheet({ kind: 'place', id, who: lead.id, ask: lead.name, draw() {
     const o = find(); if (!o) return { title: first.name, html: '' }; const { robots } = App.world(), live = o.jobs.filter(j => j.kind === 'live'), next = o.jobs.filter(j => j.kind !== 'live');
@@ -403,13 +435,13 @@ function openPlace(id) {
 }
 
 // Where somebody is in the city right now. It changes all the time, so it is kept apart from the rest of the sheet.
-function whereabouts() { const el = shown?.kind === 'robot' && sheet.open && $('shBody').querySelector('.where'); if (el) { const text = city?.where(shown.id) || ''; put(el, text); el.hidden = !text; } }
+function whereabouts() { const el = shown?.kind === 'robot' && sheet.open && $('shBody').querySelector('.where'); if (el) { const text = town === 'city' && city?.where(shown.id) || ''; put(el, text); el.hidden = !text; } }
 setInterval(whereabouts, 1000);
 
 // key: which one of them, if there are several of the same AI in the city.
 function openRobot(id, key) {
   if (!App.world().robots.some(r => r.id === id)) return;
-  closeVoice(); if (page === 'office') city?.focus(key || id);
+  closeVoice(); if (page === 'office') scene()?.focus(town === 'office' ? id : key || id);
   const name = App.world().robots.find(r => r.id === id).name;
   openSheet({ kind: 'robot', id, ask: name, draw() {
     const r = App.world().robots.find(r => r.id === id); if (!r) return { title: name, html: '' };
@@ -467,7 +499,8 @@ const SECTIONS = { triage: 'projects', projects: 'projects', weather: 'weather',
 
 /* ---------- doing what was asked ----------
    The kinds of things Jarvis can offer or do are listed in jarvis.js. */
-function act(d) {
+// from: which conversation the button that asks for it belongs to.
+function act(d, from) {
   const s = S();
   switch (d?.type) {
     case 'page': closeVoice(); closeSheet(); App.list(d.list); goto(d.id); break;
@@ -482,12 +515,12 @@ function act(d) {
     case 'settings': closeVoice(); openSettings(); break;
     case 'about': openSettings('about'); break;
     case 'voice': if (d.set) setVoice(d.set); else openVoice(); break;
-    case 'ask': voice.unlock(); respond(d.text, voiceBox.open ? inVoice : shown?.ask ? inSheet : inDock, true).then(again); break;
-    case 'mic': voice.unlock(); voice.set({ recognition: true }); listen(shown?.ask && !voiceBox.open ? inSheet : inVoice); break;      // forget that it was blocked
-    case 'dictate': dictate(voiceBox.open ? $('vText') : $('shText')); break;
+    case 'ask': voice.unlock(); respond(d.text, from || (shown?.ask ? inSheet : page === 'home' ? inVoice : inDock), true).then(again); break;
+    case 'mic': voice.unlock(); voice.set({ recognition: true }); listen(from || (shown?.ask ? inSheet : inVoice)); break;      // forget that it was blocked
+    case 'dictate': dictate((from || (shown?.ask ? inSheet : inVoice)) === inVoice ? $('vText') : $('shText')); break;
     case 'aloud': quiet(); voice.unlock(); voice.say(d.text, { pitch: d.pitch }).then(ok => { if (!ok && voice.state === 'idle') App.toast(SILENT); }); break;
     case 'audio': audio(true); break;
-    case 'brief': if (voiceBox.open) { respond('brief me', inVoice, true).then(again); break; } closeSheet(); goto('projects'); speakBrief(); break;      // on the voice screen it is simply his next answer
+    case 'brief': closeSheet(); if (page === 'home') { respond('brief me', inVoice, true).then(again); break; } goto('projects'); speakBrief(); break;      // on the voice screen it is simply his next answer
     case 'refresh': App.refresh().then(ok => App.toast(ok ? 'The newest board from GitHub is showing.' : 'GitHub didn\u2019t answer, so this is the last saved copy.')); break;
     case 'send': App.send(d.to, d.text); break;
     case 'start': { const why = App.startNext(d.to); if (why) App.toast(why); break; }
@@ -508,13 +541,14 @@ function act(d) {
    The same for the voice screen, a robot's sheet and the command bar; only the place where it shows differs. */
 const talking = { brief: false }, said = {}, last = {};      // said: what was talked about with an AI, last: the subject of the previous answer. Both per robot, '' is Jarvis
 let turn = 0, stop = null, speaker = '';
-// Closing voice mode or a robot's sheet ends the conversation, unless the answer closed it to show you something: then he finishes his sentence.
-let showing = false;
+// Leaving the voice screen or closing a robot's sheet ends the conversation, unless the answer itself led away to show you something: then he finishes his sentence.
+let showing = false, acting = false;
+const leave = () => { clearTimeout(dictated); clearTimeout(next); if (!acting) quiet(); };
 function ended() { if (showing) showing = false; else quiet(); }
 function quiet() { turn++; stop?.abort(); stop = null; voice.cancel(); voice.hush(); voice.think(false); }
 const about = (robot = '') => ({ ...App.about(), name: S().voice.name, llm: !!AI.saved(), systems: Crew.systems(facts()), voice: { mute: S().voice.mute, rate: S().voice.rate }, last: last[robot] || null, places: Crew.city(App.world().robots, App.world().projects).places.map(p => ({ id: p.id, name: p.name, line: p.line, jobs: p.jobs.filter(j => j.kind === 'live').map(j => ({ robot: j.robot, text: j.name || j.text })), projects: p.projects.filter(Board.VIEWS.current).map(x => x.name) })) });
 function buttons(host, list = []) {
-  host.replaceChildren(...list.map(a => { const b = document.createElement('button'); b.type = 'button'; b.textContent = a.label; b.onclick = () => act(a.do); return b; }));
+  host.replaceChildren(...list.map(a => { const b = document.createElement('button'); b.type = 'button'; b.textContent = a.label; b.onclick = () => act(a.do, host.id === 'vActs' ? inVoice : host.id === 'replyActs' ? inDock : inSheet); return b; }));
 }
 const inVoice = {
   robot: () => '',
@@ -554,7 +588,7 @@ async function respond(raw, place, spoken) {
     const silent = spoken && S().voice.mute && place !== inVoice && a.run?.type !== 'voice';      // the voice screen shows it by itself
     place.says(a.text, silent ? [...a.actions || [], { label: 'Audio is off. Turn it on', do: { type: 'audio' } }] : a.actions);
     const after = a.run?.type === 'close', first = a.run && !after && a.run.type !== 'hush';
-    if (first) { const box = voiceBox.open ? voiceBox : sheet.open ? sheet : null; act(a.run); showing = !!box && (!box.open || box.classList.contains('out')); }
+    if (first) { const box = sheet.open ? sheet : null; acting = true; try { act(a.run); } finally { acting = false; } showing = !!box && (!box.open || box.classList.contains('out')); }
     if (a.run?.type === 'hush') return;
     if (spoken && !S().voice.mute) { const ok = await voice.say(a.say, { pitch }); spokenAt(place, mine, ok, a.say, pitch, a.text, a.actions); }
     if (after && mine === turn) act(a.run);
@@ -590,23 +624,16 @@ const voice = Voice.create({ recognition: WEB, transcribe: null, lang: 'en-US', 
 function openVoice(text) {
   voice.unlock(); closeDrawer();
   if (sheet.open) { quiet(); shown.left = true; sheet.classList.remove('out'); sheet.close(); }      // left: its conversation ends here, not when the browser gets round to telling that it closed
-  if (!voiceBox.open) {
+  if (page !== 'home') {
     const keys = document.activeElement?.matches(':focus-visible');
-    voiceBox.showModal(); (keys ? $('vMic') : voiceBox).focus({ preventScroll: true });
-    // The picture comes a moment later: first the microphone has to open, within this tap.
-    setTimeout(() => {
-      if (!voiceBox.open) return;
-      if (orb === undefined) { orb = make(() => Orb.mount($('orbCv'), { reduce: STILL })); if (!orb) $('vOrb').classList.add('flat'); } else orb?.resize();
-      engines(); mooded();
-    });
+    goto('home'); if (keys) $('vMic').focus({ preventScroll: true });
     put($('vYou'), ''); put($('vSays'), ''); buttons($('vActs'), STARTERS);
-    mooded();
   }
   if (text) return respond(text, inVoice, true).then(again);
   listen(inVoice);
 }
-function closeVoice() { if (voiceBox.open) voiceBox.close(); }
-voiceBox.addEventListener('close', () => { clearTimeout(dictated); clearTimeout(next); ended(); engines(); mooded(); });
+// Something else asks for your attention, on this page or on another one.
+function closeVoice() { if (page === 'home') leave(); }
 // Asks for what you say, and answers it. free: hands-free, so he listens by himself, and the last answer with its buttons stays until you say something.
 async function listen(place, free = false) {
   const how = voice.can().listen;
@@ -618,21 +645,21 @@ async function listen(place, free = false) {
   if (place === inVoice && !free) { put($('vYou'), ''); buttons($('vActs')); }
   hearing = place; alone = free; ears = false; mooded();
   const text = await voice.listen();
-  if (mine !== turn || !(place === inVoice ? voiceBox : sheet).open) return;
+  if (mine !== turn || !(place === inVoice ? page === 'home' : sheet.open)) return;
   if (place === inSheet) $('shText').value = '';
-  if (text) { await respond(text, place, true); again(); }
+  if (text) again(await respond(text, place, true));
 }
 let hearing = null, alone = false, ears = false, asked = false, next, dictated;      // ears: the microphone is really on. asked: the text about allowing it is showing. next: his next turn      // where it hears for, whether it listens by itself, and the pause after dictating
 // Hands-free: after an answer it listens again. A phone may refuse that without a tap, and then it simply waits for one.
-function again() {
-  const mine = turn; clearTimeout(next);      // a moment later: a phone first has to finish with the sound of what he said
-  if (S().voice.handsfree) next = setTimeout(() => { if (mine === turn && S().voice.handsfree && voiceBox.open && !document.hidden && !document.body.classList.contains('typing') && voice.state === 'idle' && ['yes', 'recorder'].includes(voice.can().listen)) listen(inVoice, true); }, 300);
+function again(a) {
+  const mine = turn; clearTimeout(next); if (a?.run?.type === 'close') return;      // a moment later: a phone first has to finish with the sound of what he said
+  if (S().voice.handsfree) next = setTimeout(() => { if (mine === turn && S().voice.handsfree && page === 'home' && !sheet.open && !document.hidden && !document.body.classList.contains('typing') && voice.state === 'idle' && ['yes', 'recorder'].includes(voice.can().listen)) listen(inVoice, true); }, 300);
 }
 
 function mooded() {
   const m = mood(), how = voice.can().listen, typing = how === 'typing' || how === 'no';
   word();
-  put($('vWord'), WORDS[m] || 'STANDING BY'); $('vState').dataset.mood = voiceBox.dataset.mood = m;
+  put($('vWord'), WORDS[m] || 'STANDING BY'); voiceBox.dataset.mood = m;
   put($('vMicText'), { listening: ears ? 'LISTENING \u00b7 TAP WHEN DONE' : 'STARTING THE MICROPHONE\u2026', thinking: 'THINKING \u00b7 TAP TO STOP', speaking: 'TAP TO INTERRUPT' }[m] || (typing ? COARSE ? 'TAP TO DICTATE' : 'TYPE OR DICTATE' : 'TAP TO SPEAK'));
   voiceBox.dataset.ears = m === 'listening' && ears ? 'on' : 'off';
   const off = S().voice.mute, mum = !voice.can().speak; $('vHint').classList.toggle('warn', off || mum);
@@ -641,22 +668,23 @@ function mooded() {
   $('core').dataset.mood = m; neural?.mood(m); orb?.mood(m);
   put($('briefBtn'), talking.brief ? 'STOP' : 'BRIEF ME');
 }
+const onVoice = () => page === 'home' && hearing !== inSheet;
 function heard(e) {
-  if (e.type === 'state') { if (e.state !== 'speaking' && e.state !== 'thinking') { city?.talk(null, 0); } mooded(); }
-  else if (e.type === 'level') { neural?.level(e.level); orb?.level(e.level); if (page === 'home' && !voiceBox.open) $('core').style.setProperty('--lv', e.level.toFixed(2)); if (voice.state === 'speaking') city?.talk(speaker || 'jarvis', e.level); }
+  if (e.type === 'state') { if (e.state !== 'speaking' && e.state !== 'thinking') { city?.talk(null, 0); office?.talk(null, 0); } mooded(); }
+  else if (e.type === 'level') { neural?.level(e.level); orb?.level(e.level); if (page === 'neural') $('core').style.setProperty('--lv', e.level.toFixed(2)); if (voice.state === 'speaking') scene()?.talk(speaker || 'jarvis', e.level); }
   else if (e.type === 'ready') { ears = true; if (asked) { asked = false; put($('vSays'), ''); } mooded(); }
-  else if (e.type === 'asking') { if (alone) return; if (voiceBox.open) { asked = true; put($('vSays'), ASKING); buttons($('vActs'), HELP.slice(0, 1)); } else App.toast(ASKING); }
+  else if (e.type === 'asking') { if (alone) return; if (onVoice()) { asked = true; put($('vSays'), ASKING); buttons($('vActs'), HELP.slice(0, 1)); } else App.toast(ASKING); }
   else if (e.type === 'partial') { if (hearing === inSheet) $('shText').value = e.text; else put($('vYou'), e.text); }
   else if (e.type === 'wake') openVoice(e.text);
   else if (e.type === 'voices' || e.type === 'can') { systems(); mooded(); if (shown?.kind === 'settings') shown.voices?.(); }
   else if (e.type === 'problem' && !(alone && ['no-speech', 'silent'].includes(e.kind))) {      // hands-free, saying nothing is fine
     const text = e.kind === 'blocked' && !e.own ? TYPE : e.text, stuck = ['blocked', 'mic', 'silent'].includes(e.kind); asked = false;
-    if (voiceBox.open) { put($('vSays'), text); buttons($('vActs'), stuck ? [...HELP, ...STARTERS.slice(0, 2)] : STARTERS); if (e.kind === 'blocked') $('vText').focus(); }
+    if (onVoice()) { put($('vSays'), text); buttons($('vActs'), stuck ? [...HELP, ...STARTERS.slice(0, 2)] : STARTERS); if (e.kind === 'blocked') $('vText').focus(); }
     else if (text) App.toast(text);
     systems(); mooded();
   }
 }
-for (const b of document.querySelectorAll('[data-voice]')) b.addEventListener('click', () => openVoice());
+for (const b of document.querySelectorAll('[data-voice]')) b.addEventListener('click', () => { if (page === 'home') { closeDrawer(); mic(); } else openVoice(); });
 function mic() {
   voice.unlock(); clearTimeout(next);
   if (voice.state === 'listening') return voice.stopListening();
@@ -664,7 +692,6 @@ function mic() {
   listen(inVoice);
 }
 $('vMic').addEventListener('click', mic); $('vOrb').addEventListener('click', mic);
-$('vClose').addEventListener('click', closeVoice);
 $('vSet').addEventListener('click', () => { closeVoice(); openSettings(); });
 // Turned on, he says so at once: then you know that you hear him.
 function audio(on) {
@@ -797,12 +824,12 @@ function keys() {
 eye?.addEventListener('resize', keys); eye?.addEventListener('scroll', keys);
 addEventListener('keydown', e => {
   const typing = e.target.closest?.('input,textarea,select,[contenteditable]'), mod = e.ctrlKey || e.metaKey;
-  if (mod && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); closeVoice(); if (!$('prompt').offsetParent) goto('home', true); $('prompt').focus(); $('prompt').select(); }
-  else if (mod && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); if (voiceBox.open) mic(); else openVoice(); }
-  else if (e.key === 'Escape' && !e.defaultPrevented && !voiceBox.open) { if (sheet.open) { if (!typing || !typing.value) closeSheet(); } else if (!$('answer').hidden && !e.target.closest?.('.page')) $('answerClose').click(); else closeDrawer(); }
-  else if (!typing && !mod && !e.altKey && !voiceBox.open && !sheet.open && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1); }
+  if (mod && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); const box = $('prompt').offsetParent ? $('prompt') : $('vText'); if (box === $('vText')) { closeSheet(); if (page !== 'home') goto('home', true); } box.focus(); box.select(); }
+  else if (mod && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); if (page === 'home' && !sheet.open) mic(); else openVoice(); }
+  else if (e.key === 'Escape' && !e.defaultPrevented) { if (sheet.open) { if (!typing || !typing.value) closeSheet(); } else if (!$('answer').hidden && !e.target.closest?.('.page')) $('answerClose').click(); else if (page === 'home' && mood() !== 'idle') quiet(); else closeDrawer(); }
+  else if (!typing && !mod && !e.altKey && !sheet.open && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1); }
   // These pages scroll, not the window. So the keys for that need it to have the focus.
-  else if (!typing && !mod && page === 'projects' && !voiceBox.open && !sheet.open && /^(Page(Up|Down)|Home|End|Arrow(Up|Down))$/.test(e.key)) { const el = pageOf(page); if (!el.contains(document.activeElement)) el.focus({ preventScroll: true }); }
+  else if (!typing && !mod && page === 'projects' && !sheet.open && /^(Page(Up|Down)|Home|End|Arrow(Up|Down))$/.test(e.key)) { const el = pageOf(page); if (!el.contains(document.activeElement)) el.focus({ preventScroll: true }); }
 });
 
 /* ---------- start ---------- */
@@ -812,14 +839,17 @@ App.onThinking(on => { sending = on; mooded(); });
 App.ready.then(() => {
   setVoice({}); linkAI();
   drawer(wide() && S().hud.systems !== false, false);
+  if (S().hud.town === 'office') { town = 'office'; } showTown();
+  buttons($('vActs'), STARTERS);
   App.on(everything); everything(); clock(); Hud.up = true;
   const here = document.getElementById(location.hash.slice(1)), at = here?.closest('.page')?.dataset.page || 'home';
   goto(at, true); if (here && here !== pageOf(at)) here.scrollIntoView();
   if (!WEB) new MutationObserver(engines).observe(document.body, { attributes: true, attributeFilter: ['class'] });      // the assistants' panel may cover everything (app.js), or go away again
-  // The city is two swipes away. It is built while nothing else is going on, so that the first swipe to it finds it ready.
-  setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { if (!document.hidden && page !== 'office') { startCity(); engines(); } }), 3500);
+  // The map and the city are built while nothing else is going on, one after the other, so that the first swipe to them finds them ready.
+  const ahead = (start, wait) => setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { if (!document.hidden && voice.state === 'idle') { start(); engines(); } }), wait);
+  ahead(startNeural, 1500); ahead(startTown, 4500);
 });
 navigator.serviceWorker?.addEventListener('controllerchange', systems);
 // For the tests, and for looking around in the console.
-window.Hud = { goto, act, respond, voice, get page() { return page; }, get scenes() { return { neural, city, orb }; } };
+window.Hud = { goto, act, respond, voice, get page() { return page; }, get talking() { return mood() !== 'idle'; }, get scenes() { return { neural, city, office, orb }; } };
 }

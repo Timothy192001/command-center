@@ -59,7 +59,7 @@ const site = http.createServer((req, res) => {
     });
 
     await check('the neural map moves in 3D, with all six domains on it', async () => {
-      await js(`Hud.goto('home', true)`);
+      await js(`Hud.goto('neural', true)`);
       const frames = () => js('return Hud.scenes.neural.stats().frames'), before = await until('the 3D is there', frames);
       await until('it moves', async () => await frames() > before + 5);
       await until('all domains are in view', () => js(`return [...document.querySelectorAll('#dlabels [data-domain]')].filter(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && +getComputedStyle(b).opacity > .2; }).length === 6`));
@@ -68,7 +68,7 @@ const site = http.createServer((req, res) => {
     // The strip rests on this page, and nothing else can be reached.
     const rests = page => until(page + ' is the page you see', () => js(`const p = document.getElementById('pager'), all = [...document.querySelectorAll('.page')]; return Hud.page === '${page}' && all.every((x, i) => x.dataset.page === '${page}' ? !x.inert && Math.abs(p.scrollLeft - i * p.clientWidth) < 2 : x.inert)`), 6e3);
     await check('a page that was swiped to is the open one', async () => {
-      for (const [n, page] of [[1, 'projects'], [2, 'office'], [0, 'home']]) {
+      for (const [n, page] of [[1, 'neural'], [2, 'projects'], [3, 'office'], [0, 'home']]) {
         await js(`const p = document.getElementById('pager'); p.scrollTo({ left: ${n} * p.clientWidth, behavior: 'smooth' })`);      // what is left of a swipe once the finger is gone
         await rests(page);
       }
@@ -125,13 +125,21 @@ const site = http.createServer((req, res) => {
       assert.ok(await js(`const b = document.getElementById('board'); return b.scrollWidth <= b.clientWidth && b.scrollHeight > b.clientHeight`));
     });
 
+    await check('the city page switches to the small office and back', async () => {
+      await tap('#nav [data-goto=office]');
+      const frames = name => js(`return Hud.scenes.${name} ? Hud.scenes.${name}.stats().frames : 0`);
+      const moves = async name => { const f = await frames(name); await until(`the ${name} is drawn`, async () => await frames(name) > f + 2); };
+      await tap('#townView [data-town=office]'); await moves('office');
+      assert.equal(await js(`return document.querySelectorAll('#desks [data-robot]').length`), 10);
+      await tap('#townView [data-town=city]'); await moves('city');
+    });
+
     await check('voice mode answers what you type or dictate', async () => {
       await tap('#nav [data-voice]');
-      await until('it is open', () => js(`return document.getElementById('voice').open && !document.getElementById('vOrb').classList.contains('flat')`));
+      await until('it is open', () => js(`return Hud.page === 'home' && !document.getElementById('vOrb').classList.contains('flat')`));
       await js(`document.getElementById('vText').value = 'what needs my review'; document.getElementById('vForm').requestSubmit()`);
       await until('he answers', () => js(`return document.getElementById('vYou').textContent.includes('what needs my review') && document.getElementById('vSays').textContent.length > 20`));
       assert.ok(await js(`const s = document.querySelector('.vtalk'), o = document.getElementById('vOrb').getBoundingClientRect(), b = document.getElementById('vMic').getBoundingClientRect(); return s.clientHeight > 80 && o.height > 120 && b.bottom <= innerHeight`), 'something has no room');
-      await tap('#vClose');
     });
 
     await check('it opens without internet, and shows a new version once there is one', async () => {

@@ -441,7 +441,7 @@ check('a list with nothing in it says why, and one press leads on', { board: { .
   await t.list('completed');
   await expect(empty).toContainText('Nothing is completed yet');
   // The front screen and the systems say the same, and the projects are still in there.
-  await t.go('home');
+  await t.go('neural');
   const area = t.$('#dlabels [data-domain="memory-cortex"]');
   await t.press(area);
   await expect(t.$('#shBody .note', { hasText: 'Nothing in the last 4 days.' })).toBeVisible();
@@ -516,7 +516,7 @@ check('what you work on here is current at once, and a card that leaves the list
 
 check('Jarvis opens each of the lists when you ask for it', { board: AGED }, async t => {
   await t.no3D();
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   const ask = async (text, list, answer) => { await t.$('#prompt').fill(text); await t.$('#prompt').press('Enter'); await t.on('projects'); await t.lists(list); await expect(t.$('#answer')).toContainText(answer); };
   await ask('show me my completed projects', 'completed', 'Two are completed: Museum and Regatta.');
   await ask('show all projects', 'all', 'Nine on the board');
@@ -552,10 +552,10 @@ check('the links at the top lead to their sections', async t => {
 const unfold = async t => { const older = t.$('#shBody .older summary'); if (await older.count()) await t.press(older); };      // projects that nobody has touched for days are folded up
 const CLOSED = async t => { await t.press('#shClose'); await expect(t.$('#sheet')).toBeHidden(); };
 
-check('the front screen is the neural map with its six domains, and each one opens its own live projects', { board: REAL }, async t => {
-  await t.open('GitHub', '');
-  await t.on('home');
-  await expect(t.$('#home')).not.toHaveClass(/flat/);      // it is really drawn
+check('the neural map has its six domains, and each one opens its own live projects', { board: REAL }, async t => {
+  await t.open('GitHub', '#neural');
+  await t.on('neural');
+  await expect(t.$('#neural')).not.toHaveClass(/flat/);      // it is really drawn
   const domains = Crew.domains(worldOf(REAL));
   await expect(t.$('#dlabels [data-domain]')).toHaveCount(6);
   for (const d of domains) {
@@ -578,7 +578,7 @@ check('the front screen is the neural map with its six domains, and each one ope
 });
 
 check('PAN, PAUSE and REVERSE steer the 3D, and the header says what is going on', { motion: true }, async t => {
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   const [word, pan, pause, reverse] = ['#hudWord', '#btnPan', '#btnPause', '#btnReverse'].map(id => t.$(id)), state = () => t.page.evaluate(() => Hud.scenes.neural.state());
   await expect(word).toHaveText('STANDING BY');
   await expect(pan).toHaveAttribute('aria-pressed', 'true');
@@ -631,24 +631,24 @@ check('a swipe, the dots, the tabs and the arrow keys all lead from page to page
   // Next to the dots it says what a swipe leads to.
   const beside = async (before, after) => { for (const [id, name] of [['#goPrev', before], ['#goNext', after]]) if (name) await expect(t.$(id)).toContainText(name); else await expect(t.$(id)).toBeHidden(); };
   if (t.phone) {
-    await beside('', 'Projects');
-    for (const [from, dx, to] of [['#neuralCv', -300, 'projects'], ['#board', -300, 'office'], ['#officeCv', 300, 'projects'], ['#board', 300, 'home']]) { await t.swipe(from, dx); await t.on(to); }
-    for (const [from, dx, to] of [['#tele', -240, 'projects'], ['#nav', -240, 'office'], ['#nav', 240, 'projects']]) { await t.swipe(from, dx); await t.on(to); }
-    await beside('Home', 'AI City');
+    await beside('', 'Neural Map');
+    for (const [from, dx, to] of [['#voice', -300, 'neural'], ['#neuralCv', -300, 'projects'], ['#board', -300, 'office'], ['#officeCv', 300, 'projects'], ['#board', 300, 'neural'], ['#neuralCv', 300, 'home']]) { await t.swipe(from, dx); await t.on(to); }
+    for (const [from, dx, to] of [['#tele', -240, 'neural'], ['#nav', -240, 'projects'], ['#nav', -240, 'office'], ['#nav', 240, 'projects']]) { await t.swipe(from, dx); await t.on(to); }
+    await beside('Neural Map', 'AI City');
     await t.press('#goNext'); await t.on('office'); await beside('Projects', ''); await t.press('#goPrev'); await t.on('projects');
   } else {
-    for (const [key, to] of [['ArrowRight', 'projects'], ['ArrowRight', 'office'], ['ArrowRight', 'office'], ['ArrowLeft', 'projects'], ['ArrowLeft', 'home']]) { await t.page.keyboard.press(key); await t.on(to); }
+    for (const [key, to] of [['ArrowRight', 'neural'], ['ArrowRight', 'projects'], ['ArrowRight', 'office'], ['ArrowRight', 'office'], ['ArrowLeft', 'projects'], ['ArrowLeft', 'neural'], ['ArrowLeft', 'home']]) { await t.page.keyboard.press(key); await t.on(to); }
   }
-  for (const page of ['projects', 'home', 'office']) await t.go(page);
-  assert.deepEqual(await t.$('.page').evaluateAll(l => l.map(p => p.dataset.page)), ['home', 'projects', 'office'], 'three pages, in this order'); await expect(t.$('#dots i')).toHaveCount(3);
+  for (const page of ['projects', 'home', 'neural', 'office']) await t.go(page);
+  assert.deepEqual(await t.$('.page').evaluateAll(l => l.map(p => p.dataset.page)), ['home', 'neural', 'projects', 'office'], 'four pages, in this order'); await expect(t.$('#dots i')).toHaveCount(4);
   await expect(t.$('#dots .on')).toHaveCount(1);
-  if (t.phone) await t.press(t.$('#dots i').nth(1)); else await t.go('projects');
+  if (t.phone) await t.press(t.$('#dots i').nth(2)); else await t.go('projects');
   await t.on('projects');
   assert.match(t.page.url(), /#projects$/);
   if (!t.phone) { await t.page.keyboard.press('PageDown'); await expect.poll(() => t.page.evaluate(() => document.getElementById('board').scrollTop), { message: 'the keys scroll it, without a click on the page first' }).toBeGreaterThan(200); }
   await t.reload();
   await t.on('projects');      // it opens where you were
-  await t.page.evaluate(() => { location.hash = '#neural'; }); await t.on('home');      // the neural map had a page of its own once, and people have bookmarks
+  await t.page.evaluate(() => { location.hash = '#neural'; }); await t.on('neural');      // people have bookmarks
 });
 
 // WebKit now and then forgets the second of two glides that overlap. Here every glide is forgotten, so that luck plays no part in it.
@@ -658,15 +658,15 @@ check('a button leads to its page even if the browser forgets to glide there, un
   await t.on('home');
   await t.page.evaluate(() => { const p = document.getElementById('pager'), real = p.scrollTo; p.scrollTo = function (to) { if (to.behavior !== 'smooth') real.call(this, to); }; });
   const seen = () => t.page.evaluate(() => { const p = document.getElementById('pager'); return Math.round(p.scrollLeft / p.clientWidth * 100) / 100; });
-  for (const [n, page] of [[2, 'office'], [1, 'projects'], [0, 'home']]) { await t.go(page); assert.equal(await seen(), n, page + ' is the page you see'); }
+  for (const [n, page] of [[3, 'office'], [2, 'projects'], [1, 'neural'], [0, 'home']]) { await t.go(page); assert.equal(await seen(), n, page + ' is the page you see'); }
   for (const type of ['touchstart', 'wheel']) {
     await t.page.evaluate(type => { document.querySelector('[data-goto="projects"]').click(); document.getElementById('pager').dispatchEvent(new Event(type)); }, type);
     await t.on('home'); assert.equal(await seen(), 0, 'nothing pulls it out of his hand');
   }
 });
 
-check('the priorities are the same everywhere: around Jarvis on the front screen, in their list and on the projects page', { board: MIXED }, async t => {
-  await t.open('GitHub', '');
+check('the priorities are the same everywhere: around Jarvis on the neural map, in their list and on the projects page', { board: MIXED }, async t => {
+  await t.open('GitHub', '#neural');
   const lanes = Crew.triage(worldOf(MIXED));
   for (const id of ['review', 'running', 'ready']) {
     const chip = t.$(`#tri [data-tri="${id}"]`);
@@ -679,10 +679,10 @@ check('the priorities are the same everywhere: around Jarvis on the front screen
   const first = await t.$('#planList .prow b').allTextContents(); assert.deepEqual(first.slice(0, lanes.review.length), lanes.review.map(x => x.title), 'what needs you is at the top'); assert.deepEqual(first.slice(lanes.review.length, lanes.review.length + lanes.running.length), lanes.running.map(x => x.title), 'and then what is running');
 });
 
-/* ---------- the front screen ---------- */
-check('on the front screen Jarvis is one tap away, one finger turns the map, two zoom it, and the instruments say so', { board: REAL, motion: true }, async t => {
+/* ---------- the neural map ---------- */
+check('on the neural map Jarvis is one tap away, one finger turns the map, two zoom it, and the instruments say so', { board: REAL, motion: true }, async t => {
   await talksWith(t, { hears: ['what needs my review'] });
-  await t.open('GitHub', ''); await t.on('home');
+  await t.open('GitHub', '#neural'); await t.on('neural');
   const map = f => t.page.evaluate(`(m => (${f})(m))(Hud.scenes.neural)`), az = () => map('m => m.gauges().az'), apart = (a, b) => Math.abs((a - b + 540) % 360 - 180);
   await expect.poll(() => map('m => m.stats().frames > 5')).toBe(true); await expect(t.$('#core')).toBeInViewport();
   if (t.page.viewportSize().height > 620) { await expect(t.$('#gAz')).toHaveText(/^\d{3}\u00b0$/); await expect(t.$('#gZoom')).toHaveText(/^\d\.\d\u00d7$/); await expect(t.$('#gNodes')).toHaveText(/^\d{3,4}$/); await expect(t.$('#gBoard')).toHaveText('LIVE'); }
@@ -692,7 +692,7 @@ check('on the front screen Jarvis is one tap away, one finger turns the map, two
   await t.press('#btnPause'); await sleep(900); const was = await az();
   if (t.phone) {
     const cdp = await t.context.newCDPSession(t.page), touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) });
-    await touch('touchStart', [110, 330]); for (let i = 1; i <= 12; i++) { await touch('touchMove', [110 + i * 13, 330 + i * 2]); await sleep(40); } await touch('touchEnd'); await t.on('home');
+    await touch('touchStart', [110, 330]); for (let i = 1; i <= 12; i++) { await touch('touchMove', [110 + i * 13, 330 + i * 2]); await sleep(40); } await touch('touchEnd'); await t.on('neural');
     assert.ok(apart(await az(), was) > 25, 'one finger turned it from ' + was + ' to ' + await az());
     await touch('touchStart', [160, 330], [220, 330]); for (let i = 1; i <= 10; i++) { await touch('touchMove', [160 - i * 6, 330], [220 + i * 6, 330]); await sleep(16); } await touch('touchEnd'); await cdp.detach();
   } else {
@@ -700,7 +700,7 @@ check('on the front screen Jarvis is one tap away, one finger turns the map, two
     for (let i = 0; i < 3; i++) await t.page.mouse.wheel(0, -600);
   }
   await expect.poll(() => map('m => m.gauges().zoom')).toBeGreaterThan(1.3);
-  await t.press('#core'); await expect(t.$('#voice')).toBeVisible(); await expect(t.$('#vYou')).toHaveText('what needs my review'); await expect(t.$('#vSays')).not.toBeEmpty(); await t.press('#vClose'); await t.on('home');
+  await t.press('#core'); await t.on('home'); await expect(t.$('#vYou')).toHaveText('what needs my review'); await expect(t.$('#vSays')).not.toBeEmpty();
 });
 
 check('the projects page starts with everything in the chosen list, what needs you first, and each thing opens in place', { board: MIXED, motion: true }, async t => {
@@ -723,9 +723,9 @@ check('the projects page starts with everything in the chosen list, what needs y
   // From there to the project itself, and to Jarvis.
   const x = Crew.priorities(w, Crew.robots(w), 'current', Infinity).items.findIndex(x => x.kind === 'project'), item = Crew.priorities(w, Crew.robots(w), 'current', Infinity).items[x];
   await t.press(rows.nth(x)); await sleep(900);      // it unfolds, and moves up if it would end below the dock
-  await t.press(t.$('#planList li.open [data-about]')); await expect(t.$('#voice')).toBeVisible(); await expect(t.$('#vYou')).toHaveText('Tell me about ' + item.title); await expect(t.$('#vSays')).not.toBeEmpty(); await t.press('#vClose');
+  await t.press(t.$('#planList li.open [data-about]')); await t.on('home'); await expect(t.$('#vYou')).toHaveText('Tell me about ' + item.title); await expect(t.$('#vSays')).not.toBeEmpty(); await t.go('projects');
   await t.press(t.$(`#planList li.open [data-go="project:${item.id}"]`)); await t.on('projects'); await expect(t.card(item.id)).toBeInViewport();
-  if (!t.phone) { await t.go('home'); await t.page.keyboard.press('Control+k'); await expect(t.$('#prompt')).toBeFocused(); }
+  if (!t.phone) { await t.page.keyboard.press('Control+k'); await expect(t.$('#prompt')).toBeFocused(); await t.go('home'); await t.page.keyboard.press('Control+k'); await expect(t.$('#vText')).toBeFocused(); }
 });
 
 /* ---------- the AI City ---------- */
@@ -937,8 +937,6 @@ check('Jarvis hears a question, answers it from the board, and says it with a Br
   await expect(t.$('#vSays')).not.toBeEmpty();
   await sleep(400);
   assert.equal((await t.page.evaluate(() => window.spoken)).length, before);
-  await t.press('#vClose');
-  await expect(t.$('#voice')).toBeHidden();
   assert.equal((await t.saved(s => s.voice.mute)).voice.mute, true);
 });
 
@@ -988,7 +986,7 @@ check('where speech recognition is blocked, as in an iPhone home-screen app, you
   await expect(t.$('#vYou')).toHaveText('what needs my review');
   await expect.poll(() => spoken(t)).not.toBe(before);
   await dictate('add milk to my list');
-  await t.press('#vClose');
+  await t.go('projects');
   await sleep(2200);
   assert.ok(!(await t.state()).lists.daily.some(i => /milk/i.test(i.t)) && !(await spoken(t)).includes('milk'), 'it was still carried out after closing');
 });
@@ -1009,21 +1007,75 @@ check('on an iPhone the first tap opens the microphone and unlocks the voice, fr
   await t.context.addInitScript(STRICT);
   await t.open('GitHub', '');
   const bar = t.phone ? '#nav [data-voice]' : '#ctl [data-voice]';
-  for (const [page, talk] of [['home', '#core'], ['home', bar], ['projects', bar], ['office', bar]]) {      // the large one on the front screen, and the one that is always there
+  for (const [page, talk] of [['home', '#vMic'], ['neural', '#core'], ['home', bar], ['projects', bar], ['office', bar]]) {      // the large one on the front screen, and the one that is always there
     await t.go(page); await expect(t.$(talk)).toBeInViewport();
     const before = await spoken(t), notes = await t.page.evaluate(() => window.notes);
     await t.press(talk); await expect(t.$('#vYou')).toHaveText('what needs my review');
     await expect.poll(() => spoken(t)).not.toBe(before); assert.equal(await t.page.evaluate(() => window.notes) - notes, 4, 'two notes when he listens, two when he has heard it');
-    await t.press('#vClose');
   }
   assert.deepEqual(await t.page.evaluate(() => window.early), [], 'too late for the tap'); assert.ok((await t.page.evaluate(() => window.spoken)).every(s => s.voice === 'Daniel'));
   // Typed in the command bar: also out loud, and with the sound off there is a button to turn it on.
-  await t.go('home'); const was = await spoken(t);
+  await t.go('neural'); const was = await spoken(t);
   await t.$('#prompt').fill('what is running right now?'); await t.$('#prompt').press('Enter'); await expect.poll(() => spoken(t)).not.toBe(was);
   await t.page.evaluate(() => Hud.act({ type: 'voice', set: { mute: true } }));
   await t.$('#prompt').fill('what needs my review'); await t.$('#prompt').press('Enter');
   await t.press(t.$('#replyActs button', { hasText: 'Audio is off' })); await expect.poll(() => spoken(t)).toContain('Audio on.');
   assert.equal(await t.page.evaluate(() => App.state.voice.mute), false);
+});
+
+/* ---------- home ---------- */
+check('it opens on Jarvis himself: the microphone, the box and the sound are all in view, and every other page is one tap away', { board: MIXED, motion: true }, async t => {
+  await talksWith(t, { hears: ['what needs my review'] });
+  await t.open('GitHub', ''); await t.on('home');
+  await expect.poll(() => t.page.evaluate(() => Hud.scenes.orb?.stats().frames > 3)).toBe(true);
+  assert.equal(await t.page.evaluate(() => Hud.voice.state), 'idle', 'he waits for a tap');
+  await expect(t.$('#vHello')).toBeVisible(); await expect(t.$('#vActs button')).toHaveCount(4);
+  // Nothing sticks out or lies on something else, also in Safari with its bars and on the smallest phone.
+  const own = t.page.viewportSize(), parts = ['#vOrb', '.vtalk', '#vMic', '#vForm', '.vtog', t.phone ? '#nav' : '#tabs'];
+  for (const [width, height] of t.phone ? [[390, 844], [390, 664], [430, 932], [320, 568], [844, 390]] : [[1400, 1000], [900, 700]]) {
+    await t.page.setViewportSize({ width, height }); await sleep(400);
+    const boxes = await t.page.evaluate(list => list.map(q => { const r = document.querySelector(q).getBoundingClientRect(); return { q, l: r.left, r: r.right, t: r.top, b: r.bottom }; }), parts);
+    for (const [i, a] of boxes.entries()) {
+      assert.ok(a.l >= -1 && a.r <= width + 1 && a.t >= -1 && a.b <= height + 1 && a.b - a.t > 30, `${width} x ${height}: ${JSON.stringify(a)}`);
+      for (const b of boxes.slice(0, i)) assert.ok(a.l >= b.r - 1 || b.l >= a.r - 1 || a.t >= b.b - 1 || b.t >= a.b - 1, `${width} x ${height}: ${a.q} lies on ${b.q}`);
+    }
+  }
+  await t.page.setViewportSize(own);
+  await t.press('#vMic'); await expect(t.$('#vYou')).toHaveText('what needs my review'); await expect(t.$('#vSays')).not.toBeEmpty(); await expect(t.$('#vHello')).toBeHidden();
+  for (const page of ['neural', 'projects', 'office', 'home']) await t.go(page);
+  // What he opens for you is there while he finishes his sentence. Leaving by yourself ends the conversation.
+  const before = await spoken(t); await t.$('#vText').fill('open the neural map'); await t.$('#vText').press('Enter'); await t.on('neural'); await expect.poll(() => spoken(t)).not.toBe(before);
+});
+
+/* ---------- the small office ---------- */
+check('the city page switches to the small office and back, remembers it, and never makes another WebGL context for that', { board: REAL, motion: true }, async t => {
+  await t.context.addInitScript(() => { const all = window.contexts = new Set(), get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, ...rest) { const c = get.call(this, type, ...rest); if (c && /webgl/.test(type)) all.add(c); return c; }; });
+  await t.open('GitHub', '#office'); await t.on('office');
+  const frames = name => t.page.evaluate(name => Hud.scenes[name]?.stats().frames || 0, name), lit = () => t.$('#townView [aria-pressed=true]').getAttribute('data-town'), to = async name => { await t.press(`#townView [data-town=${name}]`); assert.equal(await lit(), name); };
+  const drawn = async name => { const f = await frames(name); await expect.poll(() => frames(name)).toBeGreaterThan(f + 2); }, rests = async name => { await sleep(300); const f = await frames(name); await sleep(700); assert.equal(await frames(name), f, `the ${name} still moves`); };
+  assert.equal(await lit(), 'city'); await drawn('city'); await expect(t.$('#cityCtl')).toBeVisible();
+  await to('office'); await drawn('office'); await rests('city'); await expect(t.$('#cityCtl')).toBeHidden();
+  const list = Crew.offices(Crew.robots(worldOf(REAL)));
+  assert.deepEqual(await t.$('#desks .olabel b').allTextContents(), list.map(o => o.label.replace('HQ', 'OFFICE'))); await expect(t.$('#desks [data-robot]')).toHaveCount(10);
+  const own = t.page.viewportSize();
+  for (const [width, height] of t.phone ? [[390, 844], [390, 664], [320, 568], [844, 390]] : [[1400, 1000], [900, 700]]) {
+    await t.page.setViewportSize({ width, height }); await sleep(500); await drawn('office');
+    await expect.poll(() => t.page.evaluate(() => { const bar = document.getElementById('townView').getBoundingClientRect(), dock = document.querySelector(innerWidth < 900 ? '#nav' : '#cmdForm').getBoundingClientRect(); return [...document.querySelectorAll('#desks button')].filter(b => { const r = b.getBoundingClientRect(); return r.left < -1 || r.right > innerWidth + 1 || r.bottom > dock.top + 1 || (r.top < bar.bottom - 6 && r.right > bar.left && r.left < bar.right); }).map(b => b.innerText); }), { message: `${width} x ${height}: every name is in view` }).toEqual([]);
+  }
+  await t.page.setViewportSize(own); await sleep(400);
+  // The names move along with the robots, so this waits until the picture has come to rest and taps where one is then, as a finger does.
+  const tap = async q => {
+    const box = async () => { const r = await t.$(q).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; }; let at = await box();
+    await expect.poll(async () => { const was = at; await sleep(700); at = await box(); return Math.hypot(at[0] - was[0], at[1] - was[1]); }, { message: q + ' comes to rest' }).toBeLessThan(3);
+    await (t.phone ? t.page.touchscreen.tap(...at) : t.page.mouse.click(...at));
+  };
+  for (const [q, title] of [['#desks [data-robot="claude"]', 'Claude Max'], ['#desks [data-office="claude"]', 'CLAUDE OFFICE']]) {
+    await tap(q); await expect(t.$('#sheet')).toBeVisible(); await expect(t.$('#shTitle')).toHaveText(title); await tap('#shClose'); await expect(t.$('#sheet')).toBeHidden();
+  }
+  for (let i = 0; i < 3; i++) { await to('city'); await to('office'); }
+  await to('city'); await drawn('city'); await rests('office'); const made = await t.page.evaluate(() => contexts.size); assert.ok(made <= 4, made + ' contexts for four canvases'); assert.equal(await t.page.evaluate(() => [...contexts].filter(c => c.isContextLost()).length), 0);
+  await to('office'); await t.saved(s => s.hud.town === 'office'); await t.reload(); await t.on('office'); assert.equal(await lit(), 'office', 'it is remembered'); await drawn('office'); assert.equal(await frames('city'), 0, 'what you do not look at is not built');
+  await to('city'); await drawn('city');
 });
 
 check('a conversation: he listens, answers out loud and listens again, until you stop it', { board: MIXED }, async t => {
@@ -1070,13 +1122,13 @@ check('a phone\u2019s keyboard never covers the box you type in', { only: 'phone
     await t.page.evaluate(() => window.keyboard(0));
     await expect(t.$('body')).not.toHaveClass(/typing/);
   };
+  await t.go('neural');
   await t.press('#prompt');
   await types('#prompt', '#cmdForm [type=submit]');
   await inSight('#nav', 0, 844);      // and afterwards everything is back in its place
   await t.press('#nav [data-voice]');
   await t.press('#vText');
-  await types('#vText', '#vForm [type=submit]', '#vClose');
-  await t.press('#vClose');
+  await types('#vText', '#vForm [type=submit]');
   await t.go('office');
   await t.press('#rlabels [data-robot="claude"]');
   await t.press('#shText');
@@ -1084,7 +1136,7 @@ check('a phone\u2019s keyboard never covers the box you type in', { only: 'phone
 });
 
 check('the command bar answers right there, takes orders, and hands the rest to an assistant', async t => {
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   const ask = async text => { await t.$('#prompt').fill(text); await t.$('#prompt').press('Enter'); await expect(t.$('#reply')).not.toHaveText('\u2026'); };
   await ask('what is blocked?');
   await expect(t.$('#reply')).toContainText('Band & "friends"');
@@ -1102,7 +1154,7 @@ check('the command bar answers right there, takes orders, and hands the rest to 
   await ask('show me the office');
   await t.on('office');
   await expect(t.$('#prompt')).toBeVisible({ visible: !t.phone });      // on a phone the city has the screen to itself, and Jarvis is one tap away
-  await t.go('home');
+  await t.go('neural');
   await ask('open the garden project');
   await t.on('projects');
   await expect(t.card('garden')).toBeInViewport();
@@ -1129,7 +1181,7 @@ check('the command bar answers right there, takes orders, and hands the rest to 
 check('with your own AI key he answers anything, and the key goes nowhere but to its company', { trouble: /status of 401/ }, async t => {
   await talksWith(t);
   t.world.ai = 'Two and two is four. Quite elementary.';
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   const ask = async text => { await t.$('#prompt').fill(text); await t.$('#prompt').press('Enter'); };
   const settings = async () => { if (t.phone) await t.press('#navSystems'); await t.press('#openSettings'); await expect(t.$('#shTitle')).toHaveText('SETTINGS'); };
   await ask('Tell me a joke about penguins');
@@ -1165,7 +1217,6 @@ check('with your own AI key he answers anything, and the key goes nowhere but to
   await expect(t.$('#vSays')).toHaveText('Two and two is four. Quite elementary.');
   await expect.poll(() => spoken(t)).toContain('Quite elementary.');
   assert.deepEqual(JSON.parse(t.world.aiAsked.at(-1).body).messages.map(m => m.role), ['user', 'assistant', 'user'], 'he remembers what was said, in the command bar too');
-  await t.press('#vClose');
   // The key is in none of the things that leave this device or are looked at.
   await t.go('projects');
   for (const [where, what] of [['the page', await t.page.content()], ['what is saved', JSON.stringify(await t.state())], ['the export', (await t.exported()).text], ['the addresses', t.world.asked.join()]]) assert.ok(!what.includes(AI_KEY), 'the key is in ' + where);
@@ -1183,19 +1234,21 @@ check('with your own AI key he answers anything, and the key goes nowhere but to
 
 check('without 3D graphics everything is still there, as plain buttons', { board: REAL }, async t => {
   await t.no3D();
-  await t.open('GitHub', '');
+  await t.open('GitHub', '#neural');
   await t.press('#dlabels [data-domain="real-estate"]');
   await expect(t.$('#shTitle')).toHaveText('REAL ESTATE');
   await CLOSED(t);
   await t.go('office');
   await expect(t.$('#rlabels [data-robot]')).toHaveCount(10);
-  const wrong = await t.page.evaluate(() => [...document.querySelectorAll('.page.flat .over > button')].filter(b => { const [name, ...rest] = [...b.children].filter(x => x.offsetHeight).map(x => x.getBoundingClientRect().top); return b.scrollHeight > b.clientHeight + 1 || rest.some(top => top <= name); }).map(b => b.innerText));
+  const wrong = await t.page.evaluate(() => [...document.querySelectorAll('.flat .over > button')].filter(b => { const [name, ...rest] = [...b.children].filter(x => x.offsetHeight).map(x => x.getBoundingClientRect().top); return b.scrollHeight > b.clientHeight + 1 || rest.some(top => top <= name); }).map(b => b.innerText));
   assert.deepEqual(wrong, [], 'the name comes first, and there is room for all of the text');
   for (const [id, name] of [['jarvis', 'Jarvis'], ['claude', 'Claude Max'], ['ai-study-coach', 'AI Study Coach']]) {
     await t.press(`#rlabels [data-robot="${id}"]`);
     await expect(t.$('#shTitle')).toHaveText(name);
     await CLOSED(t);
   }
+  await t.press('#townView [data-town=office]');
+  await expect(t.$('#desks [data-robot]')).toHaveCount(10); await t.press('#desks [data-office=grok]'); await expect(t.$('#shTitle')).toHaveText('GROK OFFICE'); await CLOSED(t);
   await t.press(t.phone ? '#nav [data-voice]' : '#ctl [data-voice]');
   await expect(t.$('#vOrb')).toHaveClass(/flat/);
 });
@@ -1822,7 +1875,7 @@ check('text from the board is only ever shown as text on the front screen, in th
     await evilFree(t);
   }
   await t.press('#shClose');
-  await t.go('home');
+  await t.go('neural');
   for (const question of [EVIL, 'brief me', 'what needs my review?', 'what is quant doing?', 'read my emails', 'what is on my list?', 'what is running?', 'tell me about ' + EVIL]) {
     await t.$('#prompt').fill(question);
     await t.$('#prompt').press('Enter');
@@ -1874,6 +1927,7 @@ check('nothing sticks out sideways on a narrow phone', { board: REAL, only: 'pho
   // line of text on it ends. Only parts that can be scrolled sideways, or that end in "...", may be wider than the screen.
   const fits = async when => {
     await sleep(300);
+    // The transparent button over a sign in the 3D city is as big as that sign, and a house at the edge of the picture is only half in it.
     const out = await t.page.evaluate(() => {
       const out = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT), range = document.createRange();
       const allowed = el => {
@@ -1881,7 +1935,7 @@ check('nothing sticks out sideways on a narrow phone', { board: REAL, only: 'pho
         return false;
       };
       for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-        const el = n.nodeType === 3 ? n.parentElement : n; if (el.closest('svg, canvas, script, .page[inert]') || !el.checkVisibility({ visibilityProperty: true })) continue;
+        const el = n.nodeType === 3 ? n.parentElement : n; if (el.closest('svg, canvas, script, .page[inert], .town:not(.flat) #rlabels .olabel') || !el.checkVisibility({ visibilityProperty: true })) continue;
         range.selectNodeContents(n);
         const r = [...(n === el ? el : range).getClientRects()].find(r => r.width && (r.right > innerWidth + 1 || r.left < -1));
         if (r && !allowed(n === el ? el.parentElement : el)) out.push(`${Math.round(r.left)} to ${Math.round(r.right)}: <${el.tagName.toLowerCase()} class="${el.className}"> ${n.textContent.trim().slice(0, 40)}`);
@@ -1891,7 +1945,7 @@ check('nothing sticks out sideways on a narrow phone', { board: REAL, only: 'pho
     assert.deepEqual(out.slice(0, 5), [], when);
   };
   await fits('at first');
-  for (const page of ['home', 'projects', 'office']) {
+  for (const page of ['home', 'neural', 'projects', 'office']) {
     await t.go(page);
     if (page === 'projects') { await t.press(t.$('#planList [data-fold]').first()); }
     await fits('on the page ' + page);
@@ -1904,14 +1958,13 @@ check('nothing sticks out sideways on a narrow phone', { board: REAL, only: 'pho
   await t.press('#navSystems');
   await fits('with the systems open');
   await t.press('#sysClose');
-  await t.go('home');
+  await t.go('neural');
   await t.$('#prompt').fill('brief me');
   await t.$('#prompt').press('Enter');
   await fits('with an answer');
   await t.press('#answerClose');
   await t.press('#nav [data-voice]');
-  await fits('in voice mode');
-  await t.press('#vClose');
+  await fits('while you talk to Jarvis');
   await t.go('projects');
   for (const width of [320, 360]) for (const list of ['current', 'completed', 'all']) {
     await t.page.setViewportSize({ width, height: 740 });

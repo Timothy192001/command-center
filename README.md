@@ -1,19 +1,21 @@
 # Command Center
 
-A personal "Jarvis" for your phone and computer. Swipe between three screens:
+A personal "Jarvis" for your phone and computer. It opens on Jarvis himself. Swipe between four screens:
 
-1. **Home.** Your work as a living 3D constellation. Six glowing domains (Game Forge, Real Estate, Trading Desk, Memory Cortex,
+1. **Home.** The talking screen: Jarvis, the microphone, a box to type in, and what he answers. Tap and talk.
+2. **Neural Map.** Your work as a living 3D constellation. Six glowing domains (Game Forge, Real Estate, Trading Desk, Memory Cortex,
    Content Studio and Comm) float in it, inside rings of light, with packets of light running from one to the next; tap one to see
    its live tasks and projects. One finger turns it, two fingers zoom and move it, a quick flick changes the page, and **PAN**,
-   **PAUSE** and **REVERSE** steer it. The glowing core at the bottom is **Jarvis**: tap it and talk. Around him: what needs your
+   **PAUSE** and **REVERSE** steer it. The glowing core at the bottom is **Jarvis**: tap it to go and talk to him. Around him: what needs your
    review, what is running, what is ready to ship, and how many AIs are at work.
-2. **Projects.** A greeting, **Current / All / Completed**, and every project in that list, with what needs you and what is
+3. **Projects.** A greeting, **Current / All / Completed**, and every project in that list, with what needs you and what is
    running at the top, each with its state and how far it is. Tap one to open it in place: what comes next, what holds it up, who
    works on it, *Open project* and *Ask Jarvis*. Further down: your brief, the shared project board where you add and edit, the
    task queues of your assistants, the weather, checklists and priority emails.
-3. **AI City.** A living city in 3D, 24 blocks large. Your AIs walk along its pavements and over its crossings, chat on the
+4. **AI City.** A living city in 3D, 24 blocks large. Your AIs walk along its pavements and over its crossings, chat on the
    plaza, sit in the park, and go into the **Game Studio**, the **Content Studio**, the **Real Estate Hub** or the **Code Lab**
    when there is work for them there. **Claude HQ**, **ChatGPT HQ** and **Grok HQ** are their homes. Tap anybody or any building, and ask.
+   The switch at the top, **AI City / Small Office**, shows the same AIs at their desks in one small office instead.
 
 Next to the dots at the bottom it says what a swipe leads to.
 
@@ -51,10 +53,10 @@ It keeps working offline with the last board it saw, and picks up new versions b
 
 ## Talking to Jarvis
 
-Tap the glowing core on the front screen, or the microphone button that is on every page (**JARVIS VOICE** on a computer), and ask. He answers from your live board, queues, lists, emails and weather,
+The app opens on him: tap the microphone and ask. From any other page, the microphone button (**JARVIS VOICE** on a computer) or the glowing core on the neural map brings you to him, already listening. He answers from your live board, queues, lists, emails and weather,
 without any key: *"What needs my review?"*, *"What is Claude working on?"*, *"Brief me"*, *"What's the weather tomorrow?"*,
 *"Add call the lender to my list"*, *"Open the city"*, *"Who is at the Game Studio?"*. The same questions work in the command bar (on a phone it is on
-the front screen and the projects page) and, for one AI, in its robot's **Ask** box. On a keyboard, **Ctrl+J** talks and **Ctrl+K** jumps to the command bar (⌘ on a Mac).
+the neural map and the projects page) and, for one AI, in its robot's **Ask** box. On a keyboard, **Ctrl+J** talks and **Ctrl+K** jumps to the command bar (⌘ on a Mac).
 
 How you talk to him depends on what the device allows a web page to do:
 
@@ -105,6 +107,8 @@ of light on the roofs show the jobs that run right now, from the same board. The
 
 - **Move:** one finger. **Zoom, turn and tilt:** two fingers. **Closer:** double tap. The buttons at the top do the same, and the
   last one goes back to where you started. Zoom out to see the whole island. With a mouse: drag, wheel, and the right button (or Shift) to turn.
+- **AI City / Small Office:** the switch at the top. The small office has one room each for ChatGPT, Claude and Grok, with their AIs at
+  the desks; tap a room or a robot just like in the city. The app remembers which of the two you had open.
 - **Next page:** a quick flick to the side while you are not zoomed in, or anywhere on the bar at the bottom.
 - **Colours:** orange is Claude, green is ChatGPT, blue is Grok. A yellow bubble needs you, and whoever only waits for you stands on the plaza.
 
@@ -180,8 +184,8 @@ This repository is public, so everything in `projects.json` can be read by anyon
 ## How it's built
 
 - `index.html`, `app.css`: the page and its looks, shared by both versions
-- `hud.js`: the three screens, the panels and sheets around them, and the conversation with Jarvis and the robots
-- `city.js`, `neural.js`: the AI City (its map, who walks where, and the picture) and the neural map, drawn with [Three.js](https://threejs.org) (`three.min.js`). `orb.js`: Jarvis himself, drawn with plain WebGL
+- `hud.js`: the four screens, the panels and sheets around them, and the conversation with Jarvis and the robots
+- `city.js`, `neural.js`: the AI City (its map, who walks where, and the picture) and the neural map, drawn with [Three.js](https://threejs.org) (`three.min.js`). `office.js`: the small office. `orb.js`: Jarvis himself, drawn with plain WebGL
 - `jarvis.js`: what Jarvis and the robots answer, worked out from the dashboard
 - `voice.js`: hearing and speaking. `ai.js`: the optional key for open questions
 - `app.js`: the projects page and everything it keeps up to date
@@ -202,7 +206,7 @@ that project is instead.
 | Command | What it checks |
 |---|---|
 | `node tests/validate.mjs` | The project board, page, icons, paths and desktop bridge. Runs before every publish. |
-| `node --test tests/*.test.mjs` | The rules of the board, the robots and the city, what Jarvis understands and answers, and the voice and key code. Runs before every publish. |
+| `node --test tests/*.test.mjs` | The rules of the board, the robots, the city and the small office, what Jarvis understands and answers, and the voice and key code. Runs before every publish. |
 | `node tests/smoke.cjs` | The whole app in a real browser, phone and desktop sizes (needs [Playwright](https://playwright.dev)). |
 | `node tests/desktop.cjs` | The desktop app (run `npm ci` in `desktop/` first; needs Playwright). |
 | `xvfb-run -a -s "-screen 0 1500x1100x24" node tests/webkit.cjs` | The page in WebKit, the engine of every browser on an iPhone (Linux only; needs the package `webkit2gtk-driver`). |

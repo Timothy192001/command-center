@@ -25,7 +25,7 @@ const SAMPLE = () => ({
   agents: { grok: [], gpt: [], claude: [] },   // filled from projects.json
   place: null, useGPS: true, weather: null,
   panel: { open: false, tab: 'grok', full: false },
-  hud: { systems: null, seen: 0 },                 // systems: null until you open or close that panel yourself. seen: how often the hint was shown
+  hud: { systems: null, seen: 0, town: 'city' },   // systems: null until you open or close that panel yourself. town: 'city' or 'office', what the city page shows. seen: how often the hint was shown
   voice: { name: 'Timothy', uri: '', rate: 1.02, pitch: .95, mute: false, handsfree: false, wake: false },
   board: { shared: null, from: '', at: 0, mine: Board.blank(), seen: {} },
 });

@@ -43,7 +43,7 @@ if (!window.cc) {
   addEventListener('submit', e => { for (const f of e.target.elements) typed.delete(f); }, true);
   addEventListener('pointerdown', () => { tapped = Date.now(); }, true);
   const FIELD = 'input:not([type=checkbox],[type=radio]),textarea';      // what is left in a sheet after closing it doesn't count
-  const inTheMiddle = since => tapped > since || !!document.querySelector('form.pform, dialog[open]') || !!document.activeElement?.matches(FIELD + ',select')
+  const inTheMiddle = since => tapped > since || !!document.querySelector('form.pform, dialog[open]') || !!window.Hud?.talking || !!document.activeElement?.matches(FIELD + ',select')
     || [...document.querySelectorAll(FIELD)].some(f => typed.has(f) && f.value.trim() && !f.closest('dialog'));
   async function newVersion() {
     const since = Date.now();
