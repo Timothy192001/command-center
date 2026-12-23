@@ -161,6 +161,24 @@ main.sys #shade{opacity:1;pointer-events:auto}
 .over .rlabel small{position:relative;display:flex;align-items:center;gap:4px;font-size:8.5px;line-height:11px;font-weight:500;letter-spacing:.05em;color:#a9b8cd}
 .over .rlabel small::before{content:"";width:4px;height:4px;border-radius:50%;background:#5b6b84}
 .over .rlabel[data-state=working] small{color:#e2f3ff}
+/* what it works on, as much of it as fits at its desk */
+.over .rlabel small{display:block;max-width:74px;overflow:hidden;text-overflow:ellipsis}
+.over .rlabel small::before{display:inline-block;margin:0 4px 1px 0}
+/* the sign on the wall of an office */
+.over .olabel{position:absolute;left:0;top:0;display:flex;align-items:center;gap:9px;height:40px;min-height:40px;margin:0;padding:0 11px;border:0;border-radius:0;background:none;box-shadow:none;font:600 11px/14px "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;white-space:nowrap;
+  cursor:pointer;pointer-events:auto;touch-action:pan-x;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;will-change:transform;transition:opacity .25s}
+.over .olabel[hidden]{display:none}
+.over .olabel::before{content:"";position:absolute;inset:7px 0;border:1px solid color-mix(in srgb,var(--c) 75%,transparent);border-radius:3px;background:rgba(3,6,14,.86);box-shadow:0 0 16px -3px var(--c)}
+.over .olabel b{position:relative;font-weight:700;letter-spacing:.15em;color:#fff;text-shadow:0 0 4px var(--c),0 0 12px var(--c)}
+.over .olabel small{position:relative;font-size:9px;font-weight:500;color:#a9b8cd}
+.over .olabel[data-busy] small{color:var(--c)}
+.over .olabel[data-beacon] small{color:#ffc24a}
+.over .olabel:focus{outline:none}
+.over .olabel:focus-visible::before{outline:2px solid #fff;outline-offset:2px}
+@media (hover:hover){.over .olabel:hover::before{background:rgba(14,26,46,.95)}}
+@media (min-width:700px){.over .olabel{font-size:14px;line-height:18px;height:46px;gap:12px;padding:0 14px}.over .olabel small{font-size:11px}.over .rlabel small{max-width:120px}}
+.over[data-narrow] .olabel{flex-direction:column;justify-content:center;gap:0}.over[data-narrow] .olabel::before{inset:0}
+@media (forced-colors:active){.over .olabel::before{background:Canvas}.over .olabel b,.over .olabel small{color:ButtonText}}
 .over .rlabel[data-state=working] small::before{background:var(--c);box-shadow:0 0 6px var(--c)}
 .over .rlabel[data-state=standby]::before{border-color:rgba(150,175,210,.32);box-shadow:none}
 .over .rlabel[data-state=standby] b{text-shadow:none;opacity:.88}
@@ -171,12 +189,19 @@ main.sys #shade{opacity:1;pointer-events:auto}
 .over .rlabel:focus-visible::before{outline:2px solid #fff;outline-offset:2px}
 @media (hover:hover){.over .rlabel:hover::before{background:rgba(14,26,46,.9)}}
 @media (min-width:700px){.over .rlabel{font-size:12px;line-height:15px;height:46px;padding:0 12px}.over .rlabel small{font-size:10px;line-height:13px;gap:5px}}
+/* a phone on its side has no height to spare: who only waits shows a name, so that the faces stay free */
+@media (max-height:480px){
+  .over:not(.page.flat .over) .rlabel{font-size:9.5px;line-height:12px;padding:0 7px;height:40px}.over:not(.page.flat .over) .rlabel small{font-size:8.5px;line-height:10px;max-width:84px}
+  .over:not(.page.flat .over) .rlabel[data-state=standby] small{display:none}.over:not(.page.flat .over) .rlabel[data-state=standby]::before{inset:11px 0;background:rgba(2,5,12,.62)}
+  .over[data-narrow] .olabel{font-size:11px;line-height:13px;height:40px;padding:0 10px}.over[data-narrow] .olabel::before{inset:4px 0}.over[data-narrow] .olabel small{font-size:9px;line-height:11px}
+}
 @media (forced-colors:active){.over .rlabel::before{background:Canvas}.over .rlabel b,.over .rlabel small{color:ButtonText}}
 /* ---- end of the labels ---- */
 .page.flat canvas{display:none}
 .page.flat .over{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));grid-auto-rows:max-content;gap:10px;align-content:start;padding:calc(var(--tele,90px) + 14px) calc(14px + var(--sysw)) calc(var(--dock,200px) + 8px) 14px;overflow-y:auto;pointer-events:auto}
 .page.flat .over>button::before{content:none}.page.flat .over>button>*{grid-area:auto}
 .page.flat .over>button{all:revert;font:inherit;display:grid;align-content:start;gap:3px;min-height:92px;padding:13px 14px;border:1px solid color-mix(in srgb,var(--c) 45%,transparent);border-radius:4px;background:rgba(6,11,24,.6);color:var(--ink);text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.page.flat .over>.olabel{grid-column:1/-1;display:flex;align-items:center;gap:14px;min-height:46px;margin-top:6px;padding:6px 14px}.page.flat .over>.rlabel small{max-width:none;overflow:visible}
 .page.flat .over b{font-size:14px;letter-spacing:.04em;color:var(--c)}.page.flat .over small{font-size:11.5px;color:var(--ink)}.page.flat .over em{font:400 13px/1.45 var(--sans);color:var(--dim)}
 .hint{position:absolute;left:50%;bottom:calc(var(--dock,200px) + 2px);transform:translateX(-50%);white-space:nowrap;font-size:10.5px;letter-spacing:.02em;color:var(--dim);pointer-events:none;transition:opacity .6s}
 .hint.gone{opacity:0}
@@ -254,6 +279,7 @@ main[data-page=projects] .tri{display:none}
 .ring circle{stroke:rgba(150,190,255,.13)}
 #ringArc{stroke:var(--cy);stroke-linecap:round;filter:drop-shadow(0 0 5px var(--cy));transition:stroke-dashoffset .6s}
 .ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:22px;font-weight:500}
+.desk{position:relative}.desk>i{position:absolute;left:0;top:10px;bottom:10px;width:3px}.desk b,.desk span{grid-column:2/3}.desk span{grid-column:2/-1}.desk .due{color:#ffc24a}.desk[data-state=working] em{color:var(--c)}.desk[data-state=review] em{color:#ffc24a}
 .items li{display:flex;align-items:center;gap:8px;border-bottom:1px solid rgba(130,190,255,.09)}
 .items label{flex:1;display:flex;align-items:center;gap:11px;min-height:44px;cursor:pointer;overflow-wrap:anywhere}
 .items .done span{text-decoration:line-through;color:var(--faint)}

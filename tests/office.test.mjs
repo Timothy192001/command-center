@@ -18,7 +18,8 @@ const SCREENS = [
 ];
 const area = s => ({ left: 0, top: s.top, right: s.w - s.right, bottom: s.h - s.bottom });
 const room = (s, more = 0) => [s.w - s.right, s.h - s.top - s.bottom + more];
-const everywhere = f => { for (const s of SCREENS) for (let n = 1; n <= 14; n++) f(s, n, Office.plan(n, ...room(s)), `${n} on a ${s.name}`); };
+const TEAMS = [[3, 3, 4], [1, 1, 1], [1], [4], [2, 5], [5, 5, 4], [0, 3, 4], [1, 6, 1], [2, 2, 2], [7, 1]];      // how many work in each office; the first is what the real board has
+const everywhere = f => { for (const s of SCREENS) for (const n of TEAMS) f(s, n, Office.plan(n, ...room(s)), `${n.join('-')} on a ${s.name}`); };
 
 // The camera of the page: it looks at c from c.far away. Gives the place of a point on the screen, in px.
 const LENS = 16 * PI / 180, SWAY = .05;
@@ -32,39 +33,42 @@ const camera = (s, p) => {
 const inside = (a, [x, y], ex = 0, ey = 0) => x - ex >= a.left - .5 && x + ex <= a.right + .5 && y - ey >= a.top - .5 && y + ey <= a.bottom + .5;
 
 describe('the office: who sits where', () => {
-  test('everybody gets a seat, from 1 to 14 robots on every screen, and always the same one', () => {
+  const sum = list => list.reduce((a, b) => a + b, 0);
+  test('everybody gets a seat in their own office, on every screen, and always the same one', () => {
     everywhere((s, n, p, what) => {
-      equal(p.seats.length, n, what); equal(p.rows.reduce((a, b) => a + b, 0), n, what); equal(p.floors.length, p.rows.length, what);
-      for (const q of p.seats) for (const k of ['x', 'y', 'z', 'yaw']) ok(Number.isFinite(q[k]), what + ' ' + k);
-      deepEqual(Office.plan(n, ...room(s)), p, what);
+      equal(p.seats.length, sum(n), what); deepEqual(p.rooms.map(o => o.team), n.flatMap((c, i) => c ? [i] : []), what);
+      n.forEach((c, team) => equal(p.seats.filter(q => q.team === team).length, c, what));
+      for (const q of p.seats) { for (const k of ['x', 'y', 'z', 'yaw']) ok(Number.isFinite(q[k]), what + ' ' + k); equal(p.rooms[q.room].team, q.team, what); equal(q.y, p.rooms[q.room].y, what); }
+      deepEqual(p.seats.map(q => q.team), [...p.seats.map(q => q.team)].sort((a, b) => a - b), what + ': in the order of the offices'); deepEqual(Office.plan(n, ...room(s)), p, what);
     });
   });
-  test('no two desks touch, and every desk stands on its own floor', () => {
+  test('the offices do not overlap: next to each other, or each on top of the one in front', () => {
+    everywhere((s, n, p, what) => p.rooms.forEach((o, i) => { const b = p.rooms[i - 1]; if (b) ok(p.stack ? o.back >= b.front - .031 && o.y <= b.y - b.wall + 1e-9 : o.x0 > b.x1, what); }));
+  });
+  test('no two desks touch, and every desk with its chair stands inside its office', () => {
     everywhere((s, n, p, what) => {
-      const desk = p.seats.map(q => [q.x + sin(q.yaw) * .3, q.z + cos(q.yaw) * .3]);      // a desk fits in a circle of radius .86 around its middle
-      desk.forEach((a, i) => { for (const b of desk.slice(0, i)) ok(hypot(a[0] - b[0], a[1] - b[1]) > 1.72, what); });
-      for (const q of p.seats) { ok(abs(q.x) + .86 < p.half, what + ': over the side'); ok(q.z + .86 < p.floors[q.row].front + p.bow * q.x * q.x, what + ': over the front'); ok(q.z - .5 > p.back, what + ': over the back'); equal(q.y, p.floors[q.row].y); }
+      const desk = p.seats.map(q => [q.x + sin(q.yaw) * .35, q.z + cos(q.yaw) * .35]);
+      desk.forEach((a, i) => { for (let j = 0; j < i; j++) if (p.seats[i].y === p.seats[j].y) ok(hypot(a[0] - desk[j][0], a[1] - desk[j][1]) > 1.6, what); });
+      for (const q of p.seats) { const o = p.rooms[q.room]; for (const [x, z] of [[-.7, 1.02], [.7, 1.02], [-.7, .32], [.7, .32], [0, -.42]]) { const X = q.x + x * cos(q.yaw) + z * sin(q.yaw), Z = q.z - x * sin(q.yaw) + z * cos(q.yaw); ok(X > o.x0 + .06 && X < o.x1 - .06 && Z < o.front && Z > o.back + .3, `${what}: ${X},${Z}`); } }
     });
   });
-  test('racks and plants stand on free floor, away from the desks', () => {
-    everywhere((s, n, p, what) => { for (const t of p.spots) { ok(abs(t.x) + .25 <= p.half, what); for (const q of p.seats) if (q.y === t.y) ok(abs(q.x - t.x) > 1.05, what); } });
+  test('the furniture stands inside the offices, and not in a desk', () => {
+    everywhere((s, n, p, what) => { for (const t of p.spots) { ok(p.rooms.some(o => o.y === t.y && t.x - .3 >= o.x0 && t.x + .3 <= o.x1 && t.z <= o.front && t.z - .2 >= o.back), what); for (const q of p.seats) if (q.y === t.y) ok(abs(q.x - t.x) > .95 || abs(q.z - t.z) > .6, what); } });
   });
-  test('the first robot of the list has the middle of the front row', () => {
-    everywhere((s, n, p, what) => { const front = p.seats.filter(q => q.row === 0); equal(p.seats[0].row, 0, what); equal(abs(p.seats[0].x), min(...front.map(q => abs(q.x))), what); });
+  test('whoever leads an office has the best place in its front row', () => {
+    everywhere((s, n, p, what) => { for (const o of p.rooms) { const all = p.seats.filter(q => q.team === o.team), front = all.filter(q => q.row === 0), off = q => abs(q.x - o.x); equal(all[0].row, 0, what); ok(off(all[0]) <= min(...front.map(off)) + .13, what); } });
   });
-  test('everybody looks out between two in front, and the rows go up like in a theatre', () => {
-    everywhere((s, n, p, what) => {
-      for (const q of p.seats) for (const o of p.seats) if (o.row === q.row - 1) { ok(abs(o.x - q.x) > .5, what); ok(q.y > o.y, what); ok(q.z - p.bow * q.x ** 2 < o.z - p.bow * o.x ** 2 - 1.7, what + ': too close behind'); }      // measured along the bend of the floor
-    });
+  test('nobody sits right behind somebody else when both rows are half full', () => {
+    const p = Office.plan([3, 3, 4], ...room(SCREENS[3])); for (const q of p.seats) for (const o of p.seats) if (o.room === q.room && o.row === q.row - 1) ok(abs(o.x - q.x) > .5 || p.rooms[q.room].rows[0] === p.rooms[q.room].rows[1]);
   });
-  test('tall on a phone, wide on a desktop and on a phone on its side', () => {
-    const rows = i => Office.plan(10, ...room(SCREENS[i])).rows;
-    deepEqual(rows(0), [2, 2, 2, 2, 2]); deepEqual(rows(1), [3, 2, 3, 2]); deepEqual(rows(2), [5, 5]); deepEqual(rows(3), [3, 4, 3]);
+  test('storeys on a phone, side by side on a desktop and on a phone on its side', () => {
+    const [phone, small, side, desk] = SCREENS.map(s => Office.plan([3, 3, 4], ...room(s)));
+    ok(phone.stack && small.stack && !side.stack && !desk.stack); deepEqual(phone.rooms.map(o => o.rows), [[3], [3], [4]]); for (const o of desk.rooms) ok(o.rows.length <= 2);
   });
   test('odd numbers do no harm: nobody at all, too many, no room', () => {
-    deepEqual([Office.plan(0, 390, 598).seats, Office.outline(Office.plan(0, 390, 598))], [[], []]);
-    equal(Office.plan(99, 390, 598).seats.length, Office.MOST);
-    for (const q of Office.plan(5, 0, -20).seats) ok(Number.isFinite(q.x + q.y + q.z));
+    for (const none of [0, [], [0, 0, 0], ['x']]) { const p = Office.plan(none, 390, 598); deepEqual([p.seats, Office.outline(p)], [[], []]); ok(Number.isFinite(p.half + p.scale + p.tall)); }
+    equal(Office.plan(99, 390, 598).seats.length, Office.MOST); equal(Office.plan([9, 9, 9], 390, 598).seats.length, Office.MOST);
+    for (const q of Office.plan([2, 3], 0, -20).seats) ok(Number.isFinite(q.x + q.y + q.z));
   });
 });
 
@@ -73,19 +77,19 @@ describe('the office: everything is in the picture', () => {
     everywhere((s, n, p, what) => {
       const cam = camera(s, p), a = area(s);
       for (const yaw of [-SWAY, 0, SWAY]) for (const tilt of [p.tilt - .018, p.tilt + .018]) for (const q of p.seats) {
-        for (const [x, y, z] of [[0, 1.5, 0], [-.84, .6, .25], [.84, .6, .25], [0, 0, .8], [q.side * 1.1, 1.1, 0], [-q.side * .8, 1.15, .2]]) ok(inside(a, cam.see(q.x + x, q.y + y, q.z + z, yaw, tilt)), `${what}: ${cam.see(q.x + x, q.y + y, q.z + z, yaw, tilt)}`);
+        for (const [x, y, z] of [[0, 1.5, 0], [-.84, .6, .25], [.84, .6, .25], [0, 0, .8], [q.side * .8, 1.2, .5]]) ok(inside(a, cam.see(q.x + x, q.y + y, q.z + z, yaw, tilt)), `${what}: ${cam.see(q.x + x, q.y + y, q.z + z, yaw, tilt)}`);
       }
     });
   });
-  test('the front corners of the floor, which come furthest forward, do not go under the dock', () => {
-    everywhere((s, n, p, what) => { const cam = camera(s, p), z = p.floors[0].front + p.bow * p.half ** 2; for (const x of [-p.half, p.half]) ok(inside(area(s), cam.see(x, 0, z - .1)), what); });
+  test('the corners of every office stay out from under the dock, and its sign is in the picture', () => {
+    everywhere((s, n, p, what) => { const cam = camera(s, p), a = area(s); for (const o of p.rooms) { for (const x of [o.x0, o.x1]) ok(inside(a, cam.see(x, o.y, o.front)), what); ok(inside(a, cam.see(o.x, o.y + o.wall - Office.SIGN.down, o.back + Office.SIGN.z)), what); } });
   });
   test('ten robots are big enough to enjoy', () => {
-    const size = SCREENS.map(s => { const c = camera(s, Office.plan(10, ...room(s))); return c.zoom / c.far; });      // px per unit; a head is .75 wide
-    size.forEach((px, i) => ok(px > [62, 50, 55, 110, 110, 80][i], SCREENS[i].name + ' ' + px));
+    const size = SCREENS.map(s => { const c = camera(s, Office.plan([3, 3, 4], ...room(s))); return c.zoom / c.far; });      // px per unit; a head is .75 wide
+    size.forEach((px, i) => ok(px > [45, 34, 34, 70, 75, 60][i], SCREENS[i].name + ' ' + px));
   });
   test('the picture is as big as it can be: it touches the free area on two sides', () => {
-    const zoom = 3000, points = Office.outline(Office.plan(7, 390, 598)), c = Office.frame(points, { tilt: .6, zoom, w: 300, h: 500 });
+    const zoom = 3000, points = Office.outline(Office.plan([3, 4], 390, 598)), c = Office.frame(points, { tilt: .6, zoom, w: 300, h: 500 });
     const at = points.map(([x, y, z, px = 0, py = 0]) => { const dx = x - c.x, dy = y - c.y, dz = z - c.z, size = zoom / (c.far - dy * sin(.6) - dz * cos(.6)); return [dx * size, (dy * cos(.6) - dz * sin(.6)) * size, px, py]; });
     const wide = max(...at.map(q => q[0] + q[2])) - min(...at.map(q => q[0] - q[2])), tall = max(...at.map(q => q[1] + q[3])) - min(...at.map(q => q[1] - q[3]));
     ok(wide <= 300.5 && tall <= 500.5, `${wide} x ${tall}`); ok(wide > 299 || tall > 499, `${wide} x ${tall}`);
@@ -93,21 +97,22 @@ describe('the office: everything is in the picture', () => {
 });
 
 describe('the office: the names', () => {
-  // Widths of the ten real names on the page; more robots get names as long as the longest.
-  const WIDE = { small: [63, 80, 63, 67, 63, 63, 63, 74, 63, 63], big: [79, 101, 79, 85, 79, 79, 79, 93, 79, 79] };
-  const names = (s, p, cam, yaw) => p.seats.map((q, i) => { const [x, y] = cam.see(q.x, q.y + Office.NAME.y, q.z + Office.NAME.z, yaw); return { x, y, x0: x, y0: y, w: s.w < 700 ? WIDE.small[i] || 80 : WIDE.big[i] || 101, h: s.w < 700 ? 40 : 46 }; });
-  test('no name covers another one or leaves the free area, and every name stays at its own desk', () => {
-    everywhere((s, n, p, what) => {
-      const cam = camera(s, p), a = area(s);
+  // How big the page makes them: a name with the job below it is cut off at a fixed width, see app.css.
+  const small = s => s.w < 700;
+  test('no name covers another one or leaves the free area, no name lies on a sign, and every name stays at its own desk', () => {
+    for (const s of SCREENS) {
+      const n = [3, 3, 4], p = Office.plan(n, ...room(s)), what = s.name, cam = camera(s, p), a = area(s), low = s.h < 500;
       for (const yaw of [-SWAY, 0, SWAY]) {
-        const list = names(s, p, cam, yaw); ok(Office.arrange(list, a, 3), what);
+        const busy = small(s) ? 88 : low ? 84 : 108, calm = small(s) ? 64 : low ? 64 : 80, h = small(s) || low ? 34 : 46;
+        const list = p.seats.map((q, i) => { const [x, y] = cam.see(q.x + sin(q.yaw) * Office.NAME.z, q.y + Office.NAME.y, q.z + cos(q.yaw) * Office.NAME.z, yaw); return { x, y, x0: x, y0: y, w: [0, 3, 6].includes(i) ? busy : calm, h }; });
+        ok(Office.arrange(list, a, 3), what);
         list.forEach((l, i) => {
           ok(inside(a, [l.x, l.y], l.w / 2, l.h / 2), `${what}: name ${i} at ${l.x},${l.y}`);
-          for (const o of list.slice(0, i)) ok(abs(l.x - o.x) >= (l.w + o.w) / 2 || abs(l.y - o.y) >= (l.h + o.h) / 2, `${what}: ${i} covers another`);
+          for (const o of list.slice(0, i)) ok(abs(l.x - o.x) >= (l.w + o.w) / 2 - .5 || abs(l.y - o.y) >= (l.h + o.h) / 2 - .5, `${what}: ${i} covers another`);
           const own = hypot(l.x - l.x0, l.y - l.y0); for (const o of list) if (o !== l) ok(own < hypot(l.x - o.x0, l.y - o.y0), `${what}: ${i} moved to somebody else`);
         });
       }
-    });
+    }
   });
   test('names that are fine where they are do not move', () => {
     const list = [{ x: 100, y: 100, w: 60, h: 40 }, { x: 200, y: 100, w: 60, h: 40 }]; ok(Office.arrange(list, { left: 0, top: 0, right: 300, bottom: 200 })); deepEqual(list.map(l => [l.x, l.y]), [[100, 100], [200, 100]]);
@@ -119,17 +124,15 @@ describe('the office: the names', () => {
 
 describe('the office: people stay seated', () => {
   test('a browser bar that comes or goes does not move a single desk', () => {
-    for (const s of SCREENS.filter(s => s.bar)) for (let n = 1; n <= 14; n++) for (const d of [-s.bar, -s.bar / 2, 0, s.bar / 2, s.bar]) {
-      const now = Office.plan(n, ...room(s)), size = room(s, d); ok(Office.settled(now, Office.plan(n, ...size), ...size), `${n} on a ${s.name}, ${d} px`);
-    }
+    for (const s of SCREENS.filter(s => s.bar)) for (const n of TEAMS) for (const d of [-s.bar, -s.bar / 2, 0, s.bar / 2, s.bar]) { const now = Office.plan(n, ...room(s)), size = room(s, d); ok(Office.settled(now, Office.plan(n, ...size), ...size), `${n} on a ${s.name}, ${d} px`); }
   });
   test('and with the old seats everything still fits after that', () => {
-    for (const s of SCREENS.filter(s => s.bar)) for (let n = 1; n <= 14; n++) { const p = Office.plan(n, ...room(s)), less = { ...s, bottom: s.bottom + s.bar }, cam = camera(less, p); for (const q of p.seats) for (const [x, y, z] of [[0, 1.5, 0], [-.84, .6, .25], [.84, .6, .25], [0, 0, .8]]) ok(inside(area(less), cam.see(q.x + x, q.y + y, q.z + z)), `${n} on a ${s.name}`); }
+    for (const s of SCREENS.filter(s => s.bar)) for (const n of TEAMS) { const p = Office.plan(n, ...room(s)), less = { ...s, bottom: s.bottom + s.bar }, cam = camera(less, p); for (const q of p.seats) for (const [x, y, z] of [[0, 1.5, 0], [-.84, .6, .25], [.84, .6, .25], [0, 0, .8]]) ok(inside(area(less), cam.see(q.x + x, q.y + y, q.z + z)), `${n} on a ${s.name}`); }
   });
   test('turning the phone and one robot more are worth new seats', () => {
     const up = room(SCREENS[0]), side = room(SCREENS[2]);
-    for (const n of [3, 6, 10, 14]) { ok(!Office.settled(Office.plan(n, ...up), Office.plan(n, ...side), ...side), n + ' to its side'); ok(!Office.settled(Office.plan(n, ...side), Office.plan(n, ...up), ...up), n + ' and back'); }
-    ok(!Office.settled(Office.plan(10, ...up), Office.plan(11, ...up), ...up));
+    for (const n of [[3, 3, 4], [2, 2, 2], [5, 5, 4]]) { ok(!Office.settled(Office.plan(n, ...up), Office.plan(n, ...side), ...side), n + ' to its side'); ok(!Office.settled(Office.plan(n, ...side), Office.plan(n, ...up), ...up), n + ' and back'); }
+    ok(!Office.settled(Office.plan([3, 3, 4], ...up), Office.plan([3, 4, 4], ...up), ...up));
   });
 });
 

@@ -113,6 +113,30 @@ describe('the AI office: what each robot is doing', () => {
   });
 });
 
+describe('the three offices', () => {
+  const offices = file => Crew.offices(Crew.robots(world(file))), who = list => Object.fromEntries(list.map(o => [o.id, o.robots.map(r => r.id)]));
+  test('ChatGPT, Claude and Grok: everybody of the real board sits in exactly one of them, and the one who leads it comes first', () => {
+    const list = offices(REAL), crew = Crew.robots(world(REAL)); deepEqual(list.map(o => [o.id, o.label, o.robots[0].id]), [['chatgpt', 'CHATGPT OFFICE', 'chatgpt'], ['claude', 'CLAUDE OFFICE', 'claude'], ['grok', 'GROK OFFICE', 'jarvis']]);
+    deepEqual(list.flatMap(o => o.robots.map(r => r.id)).sort(), crew.map(r => r.id).sort()); for (const o of list) for (const r of o.robots) equal(r.office, o.id);
+  });
+  test('without a word on the board everybody has a desk of their own already', () => {
+    deepEqual(who(offices({ projects: [] })), { chatgpt: ['chatgpt', 'sermon-builder', 'ai-study-coach'], claude: ['claude', 'quant', 'trade-research'], grok: ['jarvis', 'real-estate-leads', 'marketplace-flipper', 'kalshi-forecaster'] });
+  });
+  test('the board can move a desk: with the AI a robot runs on, or by naming the office, which counts more', () => {
+    const at = more => robot({ projects: [], agents: [{ id: 'quant', ...more }] }, 'quant').office;
+    equal(at({}), 'claude'); equal(at({ runsOn: 'Grok' }), 'grok'); equal(at({ runsOn: 'ChatGPT' }), 'chatgpt'); equal(at({ office: 'chatgpt', runsOn: 'Grok' }), 'chatgpt'); equal(at({ office: 'the roof' }), 'claude');
+  });
+  test('somebody new gets a desk too', () => {
+    const at = more => robot({ projects: [], agents: [{ id: 'new-one', name: 'New One', ...more }] }, 'new-one').office;
+    equal(at({ runsOn: 'Claude' }), 'claude'); ok(Crew.OFFICES.some(o => o.id === at({})));
+  });
+  test('the sign says who works and who needs Timothy, and an office where nothing happens says so', () => {
+    const list = offices({ projects: [], queues: { claude: [task('a', 'working')], chatgpt: [task('b', 'review')] } }), line = id => list.find(o => o.id === id).line;
+    match(line('claude'), /1 working/); match(line('chatgpt'), /1 needs you/); match(line('grok'), /standby/);
+  });
+  test('an office without anybody in it is not there', () => { const crew = Crew.robots(world({ projects: [] })).filter(r => r.office !== 'claude'); deepEqual(Crew.offices(crew).map(o => o.id), ['chatgpt', 'grok']); deepEqual(Crew.offices([]), []); });
+});
+
 describe('triage: what to look at first', () => {
   const names = list => list.map(x => x.title);
   test('every project is in one place at most, and none that is under way is left out', () => {

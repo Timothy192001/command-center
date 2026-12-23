@@ -15,7 +15,7 @@
 //   weather: null | { place, at, temp, feels, hum, cond, wind, windDir, rain, days: [{ date, hi, lo, cond, rain }], hours: [{ at, temp, cond, rain }], sunrise, sunset } }
 // Anything in it may be missing.
 // do and run, what a button does and what is done at once (never send or start, because a phone only opens another app from a tap):
-//   { type: 'page', id: 'neural' | 'office' | 'projects' }, { type: 'section', id: 'triage' | 'projects' | 'weather' | 'lists' | 'mail' | 'ai' }, { type: 'triage', id: 'review' | 'running' | 'ready' },
+//   { type: 'page', id: 'neural' | 'office' | 'projects' }, { type: 'office', id: 'chatgpt' | 'claude' | 'grok' }, { type: 'section', id: 'triage' | 'projects' | 'weather' | 'lists' | 'mail' | 'ai' }, { type: 'triage', id: 'review' | 'running' | 'ready' },
 //     the page and the section with the projects may say which ones to list, with list: 'current' | 'all' | 'completed',
 //   { type: 'project' | 'robot' | 'domain', id }, { type: 'systems' | 'settings' | 'brief' | 'refresh' | 'hush' | 'close' }, { type: 'send', to: 'grok' | 'gpt' | 'claude' | 'all', text }, { type: 'start', to },
 //   { type: 'queue', to, text }, { type: 'add', list, text }, { type: 'tick', list, id }, { type: 'voice', set: { mute, rate } }, { type: 'motion', set: { pan, pause, reverse } }
@@ -235,6 +235,7 @@
     if (o.type === 'queue' && has(APPS, o.to) && text) return { type: 'queue', to: o.to, text };
     if (o.type === 'voice') return typeof set.mute === 'boolean' ? { type: 'voice', set: { mute: set.mute } } : num(set.rate) !== null ? { type: 'voice', set: { rate: Math.min(1.6, Math.max(.6, num(set.rate))) } } : null;
     if (o.type === 'motion') { const k = ['pan', 'pause', 'reverse'].find(k => typeof set[k] === 'boolean'); return k ? { type: 'motion', set: { [k]: set[k] } } : null; }
+    if (o.type === 'office') return ['chatgpt', 'claude', 'grok'].includes(o.id) ? { type: 'office', id: o.id } : null;
     return ['refresh', 'close'].includes(o.type) ? { type: o.type } : null;
   }
   function desk(ctx, said, self = 'jarvis') {
@@ -271,7 +272,7 @@
       const tasks = k => arr(r[k]).map(t => ({ id: str(t.id), title: line(t.title, 140).replace(/[\s.]+$/, ''), project: str(t.project), status: str(t.status) })).filter(t => t.title);
       const full = line(r.name, 60) || line(r.id, 40), state = ['working', 'review'].includes(r.state) ? r.state : 'standby';
       return {
-        id: str(r.id), full, name: full.split(/\s+\/\s+/)[0], label: line(r.short, 20), runsOn: line(r.runsOn, 30), key: APPS[r.key] ? r.key : appOf(r.runsOn), role: line(r.role, 200), state, silent: r.silent === true, now: line(r.doing, 160).replace(/[\s.]+$/, ''),
+        id: str(r.id), full, name: full.split(/\s+\/\s+/)[0], label: line(r.short, 20), office: str(r.office), runsOn: line(r.runsOn, 30), key: APPS[r.key] ? r.key : appOf(r.runsOn), role: line(r.role, 200), state, silent: r.silent === true, now: line(r.doing, 160).replace(/[\s.]+$/, ''),
         project: isObj(r.project) ? str(r.project.id) : '', projects: arr(r.projects).map(p => str(p.id)).filter(id => w.ids.includes(id)), updated: str(r.updated), done: num(r.done) || 0,
         review: arr(r.review).map(x => ({ kind: str(x.kind), id: str(x.id), text: line(x.text, 160).replace(/[\s.]+$/, '') })).filter(x => x.text), live: tasks('live'), due: tasks('due'), next: tasks('next'), tasks: tasks('tasks'),
       };
@@ -1052,6 +1053,12 @@
     board: w => { const d = w.board.updated; return [`${d ? `The board was last updated ${agoOrIn(daysTo(w.now, d))}${byWhom(w)}.` : 'The board does not say when it was last updated.'} ${connection(w)}`, { actions: [{ label: 'Load it again', do: { type: 'refresh' } }] }]; },
 
     /* ----- pages and controls ----- */
+    office(w, { office, asks }) {
+      const name = { chatgpt: 'The ChatGPT office', claude: 'The Claude office', grok: 'The Grok office' }[office], all = w.robots.filter(r => r.office === office), busy = all.filter(r => r.state === 'working'), due = all.filter(r => r.review.length), quiet = all.filter(r => r.state === 'standby'), act = { type: 'office', id: office };
+      if (!all.length) return [w.robots.length ? `${name} is empty at the moment.` : 'The board has not loaded yet, so I cannot see the offices.', { actions: [go.page('office', 'Open the office')] }];
+      const says = [asks ? `${name} has ${count(all.length)} ${all.length === 1 ? 'desk' : 'desks'}.` : `${name}.`, ...busy.slice(0, 3).map(r => atWork(w, r)), due.length ? `${and(due.map(r => r.name), 4)} ${due.length === 1 ? 'needs' : 'need'} you.` : '', quiet.length ? `${quiet.length === all.length ? 'Everyone' : and(quiet.map(r => r.name), 5)} ${quiet.length === 1 || quiet.length === all.length ? 'is' : 'are'} on standby.` : ''].filter(Boolean).map(t => cap(t));
+      return [says.join(' '), asks ? { actions: [{ label: 'Open ' + name.replace('The', 'the'), do: act }] } : { run: act }];
+    },
     go(w, { place, list }) {
       const [type, where] = PLACES[place], name = { current: 'Your current projects.', all: 'All your projects.', completed: 'Your completed projects.' }[list] || where, extra = list === 'current' || list === 'completed' ? TELL.projects(w, { status: list === 'completed' ? 'done' : list })[0] : place === 'office' ? TELL.crew(w, { q: '' })[0].split('. ')[0] + '.' : place === 'projects' ? TELL.projects(w, { show: true })[0].replace(/^Your projects\. /, '') : place === 'triage' ? gist(w) : place === 'lists' ? TELL.list(w, {})[0] : place === 'mail' ? TELL.mail(w, {})[0] : place === 'weather' && w.weather ? TELL.weather(w, {})[0] : place === 'ai' ? TELL.queues(w)[0] : '';
       return [`${name}${extra ? ' ' + extra : ''}`, { run: type === 'page' || type === 'section' ? { type, id: place, ...(list && { list }) } : { type } }];
@@ -1578,6 +1585,11 @@
     return sure ? Object.keys(LIST_WORDS).find(k => LIST_WORDS[k].has(m[1])) : '';
   }
   const GO = /^(?:(?:go|take me|bring me(?! up to (?:speed|date))|get me|switch|jump|head|navigate|swipe|scroll|flip|move|slide|return|get)(?: (?:back|over|down|up|on|straight|right|left|me|across))*(?: (?:to|into|onto))|(?:open|show|display|view|see|pull up|bring up|put up|get up|load|visit|expand|look at|check out|let me see|find|enter|where is|where are)(?: (?:up|me|us))*|back to|(?:go )?back$)(?: |$)(.*)$/;
+  // One of the three offices: "the Claude office", "chat gpt's room". Alone, or in a question about who sits there and what goes on.
+  const HOUSE = '(?:the |my )?(chat ?gpt|codex|open ?ai|claude|anthropic|grok|jarvis|x ?ai)(?: max)?(?: s)? (?:ai )?(?:office|room|station|team)';
+  const officeOf = name => /^(?:chat|codex|open)/.test(name) ? 'chatgpt' : /^(?:claude|anth)/.test(name) ? 'claude' : 'grok';
+  const officeIn = s => { const m = new RegExp(`^${HOUSE}$`).exec(s); return m && officeOf(m[1]); };
+  const inOffice = q => { const m = new RegExp(`^(?:who (?:is|are|works|sits)(?: working| sitting)?|what (?:is|are)(?: (?:going on|happening|everyone|everybody|they)(?: (?:doing|working on|up to))?)?|how (?:is|are)(?: (?:it going|things|everyone|everybody))?|(?:tell|ask) me about)(?: (?:in|at|inside|with|by))? ${HOUSE}(?: (?:doing|working on|up to))?(?: (?:now|right now|today|at the moment))?$`).exec(q); return m && officeOf(m[1]); };
   const target = s => s.replace(/^(?:(?:the|my|your|our|a|an|all|that|this|of|called|named) )+/, '').replace(/(?: (?:again|now|for me|right now|please))+$/, '').replace(/^(?:project|robot|domain|card|desk)(?: (?:of|for|called|named))? (?=\S)/, '').replace(/ (?:desk|card|project|robot|domain|node|sheet|page|inspector)$/, '');
 
   /* ----- what about it ----- */
@@ -1647,6 +1659,7 @@
     // "open the office and tell me who is working": go there, and answer the rest.
     const both = !deep && /^((?:open|go to|show me|take me to|switch to|pull up) .+?) and (?:then )?((?:tell|show|give|let|what|who|how|which|is|are|brief|read) ?.*)$/.exec(q);
     if (both) { const a = route(w, both[1], 1), b = route(w, both[2], 1); if (['go', 'open'].includes(a[0]) && !['unknown', 'which'].includes(b[0])) return [b[0], { ...b[1], first: a }]; }
+    const at = inOffice(q); if (at) return ['office', { office: at, asks: true }];
     if (/^(?:(?:go|back|take me|get me|to|the) )*home(?: (?:screen|page|view|now|again))*$/.test(q)) return ['go', { place: 'neural' }];
     if (/^(?:hide|filter out) (?:(?:all|the|my) )*(?:old|older|stale|inactive|quiet) (?:projects?|ones)$/.test(q)) return ['go', { place: 'projects', list: 'current' }];
     const only = /^(?:just|only|now) (.+)$/.exec(q), chosen = only && listed(w, only[1], true); if (chosen) return ['go', { place: 'projects', list: chosen }];
@@ -1655,6 +1668,7 @@
       const to = target(move[1]), looks = /^(?:show|see|let me see|display|view|find|look at|check out|where)/.test(q);
       if (!to) return /back/.test(q) ? ['go', { place: 'neural' }] : ['blank', {}];
       const p = exactly(w, to, /\bproject\b/.test(move[1])) || exactly(w, move[1]); if (p) return ['open', { p }];
+      const office = officeIn(plain(move[1])); if (office) return ['office', { office }];
       const list = listed(w, move[1], true); if (list) return ['go', { place: 'projects', list }];
       const place = PLACE.find(([, re]) => re.test(to)); if (place && !(place[0] === 'lists' && /\b(?:week|month)/.test(move[1]))) return ['go', { place: place[0] }];
       const f = find(w, to);
@@ -1928,7 +1942,7 @@
   const words = v => str(v).slice(0, 8000).replace(HIDDEN, ' ').replace(/\s+/g, ' ').replace(/([ .,!?;:'"-]{20})[ .,!?;:'"-]+/g, '$1').trim().slice(0, 6000);      // an endless row of dots would cost every rule time
   const tidy = s => s.replace(HIDDEN, ' ').replace(/\s+/g, ' ').replace(/ ([.,;:!?])(?=\s|$)/g, '$1').replace(/([.!?\u2026])\.(?=\s|$)/g, '$1').replace(/([.!?]["\u201d])\.(?=\s|$)/g, '$1').replace(/([a-z\d])'(?=[a-z])/gi, '$1\u2019').replace(/(s)'(?=\s|$)/g, '$1\u2019').trim();
   // Anything that is not on this list is not his to do by himself: a phone only opens another app from a tap.
-  const HARMLESS = set('page robot domain project triage section systems settings brief refresh queue add tick voice hush close motion');
+  const HARMLESS = set('page office robot domain project triage section systems settings brief refresh queue add tick voice hush close motion');
   const QUIET = set('hello thanks how who help joke no yes why hush bye voice motion refresh time date until math add tick chore offer howto level leaving repeat blank weather rain wear wind humidity sun systems board settings');      // these don't change the subject
   const PUBLIC = { howto: 'help', level: 'voice', leaving: 'bye', pair: 'status', both: 'tasks', item: 'list', nowhere: 'go' };
   // Phones type curly apostrophes and quotes by themselves. Every rule reads straight ones, and what goes on a list or to an AI gets his own back.
