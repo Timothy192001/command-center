@@ -143,7 +143,7 @@
   }
 
   /* ---------- on this device ---------- */
-  const SLOT = 'command-center.speech', DAY = 864e5;
+  const SLOT = 'command-center.speech', DAY = 864e5, WEEK = 7 * DAY;
   const PAUSE = 1200, CAP = 30e3;            // so long a silence means you are done, and no question takes longer than this
   const NOTHING = 8e3, LAST = 800;           // not a word for this long is nothing at all. After "done" the last words get this long to arrive
   const GAP = 90;                            // an iPhone loses what is said right after a cancel
@@ -171,6 +171,8 @@
     const ua = String(nav.userAgent || ''), ios = /iP(hone|ad|od)/.test(ua) || (/Macintosh/.test(ua) && nav.maxTouchPoints > 1), electron = /Electron\//.test(ua);
     const apple = ios || (/Macintosh.*Safari\//.test(ua) && !/Chrom|Edg|Firefox/.test(ua)), phone = ios || /Android/i.test(ua);
     const home = nav.standalone === true || !!w.matchMedia?.('(display-mode: standalone)')?.matches, shut = apple && home;      // Apple keeps speech recognition out of apps on the home screen
+    const ALLOW = 'I\u2019m not allowed to use the microphone. ' + (home ? 'On your iPhone open Settings, Apps, Safari, Microphone, and choose Allow. Also check Settings, Privacy & Security, Speech Recognition. Then tap again.'
+      : 'Tap the button beside the address, then Website Settings, and set Microphone to Allow. Also check Settings, Privacy & Security, Speech Recognition. Then tap again.');
     const clock = () => w.performance?.now ? w.performance.now() : Date.now(), today = () => (w.Date || Date).now();
     // A set of named timers: a name that is used again replaces the one before.
     const timers = () => {
@@ -178,7 +180,7 @@
       return { at(n, ms, f) { off(n); t[n] = w.setTimeout(() => { delete t[n]; f(); }, ms); }, has: n => n in t, off: (...names) => names.forEach(off), clear: () => Object.keys(t).forEach(off) };
     };
     const tell = (type, more) => { try { on?.({ type, ...more }); } catch (e) { (w.console || console).warn(e); } };      // a fault in the page must not leave him stuck
-    const problem = p => { const { kind, text } = typeof p === 'string' ? { kind: p } : p; tell('problem', { kind, text: text || SAYS[kind] || SAYS.failed }); };
+    const problem = p => { const { kind, text } = typeof p === 'string' ? { kind: p } : p; tell('problem', { kind, own: !!text, text: text || (kind === 'mic' && ios ? ALLOW : SAYS[kind]) || SAYS.failed }); };      // own: it says something particular, not just what always is said
     const hidden = () => !!doc && (doc.hidden === true || doc.visibilityState === 'hidden');
 
     let state = 'idle', busy = false, gone = false, calls = 0;      // calls: goes up when something new begins, so that an older stream() knows it is over
@@ -216,11 +218,11 @@
     attempt(() => { const n = JSON.parse(w.localStorage.getItem(SLOT)); if (n?.ua === place) note = n; });
     const keep = n => { note = n; attempt(() => n.blocked || n.works ? w.localStorage.setItem(SLOT, JSON.stringify({ ua: place, ...n })) : w.localStorage.removeItem(SLOT)); };
     const jot = n => { keep(n); changed(); };
-    const blocked = () => !!note.blocked && !(note.until < today());
+    const blocked = () => !!note.blocked && note.until >= today();      // never for good: an iPhone no longer says in its name that it has a new version. Without an end it is from an earlier version of this page, which gave up too soon
     const canRecord = () => typeof conf.transcribe === 'function' && !!w.MediaRecorder && !!nav.mediaDevices?.getUserMedia;
     // On a home screen the recogniser gets one try, in case Apple lets it in one day. With a key the recording is the safer bet there.
     const engine = () => Recogniser && conf.recognition && !electron && !blocked() && !(shut && !note.works && canRecord()) ? 'yes' : canRecord() ? 'recorder' : 'typing';
-    const canSpeak = () => !!synth && !!Utterance && (list.length > 0 || sung || !settled);
+    const canSpeak = () => !!synth && !!Utterance && (list.length > 0 || sung || !settled || ios);      // an iPhone can always speak, also when its list of voices stays empty
     const canWake = () => engine() === 'yes' && !phone && !shut;
     const can = () => ({ speak: canSpeak(), voice: !canSpeak() ? 'no' : list[0]?.british && list[0].male ? 'british' : 'other', listen: engine(), wake: canWake() });
 
@@ -242,6 +244,7 @@
     function close(e, text, trouble) {
       if (e.over) return;
       e.over = true; e.t.clear(); e.free?.(); if (ear === e) ear = null;
+      if (e.up && !e.writing && text !== null) chime(false);
       session(); go('heard');
       if (trouble) problem(trouble);
       const said = squeeze(String(text ?? ''));
@@ -262,9 +265,9 @@
     function recognise(e) {
       let rec; try { rec = new Recogniser(); } catch (x) { return instead(e, 'failed'); }
       let up = false; e.rec = rec; e.began = clock();
-      const sign = () => { alive(); if (up) return; up = started = true; e.t.off('inert'); if (!e.text) e.t.at('nothing', NOTHING, () => close(e, '', 'no-speech')); pulse(e); };
+      const sign = () => { alive(); if (up) return; up = started = true; e.t.off('inert', 'asking'); begun(e); if (!e.text) e.t.at('nothing', NOTHING, () => close(e, '', 'no-speech')); pulse(e); };
       const noise = on => () => { sign(); e.base = on ? .22 : .05; };
-      e.free = () => { unhook(rec, EARS); attempt(() => rec.abort()); };
+      e.free = () => { unhook(rec, EARS); if (!e.ended) letGo(rec); attempt(() => rec.abort()); };
       e.finish = () => { e.t.at('last', LAST, () => close(e, e.text)); attempt(() => rec.stop()); };
       Object.assign(rec, {
         lang, continuous: false, interimResults: true, maxAlternatives: 1, onstart: sign, onaudiostart: sign,
@@ -275,11 +278,12 @@
           if (e.text !== was && !e.done) e.t.at('pause', PAUSE, () => settle(e));
         },
         onerror: ev => failed(e, ev?.error),
-        onend: () => e.text || e.done ? close(e, e.text) : up ? close(e, '', 'no-speech') : failed(e, 'inert'),
+        onend: () => { e.ended = true; return e.text || e.done ? close(e, e.text) : up ? close(e, '', 'no-speech') : failed(e, 'inert'); },
       });
       e.t.at('cap', CAP, () => settle(e));
-      // While the browser asks if the page may listen there are no events either, so the first time there is patience. Not on a home screen, where that silence is what a blocked recogniser gives.
-      const inert = ms => e.t.at('inert', ms, () => failed(e, 'inert')); inert(started ? 4e3 : shut && !note.works ? 1500 : 20e3);
+      // While the browser asks if the page may listen there are no events either, so the first time there is patience. Less on a home screen, where that silence is also what a blocked recogniser gives.
+      const inert = ms => e.t.at('inert', ms, () => failed(e, 'inert')); inert(started ? 4e3 : shut && !note.works ? 7e3 : 20e3);
+      if (!started) e.t.at('asking', 1200, () => tell('asking'));      // most likely the phone is asking you something, so the page can say what to answer
       try { rec.start(); } catch (x) { return failed(e, x?.name === 'NotAllowedError' ? 'not-allowed' : 'aborted'); }
       if (!started && !shut) attempt(() => nav.permissions.query({ name: 'microphone' }).then(p => { if (p.state === 'granted' && e.t.has('inert')) inert(5e3); }, () => {}));      // nothing left to ask, so nothing to wait for
     }
@@ -291,23 +295,26 @@
         case 'no-speech': return close(e, '', e.done ? null : 'no-speech');
         case 'aborted':
           // Chrome does this now and then when the recogniser before this one has only just stopped.
-          if (ios || e.again || e.done || clock() - e.began > 1500) return close(e, '');
+          if (e.again || e.done || clock() - e.began > 1500) return close(e, '', ios && !quiet && !e.done ? 'silent' : null);
           e.again = true; e.free(); e.rec = null; e.t.at('again', 250, () => recognise(e)); return;
         case 'not-allowed':
           if (canRecord() && !quiet) jot({ blocked: code, until: today() + DAY });      // an iPhone has a separate switch for speech recognition, so next time the recording gets a chance
           return close(e, '', quiet ? null : 'mic');
-        case 'audio-capture': return close(e, '', NONE);
+        case 'audio-capture':
+          // An iPhone also says this when the sound of a moment ago still has the microphone's place.
+          if (ios && !e.again && !e.done) { e.again = true; e.free(); e.rec = null; e.t.at('again', 300, () => recognise(e)); return; }
+          return close(e, '', ios ? { kind: 'mic', text: 'The microphone is busy. Close other apps or calls that use it, then tap again.' } : NONE);
         case 'inert':
           if (!shut || started) return instead(e, quiet ? null : 'silent');
           // Should it start after all within a minute, because the question about the microphone was answered late, then it does work here.
           e.free = null; unhook(rec, EARS); own.at('late', 60e3, () => { unhook(rec, EARS); attempt(() => rec.abort()); });
           rec.onstart = rec.onaudiostart = () => { own.off('late'); unhook(rec, EARS); attempt(() => rec.abort()); jot({}); };
-          jot({ blocked: 'silent' });
+          jot({ blocked: 'silent', until: today() + WEEK });
           return instead(e, 'blocked');
         case 'service-not-allowed':
           // In Safari itself this means that dictation is switched off. That can change, so there it gets a new chance every day.
-          jot({ blocked: code, ...(!shut && { until: today() + DAY }) });
-          return instead(e, { kind: 'blocked', text: apple && !shut ? 'Speech recognition is switched off on this device. Turn on Dictation in its settings, under Keyboard, or type.' : '' });
+          jot({ blocked: code, until: today() + (shut ? WEEK : DAY) }); noted = clock();
+          return instead(e, { kind: 'blocked', text: apple && !shut ? 'Dictation is switched off, so I can\u2019t hear you. Turn it on in Settings, General, Keyboard, and try again. Or type.' : '' });
         case 'network':
           if (nav.onLine === false) return close(e, '', 'network');
           if (++faults > 1) jot({ blocked: code, until: today() + DAY });      // some browsers have the recogniser, but no service behind it
@@ -320,6 +327,32 @@
       e.free?.(); e.free = e.rec = null; e.t.clear();
       if (canRecord() && !e.done) record(e, true); else close(e, '', trouble);
     }
+
+    // An iPhone takes a moment to give the microphone back, and swallows what is said before that is done. Speaking waits for it, but never long.
+    let leaving = null, noted = -1e9;      // noted: when dictation turned out to be switched off
+    function letGo(rec) {
+      if (!ios) return; leaving = rec;
+      const gone = () => { if (leaving !== rec) return; rec.onend = null; leaving = null; own.off('leaving'); if (job?.held) { const go = job.held; job.held = null; go(); } };
+      rec.onend = gone; own.at('leaving', 600, gone);
+    }
+
+    /* ---------- the chimes ----------
+       Two short notes up when he begins to listen, two down when he has stopped. */
+    function begun(e) { if (e.up) return; e.up = true; tell('ready'); chime(true); }
+    function chime(up) {
+      if (conf.mute || hidden() || gone) return;
+      attempt(() => {
+        const ctx = tuned(), at = ctx.currentTime + .01;
+        (up ? [659, 988] : [784, 523]).forEach((hz, i) => {
+          const o = ctx.createOscillator(), g = ctx.createGain(), t = at + i * .07; o.type = 'sine'; o.frequency.value = hz;
+          g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.09, t + .008); g.gain.exponentialRampToValueAtTime(.0001, t + .085);
+          o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + .1);
+        });
+      });
+      own.at('rest', 1500, rest);
+    }
+    // Lets go of the sound when nobody needs it, but not while he listens or speaks: on an iPhone that could take the microphone or his voice with it.
+    function rest() { if (ear || job) own.at('rest', 1500, rest); else attempt(() => sound?.suspend?.()?.catch?.(() => {})); }
 
     /* ---------- hearing with a recording ---------- */
     let sound = null;      // one AudioContext for all recordings: an iPhone only wakes it up in a tap, and from then on it may be used again
@@ -342,7 +375,7 @@
       const kind = (apple ? ['audio/mp4', 'audio/webm;codecs=opus'] : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']).find(k => attempt(() => w.MediaRecorder.isTypeSupported(k)));
       const done = () => {
         if (e.over || e.writing) return;
-        e.writing = e.done = true; unhook(tape, TAPE); e.t.clear(); e.free = null; hangUp(); session();
+        e.writing = e.done = true; unhook(tape, TAPE); e.t.clear(); e.free = null; hangUp(); session(); chime(false);
         const blob = new (w.Blob || Blob)(parts, { type: tape.mimeType || kind || parts[0]?.type || '' });
         if (!blob.size) return close(e, '', 'failed');
         if (!hear.spoke && !hear.deaf && hear.peak < .004) return close(e, '', 'no-speech');
@@ -352,7 +385,7 @@
       try {
         try { tape = new w.MediaRecorder(stream, { audioBitsPerSecond: 64e3, ...(kind && { mimeType: kind }) }); } catch (x) { tape = new w.MediaRecorder(stream); }
         tape.ondataavailable = ev => { if (ev.data?.size) parts.push(ev.data); }; tape.onstop = done; tape.onerror = () => settle(e);
-        tape.start();
+        tape.start(); begun(e);
       } catch (x) { return close(e, '', 'failed'); }
       e.finish = () => { e.t.off('pulse'); e.t.at('last', 2e3, done); try { tape.stop(); } catch (x) { done(); } };
       e.t.at('cap', CAP, () => settle(e)); alive();
@@ -474,22 +507,27 @@
         utter(j, j.queue[0], v, (ok, why) => {
           if (j.over) return;
           if (ok) { j.queue.shift(); return next(j); }
+          if (/not-allowed/.test(why)) unlocked = false;
+          // On an iPhone the microphone or a chime that ends can cut him off. He begins that sentence once more.
+          if (ios && !j.again && /cancell?ed|interrupted|audio-busy/.test(why)) { j.again = j.waiting = true; j.t.at('gap', 350, begin); return; }
           if (/not-allowed|cancell?ed|interrupted/.test(why)) return finish(j, false);      // it needs a tap first, or something else on the page or the phone took over
           if (v) { duds.add(v.uri); if (tries < 2) return next(j, tries + 1); }
           faint = true; finish(j, false);
         });
       };
+      if (leaving) { j.waiting = true; j.held = () => { if (!j.over) { j.waiting = false; next(j, tries); } }; return; }
       const wait = GAP - (clock() - cancelled); if (wait > 0) { j.waiting = true; j.t.at('gap', wait, begin); } else begin();
     }
     // One sentence. done(true) when it was said, done(false, why) when nothing came out.
     function utter(j, text, v, done) {
-      const u = j.u = new Utterance(text), map = beats(text, j.rate), limit = !v || v.local ? 3e3 : 5e3; let from = null, seen = null, skew = 0, mark = -1e9, still = 0;      // j.u also keeps it from being cleared away in mid-sentence
+      const u = j.u = new Utterance(text), map = beats(text, j.rate), limit = !v || v.local ? 3e3 : 5e3; let from = null, seen = null, twice = false, skew = 0, mark = -1e9, still = 0; const asked = clock();      // j.u also keeps it from being cleared away in mid-sentence
       const end = (ok, why) => { if (j.u !== u) return; j.u = null; unhook(u, MOUTH); j.t.off('start', 'nudge', 'end', 'look'); done(ok, why); };
       const start = () => { if (from !== null) return; from = clock(); sung = unlocked = true; faint = false; j.t.off('start', 'nudge'); j.t.at('end', (map.long * 2 + 4) * 1e3, late); alive(); };
       const late = () => { if (clock() - mark < 3e3) j.t.at('end', 3e3, late); else end(true); };      // no word about the end, and by now it must be over
       // It can be over without a word about it. And when there was no word about the beginning either: a dead voice never gets to an end, or it is there at once.
       const look = () => {
         if (synth.speaking || synth.pending) { seen ??= clock(); still = 0; } else if (seen !== null && ++still > 12) { const said = from !== null || clock() - seen - 600 > map.long * 400; if (said && from === null) shy = sung = true; return end(said, 'silent'); }
+        if (ios && !twice && from === null && seen === null && clock() - asked > 500) { twice = true; attempt(() => synth.speak(u)); }      // it was lost without a word
         if (from !== null) tell('level', { level: loudness(map, (clock() - from) / 1e3 + skew) }); if (j.u === u) j.t.at('look', 50, look);
       };
       const voice = v && raw().find(x => (x.voiceURI || x.name) === v.uri && String(x.lang).replace(/_/g, '-') === v.lang); if (voice) u.voice = voice;
@@ -535,8 +573,10 @@
     }
     // An iPhone only talks when it began to in a tap. A silent word in the first one is enough for the rest of the visit.
     function unlock() {
-      if (gone || unlocked || job || (ear && !ear.writing) || !synth || !Utterance || synth.speaking || synth.pending) return;
-      attempt(() => { const u = blank = new Utterance(' '); u.volume = 0; u.onstart = u.onend = () => { unlocked = true; if (blank === u) blank = null; }; synth.speak(u); });
+      if (gone) return;
+      if (!ear) { tuned(); own.at('rest', 1500, rest); }      // the chimes need the same tap
+      if (unlocked || job || (ear && !ear.writing) || !synth || !Utterance || synth.speaking || synth.pending) return;
+      attempt(() => { const u = blank = new Utterance(' '); u.volume = 0; u.onstart = u.onend = () => { unlocked = true; if (blank === u) blank = null; }; u.onerror = ev => { if (ev?.error !== 'not-allowed') unlocked = true; if (blank === u) blank = null; }; synth.speak(u); });      // cut off is fine: it was the tap that counts
     }
 
     /* ---------- the page ---------- */
@@ -553,7 +593,11 @@
     function think(on) { busy = !!on; if (on || !ear) go(on ? 'think' : 'thought'); }      // a recording that is being written out is thinking as well
     // Out of sight everything stops. A phone would freeze it halfway, and go on with it much later.
     function leave() { calls++; if (ear && !ear.writing) close(ear, null); silence(); nap(); }
-    const look = () => { if (hidden()) return leave(); faint = false; duds.clear(); refresh(); nap(); };
+    const look = () => {
+      if (hidden()) return leave();
+      if (note.blocked && !shut && clock() - noted < 600e3) jot({});      // back from the settings, perhaps with dictation switched on: a new chance
+      faint = false; duds.clear(); refresh(); nap();
+    };
     const online = () => { duds.clear(); if (/network|broken/.test(tired)) { tired = ''; misses = 0; } nap(); }, touched = () => { if (tired === 'tap') { tired = ''; nap(); } };
     const wired = [[doc, 'visibilitychange', look], [w, 'pagehide', leave], [w, 'pageshow', look], [w, 'online', online], [w, 'pointerup', touched], [synth, 'voiceschanged', refresh]];
     for (const [thing, type, f] of wired) thing?.addEventListener?.(type, f);

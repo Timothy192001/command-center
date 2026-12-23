@@ -57,16 +57,20 @@ How you talk to him depends on what the device allows a web page to do:
 
 | Where | How you talk |
 |---|---|
-| iPhone or iPad, in Safari | Speak. Allow the microphone the first time. |
-| iPhone or iPad, opened from the home screen | Apple does not let home-screen web apps recognise speech. The question box opens instead: press the microphone key on the keyboard, talk, and pause. Jarvis still answers out loud. |
+| iPhone or iPad, in Safari | Speak. Allow the microphone and speech recognition the first time. Dictation has to be on (**Settings → General → Keyboard**). |
+| iPhone or iPad, opened from the home screen | The page tries the microphone first. Where Apple does not let a home-screen app recognise speech, the button becomes **TAP TO DICTATE**: it opens the keyboard, you press its microphone key, talk, and pause. Jarvis still answers out loud. *Try the microphone again* gives it another chance. |
 | Android and computers, in Chrome, Edge or Safari | Speak. |
 | Desktop app | Type, and Jarvis answers out loud. |
 | Anywhere, with a Grok or ChatGPT key that works (see below) | Speak. The recording is turned into text by the company the key belongs to. |
 
 He picks the best British male voice the device has. In Chrome and Edge on a computer that can be an online voice; the settings
 mark those, in case you would rather pick another. On an iPhone you can get a better one in **Settings → Accessibility →
-Spoken Content → Voices → English (UK)**: download **Daniel (Enhanced)** or **Arthur**. The voice, its speed and pitch, mute, hands-free and the wake word are under
+Spoken Content → Voices → English (UK)**: download **Daniel (Enhanced)** or **Arthur**. The voice, its speed and pitch, mute, conversation mode and the wake word are under
 **SYSTEMS → Voice & AI settings**.
+
+He speaks every answer, also when you type. On the voice screen **AUDIO ON / OFF** shows whether he does, and **CONVERSATION** makes him
+listen again by himself after each answer. Two short notes going up mean that he is listening, two going down that he has heard you.
+The line at the bottom plays a test. A web page cannot see the silent mode or the volume of an iPhone, so if nothing comes out, look there first.
 
 **Open questions (optional).** Without a key, a question Jarvis cannot answer from your dashboard is handed to Grok, ChatGPT or
 Claude with one tap. With your own API key (same settings) he answers those himself. The key stays on that device: it is never

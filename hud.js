@@ -15,6 +15,7 @@
 const $ = id => document.getElementById(id), { esc, WEB } = App, S = () => App.state;
 const main = $('main'), pager = $('pager'), sheet = $('sheet'), voiceBox = $('voice');
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const COARSE = matchMedia('(pointer: coarse)').matches;      // a finger: a phone or a tablet
 const wide = () => main.clientWidth >= 900;                      // the same width as in app.css
 const plural = (n, one, more = one + 's') => n + ' ' + (n === 1 ? one : more);
 const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
@@ -473,7 +474,11 @@ function act(d) {
     case 'settings': closeVoice(); openSettings(); break;
     case 'about': openSettings('about'); break;
     case 'voice': if (d.set) setVoice(d.set); else openVoice(); break;
-    case 'ask': respond(d.text, voiceBox.open ? inVoice : shown?.ask ? inSheet : inDock, voiceBox.open); break;
+    case 'ask': voice.unlock(); respond(d.text, voiceBox.open ? inVoice : shown?.ask ? inSheet : inDock, true).then(again); break;
+    case 'mic': voice.unlock(); voice.set({ recognition: true }); listen(shown?.ask && !voiceBox.open ? inSheet : inVoice); break;      // forget that it was blocked
+    case 'dictate': dictate(voiceBox.open ? $('vText') : $('shText')); break;
+    case 'aloud': quiet(); voice.unlock(); voice.say(d.text, { pitch: d.pitch }).then(ok => { if (!ok && voice.state === 'idle') App.toast(SILENT); }); break;
+    case 'audio': audio(true); break;
     case 'brief': if (voiceBox.open) { respond('brief me', inVoice, true).then(again); break; } closeSheet(); goto('projects'); speakBrief(); break;      // on the voice screen it is simply his next answer
     case 'refresh': App.refresh().then(ok => App.toast(ok ? 'The newest board from GitHub is showing.' : 'GitHub didn\u2019t answer, so this is the last saved copy.')); break;
     case 'send': App.send(d.to, d.text); break;
@@ -524,6 +529,13 @@ const inSheet = {
 };
 
 const PITCH = { claude: -.04, chatgpt: .08, 'real-estate-leads': .14, 'marketplace-flipper': .2, 'kalshi-forecaster': .04, quant: -.1, 'trade-research': -.07, 'sermon-builder': -.13, 'ai-study-coach': .17 };      // so the robots don't all sound like Jarvis
+// What he said did not come out, for instance because the phone wanted a tap of its own. Then the answer gets a button that says it in that tap.
+const IPHONE = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const SILENT = IPHONE ? 'Nothing came out. Switch off silent mode, turn the volume up, and tap again.' : 'Nothing came out. Check the volume of this device, and try again.';
+function spokenAt(place, mine, ok, text, pitch, shownText, actions = []) {
+  if (ok || mine !== turn || S().voice.mute || !voice.can().speak || document.hidden) return;
+  place.says(shownText, [{ label: '\u25b6 Play it aloud', do: { type: 'aloud', text, pitch } }, ...actions]);
+}
 async function respond(raw, place, spoken) {
   const text = String(raw || '').trim(); if (!text) return;
   quiet();
@@ -531,11 +543,12 @@ async function respond(raw, place, spoken) {
   last[robot] = a.about; speaker = robot;
   place.asked(text);
   if (a.known || !AI.saved()) {
-    place.says(a.text, a.actions);
+    const silent = spoken && S().voice.mute && place !== inVoice && a.run?.type !== 'voice';      // the voice screen shows it by itself
+    place.says(a.text, silent ? [...a.actions || [], { label: 'Audio is off. Turn it on', do: { type: 'audio' } }] : a.actions);
     const after = a.run?.type === 'close', first = a.run && !after && a.run.type !== 'hush';
     if (first) { const box = voiceBox.open ? voiceBox : sheet.open ? sheet : null; act(a.run); showing = !!box && (!box.open || box.classList.contains('out')); }
     if (a.run?.type === 'hush') return;
-    if (spoken && !S().voice.mute) await voice.say(a.say, { pitch });
+    if (spoken && !S().voice.mute) { const ok = await voice.say(a.say, { pitch }); spokenAt(place, mine, ok, a.say, pitch, a.text, a.actions); }
     if (after && mine === turn) act(a.run);
     return a;
   }
@@ -547,7 +560,7 @@ async function respond(raw, place, spoken) {
     if (mine !== turn) return;
     said[robot] = [...messages, { role: 'assistant', text: r.text }].slice(-12);
     place.says(r.text + (r.stopped === 'length' ? ' \u2026' : ''), []);
-    voice.think(false); await speech?.end();
+    voice.think(false); if (speech) { const ok = await speech.end(); spokenAt(place, mine, ok, r.text, pitch, r.text); }
   } catch (e) {
     if (mine !== turn || e.kind === 'stopped') return;
     voice.think(false); speech?.stop?.();
@@ -559,6 +572,10 @@ async function respond(raw, place, spoken) {
 
 /* ---------- voice mode ---------- */
 const TYPE = 'This device doesn\u2019t let the page use speech recognition. Tap the box below, then the microphone key on your keyboard, and just talk: I answer when you stop.';
+const ASKING = 'Starting the microphone. If your phone asks, allow the microphone and speech recognition.';
+const HELP = [{ label: 'Dictate instead', do: { type: 'dictate' } }, ...(WEB ? [{ label: 'Try the microphone again', do: { type: 'mic' } }] : [])];
+// An iPhone only brings up the keyboard for a box that gets the focus in a tap, and not for one that has it already.
+function dictate(box) { if (document.activeElement === box) box.blur(); box.focus(); }
 const STARTERS = [['Brief me', 'brief me'], ['What needs my review?', 'what needs my review'], ['What\u2019s running now?', 'what is running right now'], ['Weather', 'what is the weather like']].map(([label, text]) => ({ label, do: { type: 'ask', text } }));
 const voice = Voice.create({ recognition: WEB, transcribe: null, lang: 'en-US', on: heard });
 
@@ -568,59 +585,72 @@ function openVoice(text) {
   if (!voiceBox.open) {
     const keys = document.activeElement?.matches(':focus-visible');
     voiceBox.showModal(); (keys ? $('vMic') : voiceBox).focus({ preventScroll: true });
-    if (orb === undefined) { orb = make(() => Orb.mount($('orbCv'), { reduce: STILL })); if (!orb) $('vOrb').classList.add('flat'); } else orb?.resize();
+    // The picture comes a moment later: first the microphone has to open, within this tap.
+    setTimeout(() => {
+      if (!voiceBox.open) return;
+      if (orb === undefined) { orb = make(() => Orb.mount($('orbCv'), { reduce: STILL })); if (!orb) $('vOrb').classList.add('flat'); } else orb?.resize();
+      engines(); mooded();
+    });
     put($('vYou'), ''); put($('vSays'), ''); buttons($('vActs'), STARTERS);
-    engines(); mooded();
+    mooded();
   }
   if (text) return respond(text, inVoice, true).then(again);
   listen(inVoice);
 }
 function closeVoice() { if (voiceBox.open) voiceBox.close(); }
-voiceBox.addEventListener('close', () => { clearTimeout(dictated); ended(); engines(); mooded(); });
+voiceBox.addEventListener('close', () => { clearTimeout(dictated); clearTimeout(next); ended(); engines(); mooded(); });
 // Asks for what you say, and answers it. free: hands-free, so he listens by himself, and the last answer with its buttons stays until you say something.
 async function listen(place, free = false) {
   const how = voice.can().listen;
   if (how === 'typing' || how === 'no') {
-    if (place === inVoice) { put($('vSays'), TYPE); buttons($('vActs'), STARTERS); }
-    return (place === inVoice ? $('vText') : $('shText')).focus();
+    quiet(); if (place === inVoice) { put($('vSays'), TYPE); buttons($('vActs'), [...HELP.slice(1), ...STARTERS]); }
+    return dictate(place === inVoice ? $('vText') : $('shText'));
   }
   quiet(); const mine = turn;
   if (place === inVoice && !free) { put($('vYou'), ''); buttons($('vActs')); }
-  hearing = place; alone = free;
+  hearing = place; alone = free; ears = false; mooded();
   const text = await voice.listen();
   if (mine !== turn || !(place === inVoice ? voiceBox : sheet).open) return;
   if (place === inSheet) $('shText').value = '';
   if (text) { await respond(text, place, true); again(); }
 }
-let hearing = null, alone = false, dictated;      // where it hears for, whether it listens by itself, and the pause after dictating
+let hearing = null, alone = false, ears = false, asked = false, next, dictated;      // ears: the microphone is really on. asked: the text about allowing it is showing. next: his next turn      // where it hears for, whether it listens by itself, and the pause after dictating
 // Hands-free: after an answer it listens again. A phone may refuse that without a tap, and then it simply waits for one.
-function again() { if (S().voice.handsfree && voiceBox.open && voice.state === 'idle' && ['yes', 'recorder'].includes(voice.can().listen)) listen(inVoice, true); }
+function again() {
+  const mine = turn; clearTimeout(next);      // a moment later: a phone first has to finish with the sound of what he said
+  if (S().voice.handsfree) next = setTimeout(() => { if (mine === turn && S().voice.handsfree && voiceBox.open && !document.hidden && !document.body.classList.contains('typing') && voice.state === 'idle' && ['yes', 'recorder'].includes(voice.can().listen)) listen(inVoice, true); }, 300);
+}
 
 function mooded() {
   const m = mood(), how = voice.can().listen, typing = how === 'typing' || how === 'no';
   word();
   put($('vWord'), WORDS[m] || 'STANDING BY'); $('vState').dataset.mood = voiceBox.dataset.mood = m;
-  put($('vMicText'), { listening: 'LISTENING \u00b7 TAP WHEN DONE', thinking: 'THINKING \u00b7 TAP TO STOP', speaking: 'TAP TO INTERRUPT' }[m] || (typing ? 'TYPE OR DICTATE' : 'TAP TO SPEAK'));
-  $('shMic').classList.toggle('on', m === 'listening' && hearing === inSheet);
+  put($('vMicText'), { listening: ears ? 'LISTENING \u00b7 TAP WHEN DONE' : 'STARTING THE MICROPHONE\u2026', thinking: 'THINKING \u00b7 TAP TO STOP', speaking: 'TAP TO INTERRUPT' }[m] || (typing ? COARSE ? 'TAP TO DICTATE' : 'TYPE OR DICTATE' : 'TAP TO SPEAK'));
+  voiceBox.dataset.ears = m === 'listening' && ears ? 'on' : 'off';
+  const off = S().voice.mute, mum = !voice.can().speak; $('vHint').classList.toggle('warn', off || mum);
+  put($('vHint'), mum ? 'This device can\u2019t speak, so answers are only shown.' : off ? 'Audio is off, so answers are only shown. Tap to turn it on.' : IPHONE ? 'No sound? Switch off silent mode and turn the volume up. Tap to test.' : 'Tap here to test the sound.');
+  $('shMic').classList.toggle('on', m === 'listening' && ears && hearing === inSheet);
   neural?.mood(m); orb?.mood(m);
   put($('briefBtn'), talking.brief ? 'STOP' : 'BRIEF ME');
 }
 function heard(e) {
   if (e.type === 'state') { if (e.state !== 'speaking' && e.state !== 'thinking') { city?.talk(null, 0); } mooded(); }
   else if (e.type === 'level') { neural?.level(e.level); orb?.level(e.level); if (voice.state === 'speaking') city?.talk(speaker || 'jarvis', e.level); }
+  else if (e.type === 'ready') { ears = true; if (asked) { asked = false; put($('vSays'), ''); } mooded(); }
+  else if (e.type === 'asking') { if (alone) return; if (voiceBox.open) { asked = true; put($('vSays'), ASKING); buttons($('vActs'), HELP.slice(0, 1)); } else App.toast(ASKING); }
   else if (e.type === 'partial') { if (hearing === inSheet) $('shText').value = e.text; else put($('vYou'), e.text); }
   else if (e.type === 'wake') openVoice(e.text);
   else if (e.type === 'voices' || e.type === 'can') { systems(); mooded(); if (shown?.kind === 'settings') shown.voices?.(); }
   else if (e.type === 'problem' && !(alone && ['no-speech', 'silent'].includes(e.kind))) {      // hands-free, saying nothing is fine
-    const text = e.kind === 'blocked' ? TYPE : e.text;
-    if (voiceBox.open) { put($('vSays'), text); buttons($('vActs'), STARTERS); if (e.kind === 'blocked') $('vText').focus(); }
+    const text = e.kind === 'blocked' && !e.own ? TYPE : e.text, stuck = ['blocked', 'mic', 'silent'].includes(e.kind); asked = false;
+    if (voiceBox.open) { put($('vSays'), text); buttons($('vActs'), stuck ? [...HELP, ...STARTERS.slice(0, 2)] : STARTERS); if (e.kind === 'blocked') $('vText').focus(); }
     else if (text) App.toast(text);
     systems(); mooded();
   }
 }
 for (const b of document.querySelectorAll('[data-voice]')) b.addEventListener('click', () => openVoice());
 function mic() {
-  voice.unlock();
+  voice.unlock(); clearTimeout(next);
   if (voice.state === 'listening') return voice.stopListening();
   if (mood() === 'thinking') return quiet();
   listen(inVoice);
@@ -628,19 +658,26 @@ function mic() {
 $('vMic').addEventListener('click', mic); $('vOrb').addEventListener('click', mic);
 $('vClose').addEventListener('click', closeVoice);
 $('vSet').addEventListener('click', () => { closeVoice(); openSettings(); });
-$('vMute').addEventListener('click', () => { setVoice({ mute: !S().voice.mute }); if (S().voice.mute) voice.hush(); });
-$('vForm').addEventListener('submit', e => { e.preventDefault(); const t = $('vText').value; $('vText').value = ''; voice.unlock(); respond(t, inVoice, true).then(again); });
-$('shAsk').addEventListener('submit', e => { e.preventDefault(); const t = $('shText').value; $('shText').value = ''; voice.unlock(); respond(t, inSheet, true); });
+// Turned on, he says so at once: then you know that you hear him.
+function audio(on) {
+  setVoice({ mute: !on }); if (!on) return voice.hush();
+  voice.unlock(); if (voice.state === 'idle') voice.say('Audio on.', { pitch: S().voice.pitch }).then(ok => { if (!ok && voice.state === 'idle' && voice.can().speak) App.toast(SILENT); });
+}
+$('vMute').addEventListener('click', () => audio(S().voice.mute));
+$('vHint').addEventListener('click', () => { if (S().voice.mute) return audio(true); quiet(); voice.unlock(); voice.say('At your service. If you can hear me, the sound is on.', { pitch: S().voice.pitch }).then(ok => { if (!ok && voice.state === 'idle') App.toast(SILENT); }); });
+$('vConv').addEventListener('click', () => { const on = !S().voice.handsfree; setVoice({ handsfree: on }); if (on && voice.state === 'idle') mic(); });
+$('vForm').addEventListener('submit', e => { e.preventDefault(); const t = $('vText').value; $('vText').value = ''; clearTimeout(dictated); if (COARSE) $('vText').blur(); voice.unlock(); respond(t, inVoice, true).then(again); });      // the keyboard goes away, so that you see him answer
+$('shAsk').addEventListener('submit', e => { e.preventDefault(); const t = $('shText').value; $('shText').value = ''; clearTimeout(dictated); voice.unlock(); respond(t, inSheet, true); });
 $('shMic').addEventListener('click', () => { voice.unlock(); if (voice.state === 'listening') voice.stopListening(); else listen(inSheet); });
 // The microphone key of a phone's keyboard types by itself and never presses Enter. A pause means you are done.
-$('vText').addEventListener('input', e => {
-  clearTimeout(dictated);
-  if (e.inputType === 'insertDictationResult' || (matchMedia('(pointer: coarse)').matches && voice.can().listen === 'typing' && $('vText').value.trim().split(/\s+/).length > 2 && (e.data || '').trim().includes(' '))) dictated = setTimeout(() => $('vForm').requestSubmit(), 1600);
+for (const [box, form] of [['vText', 'vForm'], ['shText', 'shAsk']]) $(box).addEventListener('input', e => {
+  clearTimeout(dictated); clearTimeout(next);
+  if (e.inputType === 'insertDictationResult' || (matchMedia('(pointer: coarse)').matches && voice.can().listen === 'typing' && $(box).value.trim().split(/\s+/).length > 2 && (e.data || '').trim().includes(' '))) dictated = setTimeout(() => { if ($(box).offsetParent) $(form).requestSubmit(); }, 1600);
 });
 
 $('cmdForm').addEventListener('submit', e => {
   e.preventDefault(); const text = $('prompt').value.trim(); if (!text || $('target').value !== 'jarvis') return;
-  $('prompt').value = ''; respond(text, inDock, false);
+  $('prompt').value = ''; voice.unlock(); respond(text, inDock, true);
 });
 const invite = () => { const to = $('target').value; $('prompt').placeholder = to !== 'jarvis' ? 'write to ' + (App.AGENTS[to]?.name || 'all three').toLowerCase() : main.clientWidth < 380 ? 'ask jarvis' : 'ask or tell jarvis anything'; };
 $('target').addEventListener('change', () => { $('ctxBox').hidden = $('target').value === 'jarvis'; invite(); });
@@ -660,7 +697,8 @@ $('briefBtn').addEventListener('click', speakBrief);
 function setVoice(change) {
   const v = Object.assign(S().voice, change); App.save();
   voice.set({ uri: v.uri, rate: v.rate, pitch: v.pitch, mute: v.mute, wake: v.wake });
-  $('vMute').setAttribute('aria-pressed', v.mute); $('vMute').textContent = v.mute ? 'MUTED' : 'MUTE';
+  $('vMute').setAttribute('aria-pressed', !v.mute); put($('vMute').querySelector('span'), v.mute ? 'AUDIO OFF' : 'AUDIO ON');
+  $('vConv').setAttribute('aria-pressed', v.handsfree); put($('vConv').querySelector('span'), v.handsfree ? 'CONVERSATION ON' : 'CONVERSATION OFF');
   systems(); mooded();
 }
 const linkAI = () => voice.set({ transcribe: AI.canTranscribe() ? blob => AI.transcribe(blob) : null });
@@ -677,7 +715,7 @@ function openSettings(at) {
       <div class="set"><label for="setRate">Speed</label><input id="setRate" type="range" min="0.7" max="1.5" step="0.05" value="${v.rate}"></div>
       <div class="set"><label for="setPitch">Pitch</label><input id="setPitch" type="range" min="0.6" max="1.4" step="0.05" value="${v.pitch}"></div>
       <label class="check"><input type="checkbox" id="setMute"${v.mute ? ' checked' : ''}><span>Mute<small>Answers are shown, not spoken.</small></span></label>
-      <label class="check"><input type="checkbox" id="setFree"${v.handsfree ? ' checked' : ''}><span>Hands-free<small>After each answer Jarvis listens again, until you close voice mode.</small></span></label>
+      <label class="check"><input type="checkbox" id="setFree"${v.handsfree ? ' checked' : ''}><span>Conversation mode<small>After each answer Jarvis listens again, until you close voice mode.</small></span></label>
       <label class="check"><input type="checkbox" id="setWake"${v.wake && can.wake ? ' checked' : ''}${can.wake ? '' : ' disabled'}><span>Wake word<small>${can.wake ? 'Say \u201cJarvis\u201d while the app is open. The microphone stays on for it, and your browser may send what it hears to its maker to recognise it.' : 'Not possible here: this device doesn\u2019t let a page listen all the time.'}</small></span></label>
       <div class="chips"><button type="button" id="setTest">Hear it</button></div>
       <p class="note" id="setGoes" hidden></p>

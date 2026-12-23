@@ -533,7 +533,7 @@ body.po #sheet.side{right:calc(var(--pw) + 20px)}
 
 /* ---- voice mode ---- */
 #voice{position:fixed;inset:var(--vt) 0 auto;width:100%;height:calc(100% - var(--kb) - var(--vt));margin:0;overflow:hidden;background:radial-gradient(ellipse 70% 55% at 50% 42%,rgba(4,8,20,.72),rgba(2,4,10,.95) 75%)}
-#voice[open]{display:grid;grid-template-rows:auto minmax(140px,1.15fr) minmax(0,1fr) auto auto;justify-items:center;gap:10px;padding:calc(12px + var(--st)) calc(16px + var(--sr)) calc(18px + var(--sb)) calc(16px + var(--sl));animation:fade .3s}
+#voice[open]{display:grid;grid-template-rows:auto minmax(140px,1.15fr) minmax(0,1fr) auto auto auto auto;justify-items:center;gap:10px;padding:calc(12px + var(--st)) calc(16px + var(--sr)) calc(18px + var(--sb)) calc(16px + var(--sl));animation:fade .3s}
 @keyframes fade{from{opacity:0}}
 #voice::backdrop{background:rgba(2,4,10,.4)}
 /* only the scene stays behind it */
@@ -541,11 +541,11 @@ body.po #sheet.side{right:calc(var(--pw) + 20px)}
 main:has(~#voice[open]) :is(#tele,#dock,#systems,.over,.hwrap,.wrap){opacity:0}
 .vtop{width:100%;display:flex;align-items:center;justify-content:space-between;font-size:11px;letter-spacing:.07em}
 .vtop .x{font-size:20px;letter-spacing:0}#voice:focus,#shTitle:focus,#board:focus{outline:0}
-.vtop [aria-pressed=true]{color:var(--hot);border-color:var(--hot)}
 .vorb{position:relative;height:100%;aspect-ratio:1;max-width:100%;max-height:min(52vh,460px);align-self:center;cursor:pointer}
 .vorb canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .vtalk{width:min(100%,640px);max-height:100%;overflow-y:auto;overscroll-behavior:contain;text-align:center;padding:0 2px}
 .you{color:var(--dim);font-size:13.5px;line-height:1.5;margin-bottom:10px;overflow-wrap:anywhere}
+#voice[data-ears=on] .you:empty::before{content:"Listening\2026  go ahead";color:var(--li)}#voice[data-ears=on] .you:not(:empty){color:#eaf6ff;font-size:17px}
 .you:not(:empty)::before{content:"\201c"}.you:not(:empty)::after{content:"\201d"}
 .says{font-size:16.5px;line-height:1.6;letter-spacing:-.01em;text-wrap:pretty;overflow-wrap:anywhere;white-space:pre-line}
 .vtalk .chips{justify-content:center}
@@ -556,6 +556,15 @@ main:has(~#voice[open]) :is(#tele,#dock,#systems,.over,.hwrap,.wrap){opacity:0}
 #voice[data-mood=listening] #vMic{border-color:var(--li);color:var(--li);background:rgba(166,255,61,.08);box-shadow:0 0 30px rgba(166,255,61,.24)}
 #voice[data-mood=speaking] #vMic{border-color:var(--or);color:#ffb877;background:rgba(255,138,31,.08);box-shadow:0 0 30px rgba(255,138,31,.2)}
 #voice[data-mood=thinking] #vMic{border-color:var(--pu);color:#c9b0ff;background:rgba(157,107,255,.1)}
+#voice[data-ears=on] #vMic,.mic.on{animation:hear 1.3s ease-out infinite}
+@keyframes hear{from{box-shadow:0 0 0 0 rgba(166,255,61,.5)}to{box-shadow:0 0 0 18px rgba(166,255,61,0)}}
+.vtog{width:min(100%,520px);display:flex;gap:6px}
+.vtog button{flex:1 1 0;min-width:0;min-height:44px;padding:0 6px;display:flex;align-items:center;justify-content:center;gap:7px;font-size:11px;letter-spacing:.03em;color:var(--dim)}
+.vtog svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.vtog [aria-pressed=true]{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 60%,transparent)}
+#vMute[aria-pressed=false]{color:var(--hot);border-color:var(--hot)}#vMute[aria-pressed=true] .off,#vMute[aria-pressed=false] .on{display:none}
+#vHint{border:0;background:none;box-shadow:none;min-height:36px;padding:0 8px;font:inherit;font-size:12.5px;line-height:1.35;letter-spacing:0;text-transform:none;color:var(--dim)}
+#vHint.warn{color:var(--am)}
 /* without 3D there is still a pulse to look at */
 .vorb.flat::before{content:"";position:absolute;inset:26%;border-radius:50%;border:1px solid var(--cy);background:radial-gradient(circle,rgba(46,230,255,.5),transparent 68%);box-shadow:0 0 60px rgba(46,230,255,.4);animation:beat 2.4s ease-in-out infinite}
 
@@ -656,8 +665,8 @@ dialog>#toast{bottom:calc(86px + var(--sb))}
   #dock{gap:4px;padding-top:10px}
   .nav button{min-height:40px;flex-direction:row}.nav .talk span{width:42px;height:42px;margin-top:0}
   #sheet{max-height:92vh}
-  #voice[open]{grid-template-columns:minmax(120px,40%) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
-  .vtop{grid-column:1/-1}.vorb{grid-row:2/5}
+  #voice[open]{grid-template-columns:minmax(120px,40%) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto auto;gap:6px}
+  .vtop{grid-column:1/-1}.vorb{grid-row:2/6}#vHint{display:none}#vMic{min-height:46px}
 }
 /* in the city a sheet leaves room to see who or what it is about */
 @media(min-height:481px){main[data-page=office]~#sheet:is([data-kind=robot],[data-kind=office],[data-kind=place]):not(.side){max-height:min(62vh,62dvh)}}
@@ -666,6 +675,6 @@ body.typing :is(.nav,.turns,.tri),body.typing .tline{display:none}
 body.typing #dock{padding-bottom:8px}
 body.typing:has(.page :focus) #dock{display:none}
 body.typing #voice[open]{grid-template-rows:auto minmax(90px,.6fr) minmax(0,1fr) auto}
-body.typing #vMic{display:none}
+body.typing :is(#vMic,.vtog,#vHint){display:none}
 body.typing #sheet{max-height:calc(100% - var(--kb) - var(--vt) - 8px)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important}}

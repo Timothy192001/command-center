@@ -899,8 +899,11 @@ check('Jarvis hears a question, answers it from the board, and says it with a Br
   await expect(t.$('#vYou')).toHaveText('write me a poem about the moon');
   await expect(t.$('#vActs button').first()).toContainText('Send');
   await t.page.evaluate(() => { App.state.voice.handsfree = false; });
+  // The button for a conversation does the same, and begins right away.
+  await expect(t.$('#vConv')).toHaveAttribute('aria-pressed', 'false');
   // Muted, he only writes.
-  await t.press('#vMute');
+  await expect(t.$('#vMute')).toHaveText('AUDIO ON');
+  await t.press('#vMute'); await expect(t.$('#vMute')).toHaveText('AUDIO OFF'); await expect(t.$('#vHint')).toContainText('Audio is off');
   const before = (await t.page.evaluate(() => window.spoken)).length;
   await t.$('#vText').fill('what is running right now?');
   await t.$('#vText').press('Enter');
@@ -946,7 +949,8 @@ check('where speech recognition is blocked, as in an iPhone home-screen app, you
   await t.press(t.phone ? '#nav [data-voice]' : '#ctl [data-voice]');
   await expect(t.$('#vSays')).toContainText('microphone key on your keyboard');
   await expect(t.$('#vText')).toBeFocused();
-  await expect(t.$('#vMicText')).toHaveText('TYPE OR DICTATE');
+  await expect(t.$('#vMicText')).toHaveText(t.phone ? 'TAP TO DICTATE' : 'TYPE OR DICTATE');
+  await t.$('#vText').evaluate(b => b.blur()); await t.press('#vMic'); await expect(t.$('#vText')).toBeFocused();      // no dead button: it brings up the keyboard
   await t.$('#vText').fill('what is rocket up to?');
   await t.$('#vText').press('Enter');
   await expect(t.$('#vSays')).toContainText(/paint the fins/i);
@@ -961,6 +965,62 @@ check('where speech recognition is blocked, as in an iPhone home-screen app, you
   await t.press('#vClose');
   await sleep(2200);
   assert.ok(!(await t.state()).lists.daily.some(i => /milk/i.test(i.t)) && !(await spoken(t)).includes('milk'), 'it was still carried out after closing');
+});
+
+// The rules of an iPhone: nothing speaks, sounds or listens unless a tap has allowed it, and the voice list stays empty for a while.
+const STRICT = () => {
+  const inTap = () => !!window.inTap, synth = speechSynthesis, speak = synth.speak, start = SpeechRecognition.prototype.start, voices = synth.getVoices(); let free = false; window.early = []; window.notes = 0; window.late = false;
+  synth.getVoices = () => window.late ? voices : [];
+  synth.speak = function (u) { if (inTap()) free = true; if (!free) { early.push('spoke'); setTimeout(() => u.onerror?.({ error: 'not-allowed' })); return; } speak.call(this, u); };
+  SpeechRecognition.prototype.start = function () { if (!inTap() && !window.heard) early.push('listened'); window.heard = true; start.call(this); };
+  const osc = AudioContext.prototype.createOscillator; AudioContext.prototype.createOscillator = function () { window.notes++; return osc.call(this); };
+  // Only what runs before the first await counts as the tap.
+  for (const type of ['click', 'submit']) { window.addEventListener(type, () => { window.inTap = true; queueMicrotask(() => {}); setTimeout(() => { window.inTap = false; }); const end = e => { window.inTap = false; window.removeEventListener(type, end); }; window.addEventListener(type, end); }, true); }
+};
+check('on an iPhone the first tap opens the microphone and unlocks the voice, from every page, and typed questions are answered out loud', { board: MIXED }, async t => {
+  await talksWith(t, { hears: Array(8).fill('what needs my review') });
+  await t.context.addInitScript(STRICT);
+  await t.open('GitHub', '');
+  const talk = t.phone ? '#nav [data-voice]' : '#ctl [data-voice]';
+  for (const page of ['home', 'office', 'projects']) {
+    await t.go(page); await expect(t.$(talk)).toBeInViewport();
+    const before = await spoken(t), notes = await t.page.evaluate(() => window.notes);
+    await t.press(talk); await expect(t.$('#vYou')).toHaveText('what needs my review');
+    if (page === 'home') await t.page.evaluate(() => { window.late = true; speechSynthesis.dispatchEvent(new Event('voiceschanged')); });
+    await expect.poll(() => spoken(t)).not.toBe(before); assert.equal(await t.page.evaluate(() => window.notes) - notes, 4, 'two notes when he listens, two when he has heard it');
+    await t.press('#vClose');
+  }
+  assert.deepEqual(await t.page.evaluate(() => window.early), [], 'too late for the tap'); assert.ok((await t.page.evaluate(() => window.spoken)).every(s => s.voice === 'Daniel'));
+  // Typed in the command bar: also out loud, and with the sound off there is a button to turn it on.
+  await t.go('neural'); const was = await spoken(t);
+  await t.$('#prompt').fill('what is running right now?'); await t.$('#prompt').press('Enter'); await expect.poll(() => spoken(t)).not.toBe(was);
+  await t.page.evaluate(() => Hud.act({ type: 'voice', set: { mute: true } }));
+  await t.$('#prompt').fill('what needs my review'); await t.$('#prompt').press('Enter');
+  await t.press(t.$('#replyActs button', { hasText: 'Audio is off' })); await expect.poll(() => spoken(t)).toContain('Audio on.');
+  assert.equal(await t.page.evaluate(() => App.state.voice.mute), false);
+});
+
+check('a conversation: he listens, answers out loud and listens again, until you stop it', { board: MIXED }, async t => {
+  await talksWith(t, { hears: ['', 'what needs my review', 'what is running right now', 'brief me'] });
+  await t.open('GitHub', '');
+  await t.press(t.phone ? '#nav [data-voice]' : '#ctl [data-voice]'); await expect(t.$('#vSays')).toContainText('didn\u2019t hear anything');
+  await t.page.evaluate(() => { window.turns = []; const y = document.getElementById('vYou'); new MutationObserver(() => turns.push(y.textContent)).observe(y, { childList: true, characterData: true, subtree: true }); });
+  await t.press('#vConv'); await expect(t.$('#vConv')).toHaveText('CONVERSATION ON');
+  for (const line of ['what needs my review', 'what is running right now', 'brief me']) await expect.poll(() => t.page.evaluate(() => window.turns)).toContain(line);      // three turns with one tap
+  await t.press('#vConv'); await expect(t.$('#vConv')).toHaveAttribute('aria-pressed', 'false');
+  assert.equal((await t.saved(s => !s.voice.handsfree)).voice.handsfree, false);
+});
+
+check('while he listens you see it, and your words as you say them; an answer that stays silent can be played with a tap', { board: MIXED }, async t => {
+  await talksWith(t, { hears: ['what needs my review'], slow: 1500 });
+  await t.context.addInitScript(() => { const s = speechSynthesis, speak = s.speak; window.broken = true; s.speak = function (u) { if (window.broken) return void setTimeout(() => u.onerror?.({ error: 'not-allowed' })); speak.call(this, u); }; });
+  await t.open('GitHub', '');
+  await t.press(t.phone ? '#nav [data-voice]' : '#ctl [data-voice]');
+  await expect(t.$('#voice')).toHaveAttribute('data-ears', 'on'); await expect(t.$('#vMicText')).toContainText('LISTENING');
+  await t.page.evaluate(() => { window.live = []; const y = document.getElementById('vYou'); new MutationObserver(() => live.push(y.textContent + ' ' + Hud.voice.state)).observe(y, { childList: true, characterData: true, subtree: true }); });
+  await expect.poll(() => t.page.evaluate(() => window.live)).toContain('what listening');      // the first word, before the rest is said
+  const again = t.$('#vActs button', { hasText: 'Play it aloud' }); await expect(again).toBeVisible(); assert.equal(await spoken(t), '');
+  await t.page.evaluate(() => { window.broken = false; }); await t.press(again); await expect.poll(() => spoken(t)).not.toBe('');
 });
 
 check('a phone\u2019s keyboard never covers the box you type in', { only: 'phone' }, async t => {

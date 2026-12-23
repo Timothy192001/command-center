@@ -99,7 +99,7 @@ function device(kind = 'chrome', { home = false, voices = VOICES[kind] || VOICES
       else c.setTimeout(() => { if (!this.on) return; this.on = false; this.onerror?.({ error: how }); this.onend?.({}); }, 25);
     }
     stop() { this.stopped = true; if (!this.on) return; c.setTimeout(() => { if (!this.on) return; if (this.final) this.hears(this.final, true); this.on = false; this.onend?.({}); }, 50); }
-    abort() { this.aborted = true; this.on = false; }
+    abort() { this.aborted = true; if (this.on) c.setTimeout(() => this.onend?.({}), 30); this.on = false; }
     // Tells the page what it heard. Several lines at once are several results.
     hears(lines, final = false, confidence = final ? .9 : 0, from = 0) { this.onresult?.({ resultIndex: from, results: [].concat(lines).map(l => Object.assign([{ transcript: l, confidence }], { isFinal: final })) }); }
     ends(error) { this.on = false; if (error) this.onerror?.({ error }); this.onend?.({}); }
@@ -118,6 +118,8 @@ function device(kind = 'chrome', { home = false, voices = VOICES[kind] || VOICES
   class Sound {
     constructor() { this.state = 'suspended'; box.sounds = (box.sounds || 0) + 1; box.sound = this; }
     async resume() { if (box.quirks.asleep) return; this.state = 'running'; } async suspend() { this.state = 'suspended'; } async close() { this.state = 'closed'; }
+    get currentTime() { return c.now() / 1e3; } createGain() { return { connect() {}, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} } }; }
+    createOscillator() { const o = { frequency: {}, connect() {}, start() { (box.notes ||= []).push(o.frequency.value); }, stop() {} }; return o; }
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createAnalyser() { return { fftSize: 2048, getFloatTimeDomainData(a) { const x = box.mic.loud(c.now()); for (let i = 0; i < a.length; i++) a[i] = i % 2 ? x : -x; } }; }
   }
@@ -476,16 +478,16 @@ describe('when speech recognition is blocked', () => {
   test('iPhone home screen, no key: tried once, then the text box, also the next time', async () => {
     for (const ears of ['inert', 'service-not-allowed']) {
       const store = storage(), d = device('iphone', { home: true, ears, store }), v = d.jarvis(); equal(v.can().listen, 'yes');
-      const o = outcome(v.listen()); await d.c.tick(1600); deepEqual(o, { done: true, value: '' }); deepEqual(v.problems(), ['blocked']); equal(v.can().listen, 'typing'); ok(v.of('can').length >= 1); equal(v.state, 'idle'); v.dispose();
+      const o = outcome(v.listen()); await d.c.tick(1600); equal(o.done, ears !== 'inert', 'it may be asking for permission'); equal(v.of('asking').length, ears === 'inert' ? 1 : 0); await d.c.tick(5600); deepEqual(o, { done: true, value: '' }); deepEqual(v.problems(), ['blocked']); equal(v.can().listen, 'typing'); ok(v.of('can').length >= 1); equal(v.state, 'idle'); v.dispose();
       const again = device('iphone', { home: true, ears, store }), w = again.jarvis(); equal(w.can().listen, 'typing'); equal(await w.listen(), ''); equal(again.recognisers.length, 0); deepEqual(w.problems(), ['blocked']); w.dispose();
-      const later = device('iphone', { home: true, ears, store }); later.day = 400; const x = later.jarvis(); equal(x.can().listen, 'typing', 'however long ago'); x.dispose();
+      const later = device('iphone', { home: true, ears, store }); later.day = 6; const x = later.jarvis(); equal(x.can().listen, 'typing'); later.day = 8; equal(x.can().listen, 'yes', 'but not for ever'); x.dispose();
       const newer = device('iphone', { home: true, store }); newer.env.navigator.userAgent = UA.iphone.replace(/18[._]5/g, '27.0'); const y = newer.jarvis(); equal(y.can().listen, 'yes', 'a new version of iOS gets a new try'); y.dispose();
       const asked = device('iphone', { home: true, ears: 'works', store }), z = asked.jarvis(); z.set({ recognition: true }); equal(z.can().listen, 'yes'); equal(store.getItem('command-center.speech'), null); z.dispose();
     }
     ok(silent);
   });
   test('and should Apple let it in, then it simply works, even when you were slow to allow it', async () => {
-    const store = storage(), d = device('iphone', { home: true, ears: 'late', store }), v = d.jarvis(); v.listen(); await d.c.tick(2000); equal(v.can().listen, 'typing'); await d.c.tick(8000); equal(v.can().listen, 'yes'); ok(d.rec.aborted, 'the late one is hung up');
+    const store = storage(), d = device('iphone', { home: true, ears: 'late', store }), v = d.jarvis(); v.listen(); await d.c.tick(7500); equal(v.can().listen, 'typing'); await d.c.tick(2500); equal(v.can().listen, 'yes'); ok(d.rec.aborted, 'the late one is hung up');
     d.ears = 'works'; const o = outcome(v.listen()); await d.c.tick(3000); d.rec.hears('hello', true); await d.c.tick(0); equal(o.value, 'hello'); match(store.getItem('command-center.speech'), /"works":true/); v.dispose();
     const next = device('iphone', { home: true, store }), w = next.jarvis({ transcribe: tape }); equal(w.can().listen, 'yes', 'proven, so better than a recording'); w.dispose();
   });
@@ -527,14 +529,14 @@ describe('hearing with a recording', () => {
   });
   test('asks for nothing but sound', async () => { const d = recorder(), v = d.jarvis({ transcribe: tape }); v.listen(); await d.c.tick(50); deepEqual(Object.keys(d.mic.what), ['audio']); v.cancel(); v.dispose(); });
   test('nothing said: nothing is sent', async () => { const d = recorder(); let sent = 0; const v = d.jarvis({ transcribe: async () => { sent++; return 'x'; } }); d.mic.loud = () => .002; const o = outcome(v.listen()); await d.c.tick(9000); deepEqual(o, { done: true, value: '' }); deepEqual(v.problems(), ['no-speech']); equal(sent, 0); equal(d.mic.open, 0); v.dispose(); });
-  test('a muted microphone', async () => { const d = recorder(), v = d.jarvis({ transcribe: tape }); d.mic.loud = () => 0; v.listen(); await d.c.tick(9000); deepEqual(v.problems(), ['silent']); const n = d.sounds; v.listen(); equal(d.sounds, n + 1, 'the next time with a fresh start'); v.cancel(); v.dispose(); });
+  test('a muted microphone', async () => { const d = recorder(), v = d.jarvis({ transcribe: tape }); d.mic.loud = () => 0; v.listen(); await d.c.tick(9000); deepEqual(v.problems(), ['silent']); v.listen(); equal(d.sounds, 2, 'the next time with a fresh start'); v.cancel(); v.dispose(); });
   test('"done" by hand also works, and for a soft voice', async () => { const d = recorder(), v = d.jarvis({ transcribe: tape }); d.mic.loud = talk(1200, 4000, .008); const o = outcome(v.listen()); await d.c.tick(3000); v.stopListening(); await d.c.tick(100); equal(o.value, 'what needs my review'); v.dispose(); });
   test('when the level can\u2019t be measured you say when you are done', async () => {
     const d = recorder({ quirks: { asleep: true } }), v = d.jarvis({ transcribe: tape }); let o = outcome(v.listen()); await d.c.tick(12e3); equal(v.state, 'listening'); v.stopListening(); await d.c.tick(100); equal(o.value, 'what needs my review');
     o = outcome(v.listen()); await d.c.tick(31e3); equal(o.value, 'what needs my review', 'or he does, after half a minute'); v.dispose();
     const e = recorder(); e.env.AudioContext = undefined; const w = e.jarvis({ transcribe: tape }), p = outcome(w.listen()); await e.c.tick(500); w.stopListening(); await e.c.tick(100); equal(p.value, 'what needs my review'); w.dispose();
   });
-  test('one AudioContext for all of them', async () => { const d = recorder(), v = d.jarvis({ transcribe: tape }); for (let i = 0; i < 4; i++) { v.listen(); await d.c.tick(500); v.stopListening(); await d.c.tick(100); equal(d.sound.state, 'suspended'); } equal(d.sounds, 1); v.dispose(); equal(d.sound.state, 'closed'); });
+  test('one AudioContext for all of them', async () => { const d = recorder(), v = d.jarvis({ transcribe: tape }); for (let i = 0; i < 4; i++) { v.listen(); await d.c.tick(500); v.stopListening(); await d.c.tick(100); equal(d.mic.open, 0); await d.c.tick(2000); equal(d.sound.state, 'suspended', 'once the chime is over'); } equal(d.sounds, 1); v.dispose(); equal(d.sound.state, 'closed'); });
   test('the microphone is refused, missing or taken', async () => {
     for (const [name, says] of [['NotAllowedError', /not allowed/], ['NotFoundError', /find a microphone/], ['NotReadableError', /Another app/]]) { const d = recorder({ mic: name }), v = d.jarvis({ transcribe: tape }); d.mic.after = 2000; const o = outcome(v.listen()); await d.c.tick(2100); deepEqual(o, { done: true, value: '' }); deepEqual(v.problems(), ['mic']); match(v.of('problem')[0].text, says); equal(d.env.navigator.audioSession.type, 'auto'); v.dispose(); }
   });
@@ -627,6 +629,56 @@ describe('what he tells the page', () => {
   test('broken storage is no trouble', async () => { const d = device('iphone', { home: true, ears: 'service-not-allowed', store: { getItem() { throw new Error('no'); }, setItem() { throw new Error('no'); }, removeItem() { throw new Error('no'); } } }), v = d.jarvis(); v.listen(); await d.c.tick(100); equal(v.can().listen, 'typing'); v.dispose(); const e = device('iphone', { store: { getItem: () => '{broken', setItem() {}, removeItem() {} } }), w = e.jarvis(); equal(w.can().listen, 'yes'); w.dispose(); });
   test('dispose() leaves nothing behind', async () => { const d = device('chrome'), v = d.jarvis(); v.set({ wake: true }); const o = outcome(v.say('Good evening.')); await d.c.tick(100); v.dispose(); await d.c.tick(10); ok(o.done); equal(d.env.wired() + d.env.document.wired() + d.env.speechSynthesis.wired(), 0); await d.c.tick(100); equal(d.c.waiting(), 0); equal(await v.say('Hello?'), false); equal(await v.listen(), ''); equal(d.recognisers.length, 0); });
   test('it can be loaded and asked outside a browser', async () => { const v = Voice.create(); deepEqual(v.can(), { speak: false, voice: 'no', listen: 'typing', wake: false }); equal(await v.say('Hello.'), false); equal(await v.listen(), ''); v.dispose(); });
+});
+
+describe('a real conversation on an iPhone', () => {
+  test('the tap unlocks the voice and the sound, and starts the microphone, all in the same breath', async () => {
+    const d = device('iphone', { quirks: { locked: true, drops: true } }), v = d.jarvis(); let o;
+    d.tap(() => { v.unlock(); o = outcome(v.listen()); equal(d.blanks.length, 1); ok(d.rec.on); equal(d.sounds, 1); });
+    await d.c.tick(400); d.rec.hears('what needs my review', true); await d.c.tick(0); equal(o.value, 'what needs my review');
+    const p = outcome(v.say('Three things need you.')); await d.c.tick(4000); deepEqual(p, { done: true, value: true }); deepEqual(d.said(), ['Three things need you.'], 'long after the tap'); v.dispose();
+  });
+  test('he waits with speaking until the microphone is really given back, but never long', async () => {
+    const d = device('iphone'), v = d.jarvis(); v.listen(); await d.c.tick(300); const rec = d.rec; rec.abort = function () { this.on = false; }; rec.hears('hello', true); await d.c.tick(0);
+    const o = outcome(v.say('Good evening.')); await d.c.tick(200); equal(d.spoken.length, 0); await d.c.tick(5000); equal(o.value, true); equal(d.spoken.length, 1); v.dispose();
+    const e = device('iphone'), w = e.jarvis(); w.listen(); await e.c.tick(300); e.rec.hears('hello', true); await e.c.tick(0); w.say('Good evening.'); await e.c.tick(60); equal(e.spoken.length, 1, 'at once when it says so'); w.dispose();
+    const f = device('iphone'), x = f.jarvis(); x.listen(); await f.c.tick(300); f.rec.hears('hello', true); await f.c.tick(0); const p = outcome(x.say('Good evening.')); x.hush(); await f.c.tick(2000); deepEqual(p, { done: true, value: false }); equal(f.spoken.length, 0, 'not when he was told to be quiet'); x.dispose();
+  });
+  test('cut off by the phone he says that sentence again, once', async () => {
+    const d = device('iphone'), v = d.jarvis(), o = outcome(v.say('Good evening. All is well.')); await d.c.tick(200); d.env.speechSynthesis.cancel(); await d.c.tick(8000); equal(o.value, true); deepEqual(d.said(), ['Good evening.', 'Good evening.', 'All is well.']);
+    const p = outcome(v.say('Good evening. All is well.')); await d.c.tick(200); d.env.speechSynthesis.cancel(); await d.c.tick(600); d.env.speechSynthesis.cancel(); await d.c.tick(600); deepEqual(p, { done: true, value: false }); equal(v.state, 'idle'); v.dispose();
+  });
+  test('lost without a word: said again, with the same voice', async () => {
+    const d = device('iphone'), v = d.jarvis(), real = d.env.speechSynthesis.speak; let lost = 0; d.env.speechSynthesis.speak = function (u) { if (!lost++) return; real.call(this, u); };
+    const o = outcome(v.say('Good evening.')); await d.c.tick(4000); equal(o.value, true); equal(d.spoken[0].voice.name, 'Daniel'); equal(lost, 2); v.dispose();
+  });
+  test('a list of voices that stays empty: he speaks with the voice of the phone', async () => {
+    const d = device('iphone', { voices: [] }), v = d.jarvis(); await d.c.tick(20e3); equal(v.can().speak, true); const o = outcome(v.say('Good evening.')); await d.c.tick(3000); equal(o.value, true); equal(d.spoken[0].lang, 'en-GB'); equal(d.spoken[0].voice, null); v.dispose();
+    const us = device('iphone', { voices: [apple('Samantha', 'en-US'), apple('Anna', 'de-DE')] }), w = us.jarvis(); w.say('Hello.'); await us.c.tick(1000); equal(us.spoken[0].voice.name, 'Samantha', 'without a British one: another English one'); w.dispose();
+  });
+  test('two notes up when he listens, two down when he has heard you, none when the sound is off or you call it off', async () => {
+    const d = device('iphone'), v = d.jarvis(); v.listen(); equal(d.notes, undefined, 'not before he really listens'); await d.c.tick(100); ok(d.notes.length === 2 && d.notes[1] > d.notes[0]); equal(v.of('ready').length, 1);
+    d.rec.hears('hello', true); await d.c.tick(0); ok(d.notes.length === 4 && d.notes[3] < d.notes[2]); v.listen(); await d.c.tick(100); v.cancel(); equal(d.notes.length, 6);
+    v.set({ mute: true }); v.listen(); await d.c.tick(100); d.rec.hears('hello', true); equal(d.notes.length, 6); v.dispose();
+    const s = device('iphone', { home: true }), w = s.jarvis({ transcribe: async () => 'hello' }); s.mic.loud = talk(1500, 3000); w.listen(); await s.c.tick(6000); equal(s.notes.length, 4, 'also with a recording'); w.dispose();
+  });
+  test('nor while he speaks', async () => { const d = device('iphone'), v = d.jarvis(); d.tap(() => v.unlock()); v.say('Good evening. All is well. This takes a while, and it goes on for some time.'); await d.c.tick(3000); equal(v.state, 'speaking'); equal(d.sound.state, 'running'); await d.c.tick(9000); equal(d.sound.state, 'suspended'); v.dispose(); });
+  test('the sound is not put to rest while he listens', async () => { const d = device('iphone'), v = d.jarvis(); d.tap(() => { v.unlock(); v.listen(); }); await d.c.tick(5000); equal(d.sound.state, 'running'); v.cancel(); await d.c.tick(3000); equal(d.sound.state, 'suspended'); v.dispose(); });
+  test('the microphone breaks off: a second try by itself, and then he says so', async () => {
+    for (const [ears, says] of [['aborted', 'silent'], ['audio-capture', 'mic']]) {
+      const d = device('iphone', { ears: n => n === 1 ? ears : 'works' }), v = d.jarvis(), o = outcome(v.listen()); await d.c.tick(600); equal(d.recognisers.length, 2); d.rec.hears('brief me', true); await d.c.tick(0); equal(o.value, 'brief me'); v.dispose();
+      const e = device('iphone', { ears }), w = e.jarvis(); w.listen(); await e.c.tick(2000); equal(e.recognisers.length, 2); deepEqual(w.problems(), [says], 'never a dead button'); w.dispose();
+    }
+  });
+  test('it says where to allow the microphone', async () => {
+    for (const [home, where] of [[false, /Website Settings/], [true, /Apps, Safari, Microphone/]]) { const d = device('iphone', { home, ears: 'not-allowed' }), v = d.jarvis(); v.listen(); await d.c.tick(100); match(v.of('problem')[0].text, where); v.dispose(); }
+  });
+  test('dictation switched on in the settings: back on the page it works again', async () => {
+    const d = device('iphone', { ears: 'service-not-allowed' }), v = d.jarvis(); v.listen(); await d.c.tick(100); equal(v.of('problem')[0].own, true); equal(v.can().listen, 'typing'); d.show(false); await d.c.tick(20e3); d.show(true); equal(v.can().listen, 'yes'); v.dispose();
+  });
+  test('what an earlier version of the page wrote down for ever is forgotten', () => {
+    const store = storage(); store.setItem('command-center.speech', JSON.stringify({ ua: UA.iphone + ' (home screen)', blocked: 'silent' })); const v = device('iphone', { home: true, store }).jarvis(); equal(v.can().listen, 'yes'); v.dispose();
+  });
 });
 
 describe('impossible to get stuck in', () => {
